@@ -132,6 +132,40 @@ pub fn full_rebuild_torrent_list(
     // ISPRAVKA: Ažuriraj progress sorted order POSLE sortiranja
     update_progress_sorted_order(&sorted_torrents, sort_criteria, sort_direction);
 
+    // Ažuriraj vidljivi redosled ID-jeva za keyboard navigaciju
+    // Redosled sekcija: Downloading → Pending → Queued → Seeding → Stopped → Other
+    {
+        if let Ok(mut order) = super::types::VISIBLE_TORRENT_ORDER.lock() {
+            order.clear();
+            // Koristimo isti redosled grupisan po statusu
+            let mut pending_ids: Vec<i32> = Vec::new();
+            let mut other_groups: std::collections::HashMap<i32, Vec<i32>> = std::collections::HashMap::new();
+            for t in &sorted_torrents {
+                if t.status == 0 && super::types::has_pending_label(&t.labels) {
+                    pending_ids.push(t.id);
+                } else {
+                    other_groups.entry(t.status).or_default().push(t.id);
+                }
+            }
+            // Status 4 (downloading)
+            if let Some(ids) = other_groups.get(&4) { order.extend(ids); }
+            // Pending (status 0 + pending label)
+            order.extend(&pending_ids);
+            // Status 3, 5 (queued)
+            for s in [3i32, 5] {
+                if let Some(ids) = other_groups.get(&s) { order.extend(ids); }
+            }
+            // Status 6 (seeding)
+            if let Some(ids) = other_groups.get(&6) { order.extend(ids); }
+            // Status 0 (stopped, non-pending)
+            if let Some(ids) = other_groups.get(&0) { order.extend(ids); }
+            // Status 1, 2 (other)
+            for s in [1i32, 2] {
+                if let Some(ids) = other_groups.get(&s) { order.extend(ids); }
+            }
+        }
+    }
+
     // Group sorted torrents by status
     let mut downloading = Vec::new();
     let mut auto_resume = Vec::new(); // NEW: Auto-resume group

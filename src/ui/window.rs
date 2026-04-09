@@ -10,7 +10,7 @@ use super::dialogs::preferences::show_preferences;
 use super::header::{create_collapsed_header_bar, create_header_bar};
 use super::sidebar::create_sidebar;
 use super::status_bar::create_status_bar;
-use super::torrent_list::start_torrent_updates;
+use super::torrent_list::{start_torrent_updates, TorrentWidgetCache};
 use crate::config::AppConfig;
 
 pub fn build_ui(app: &libadwaita::Application) {
@@ -306,7 +306,7 @@ fn create_main_content(
     main_box.append(&scrolled);
 
     // Start periodic updates using the torrent_list module
-    start_torrent_updates(
+    let widget_cache = start_torrent_updates(
         torrent_list.clone(),
         config,
         dl_speed_label,
@@ -316,5 +316,132 @@ fn create_main_content(
         sidebar_widgets,
     );
 
+    // Keyboard navigation for torrent list
+    setup_torrent_list_key_navigation(&torrent_list, window, widget_cache);
+
     main_box.upcast()
+}
+
+fn setup_torrent_list_key_navigation(
+    torrent_list: &gtk::ListBox,
+    window: &libadwaita::ApplicationWindow,
+    widget_cache: TorrentWidgetCache,
+) {
+    let key_ctrl = gtk::EventControllerKey::new();
+    key_ctrl.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let torrent_list_nav = torrent_list.clone();
+    let window_nav = window.clone();
+
+    key_ctrl.connect_key_pressed(move |_, keyval, _, _| {
+        // Ne presreći kada text input ima fokus (SearchEntry, Entry, SpinButton, itd.)
+        if let Some(focus) = gtk::prelude::GtkWindowExt::focus(&window_nav) {
+            let focus_type = gtk::prelude::ObjectExt::type_(&focus);
+            if focus_type.is_a(gtk::Editable::static_type()) || focus.is::<gtk::TextView>() {
+                return gtk::glib::Propagation::Proceed;
+            }
+        }
+
+        use crate::ui::torrent_list::types::{
+            get_selected_torrent_id, set_selected_torrent_id, VISIBLE_TORRENT_ORDER,
+        };
+
+        match keyval {
+            gtk::gdk::Key::Down | gtk::gdk::Key::KP_Down
+            | gtk::gdk::Key::Up | gtk::gdk::Key::KP_Up => {
+                let order: Vec<i32> = match VISIBLE_TORRENT_ORDER.lock() {
+                    Ok(o) => o.clone(),
+                    Err(_) => return gtk::glib::Propagation::Proceed,
+                };
+                if order.is_empty() {
+                    return gtk::glib::Propagation::Proceed;
+                }
+
+                let current_id = get_selected_torrent_id();
+                let current_pos = current_id.and_then(|id| order.iter().position(|&x| x == id));
+
+                let new_pos = match keyval {
+                    gtk::gdk::Key::Down | gtk::gdk::Key::KP_Down => {
+                        match current_pos {
+                            None => 0usize,
+                            Some(pos) => (pos + 1).min(order.len() - 1),
+                        }
+                    }
+                    _ => {
+                        match current_pos {
+                            None => order.len() - 1,
+                            Some(0) => 0usize,
+                            Some(pos) => pos - 1,
+                        }
+                    }
+                };
+
+                let new_id = order[new_pos];
+                let cache = widget_cache.borrow();
+
+                // Ukloni CSS sa prethodnog
+                if let Some(prev_id) = current_id {
+                    if let Some(refs) = cache.get(&prev_id) {
+                        refs.group.remove_css_class("selected");
+                        refs.group.remove_css_class("accent");
+                    }
+                }
+
+                // Postavi novi i skroluj u vidljivi prostor
+                set_selected_torrent_id(new_id);
+                if let Some(refs) = cache.get(&new_id) {
+                    refs.group.add_css_class("selected");
+                    refs.group.add_css_class("accent");
+                    scroll_torrent_into_view(&refs.group, &torrent_list_nav);
+                }
+                drop(cache);
+
+                super::torrent_list::trigger_sidebar_refresh();
+
+                gtk::glib::Propagation::Stop
+            }
+
+            gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter => {
+                use crate::ui::dialogs::torrent_properties::show_torrent_properties;
+
+                if let Some(id) = get_selected_torrent_id() {
+                    if let Some(torrent_info) = crate::ui::torrent_list::types::get_cached_torrent_info(id) {
+                        let transmission_url = "http://localhost:9091/transmission/rpc";
+                        show_torrent_properties(&window_nav, &torrent_info, transmission_url);
+                    }
+                }
+
+                gtk::glib::Propagation::Stop
+            }
+
+            _ => gtk::glib::Propagation::Proceed,
+        }
+    });
+
+    // Controller na window umesto torrent_list — radi odmah od pokretanja bez klika
+    window.add_controller(key_ctrl);
+}
+
+/// Skroluje ScrolledWindow da torrent red bude vidljiv
+fn scroll_torrent_into_view(group: &gtk::Box, torrent_list: &gtk::ListBox) {
+    // group → ListBoxRow → pozicija u ListBox-u
+    if let Some(row) = group.ancestor(gtk::ListBoxRow::static_type()) {
+        let origin = gtk::graphene::Point::new(0.0, 0.0);
+        if let Some(point) = row.compute_point(torrent_list, &origin) {
+            if let Some(sw_widget) = torrent_list.ancestor(gtk::ScrolledWindow::static_type()) {
+                if let Some(sw) = sw_widget.downcast_ref::<gtk::ScrolledWindow>() {
+                    let adj = sw.vadjustment();
+                    let y = point.y() as f64;
+                    let h = row.height() as f64;
+                    let val = adj.value();
+                    let page = adj.page_size();
+
+                    if y < val {
+                        adj.set_value(y);
+                    } else if y + h > val + page {
+                        adj.set_value(y + h - page);
+                    }
+                }
+            }
+        }
+    }
 }

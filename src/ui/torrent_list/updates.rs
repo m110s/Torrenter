@@ -64,7 +64,7 @@ pub fn start_torrent_updates(
     count_label: Rc<RefCell<gtk::Label>>,
     search_entry: gtk::SearchEntry,
     sidebar_widgets: Rc<RefCell<SidebarWidgets>>,
-) {
+) -> TorrentWidgetCache {
     // Check if daemon is running first
     let _ = ensure_daemon_running();
 
@@ -169,6 +169,7 @@ pub fn start_torrent_updates(
     });
 
     // Initial update
+    let widget_cache_for_return = widget_cache.clone();
     gtk::glib::spawn_future_local(async move {
         update_torrent_list(
             torrent_list,
@@ -182,6 +183,8 @@ pub fn start_torrent_updates(
         )
         .await;
     });
+
+    widget_cache_for_return
 }
 
 pub async fn update_torrent_list(
@@ -281,6 +284,9 @@ pub async fn update_torrent_list(
                 .into_iter()
                 .filter(|torrent| super::types::torrent_matches_filter_with_labels(torrent.status, &torrent.labels))
                 .collect();
+
+            // Update torrent info cache (for keyboard Enter → properties)
+            super::types::update_torrent_info_cache(&filtered_torrents);
 
             // Check for force refresh conditions
             let force_refresh = should_force_refresh()

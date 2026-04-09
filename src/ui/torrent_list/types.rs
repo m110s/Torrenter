@@ -14,6 +14,13 @@ lazy_static::lazy_static! {
     // Progress sorting order tracking
     pub static ref PROGRESS_SORTED_ORDER: Arc<Mutex<Vec<i32>>> = Arc::new(Mutex::new(Vec::new()));
 
+    // Visible torrent ID order (for keyboard navigation) — updated on every full rebuild
+    pub static ref VISIBLE_TORRENT_ORDER: Arc<Mutex<Vec<i32>>> = Arc::new(Mutex::new(Vec::new()));
+
+    // Cache of TorrentInfo by ID — updated on every refresh, used for Enter key (properties)
+    pub static ref TORRENT_INFO_CACHE: Arc<Mutex<HashMap<i32, crate::transmission::TorrentInfo>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+
     // Filter state — empty set means show all
     pub static ref FILTER_STATE: Arc<Mutex<HashSet<u8>>> = Arc::new(Mutex::new(HashSet::new()));
 }
@@ -72,6 +79,19 @@ pub fn get_selected_torrent_id() -> Option<i32> {
 
 pub fn set_selected_torrent_id(id: i32) {
     SELECTED_TORRENT_ID.store(id, Ordering::SeqCst);
+}
+
+pub fn get_cached_torrent_info(id: i32) -> Option<crate::transmission::TorrentInfo> {
+    TORRENT_INFO_CACHE.lock().ok()?.get(&id).cloned()
+}
+
+pub fn update_torrent_info_cache(torrents: &[crate::transmission::TorrentInfo]) {
+    if let Ok(mut cache) = TORRENT_INFO_CACHE.lock() {
+        cache.clear();
+        for t in torrents {
+            cache.insert(t.id, t.clone());
+        }
+    }
 }
 
 // Local cache za widget reference - nije global!

@@ -3,7 +3,7 @@ mod context_menu;
 pub mod refresh; // CHANGED: made public
 mod row_creation;
 mod sections;
-mod types;
+pub mod types;
 mod updates;
 mod wanted_files;
 mod widget_cache;
@@ -13,3 +13,4 @@ pub use updates::start_torrent_updates;
 pub use updates::trigger_immediate_refresh;
 pub use updates::trigger_sidebar_refresh;
 pub use types::set_filter_state;
+pub use types::TorrentWidgetCache;
