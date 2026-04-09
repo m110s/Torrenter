@@ -15,9 +15,8 @@ fn get_accent_color() -> String {
     let temp_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     temp_box.add_css_class("accent");
 
-    // Get the style context and lookup the color
-    let style_context = temp_box.style_context();
-    let color = style_context.color();
+    // Get the color directly (GTK 4.10+)
+    let color = temp_box.color();
 
     // Convert RGBA to hex string
     format!("#{:02x}{:02x}{:02x}",
