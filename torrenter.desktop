@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Torrenter
+Comment=GTK4 BitTorrent client powered by Transmission
+Icon=torrenter
+Exec=torrenter %U
+Terminal=false
+Categories=Network;FileTransfer;P2P;GTK;
+MimeType=application/x-bittorrent;x-scheme-handler/magnet;
+Keywords=torrent;download;p2p;bittorrent;transmission;
+StartupNotify=true

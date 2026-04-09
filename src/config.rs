@@ -1,0 +1,171 @@
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppConfig {
+    // Ograničenja brzine
+    pub max_download_speed: u32,      // KB/s, 0 = unlimited
+    pub max_upload_speed: u32,        // KB/s, 0 = unlimited
+    pub download_speed_enabled: bool, // Da li je ograničenje downloada uključeno
+    pub upload_speed_enabled: bool,   // Da li je ograničenje uploada uključeno
+
+    // UI podešavanja
+    pub window_width: i32,
+    pub window_height: i32,
+    pub theme: String, // "light", "dark", "auto"
+
+    // Transmission podešavanja
+    pub transmission_url: String,
+
+    // Network podešavanja
+    pub dht_enabled: bool,
+
+    // Ostala podešavanja
+    pub download_dir: PathBuf,
+
+    // Sort podešavanja
+    #[serde(default = "default_sort_criteria")]
+    pub sort_criteria: String, // "name", "progress", "size", etc.
+    #[serde(default = "default_sort_direction")]
+    pub sort_direction: String, // "asc", "desc"
+}
+
+fn default_sort_criteria() -> String {
+    "name".to_string()
+}
+
+fn default_sort_direction() -> String {
+    "asc".to_string()
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            max_download_speed: 1000,      // Default 1000 KB/s
+            max_upload_speed: 100,         // Default 100 KB/s
+            download_speed_enabled: false, // Disabled by default
+            upload_speed_enabled: false,   // Disabled by default
+            window_width: 920,
+            window_height: 700,
+            theme: "auto".to_string(), // Default na Auto (prati sistem)
+            transmission_url: "http://localhost:9091/transmission/rpc".to_string(),
+            dht_enabled: true, // Enabled by default
+            download_dir: dirs::download_dir().unwrap_or_else(|| PathBuf::from("./downloads")),
+            sort_criteria: "name".to_string(),
+            sort_direction: "asc".to_string(),
+        }
+    }
+}
+
+impl AppConfig {
+    pub fn load() -> anyhow::Result<Self> {
+        let config_path = Self::config_path();
+
+        if config_path.exists() {
+            match std::fs::read_to_string(&config_path) {
+                Ok(content) => {
+                    match serde_json::from_str::<Self>(&content) {
+                        Ok(config) => return Ok(config),
+                        Err(e) => {
+                            eprintln!("Greška pri parsiranju config-a: {}", e);
+                            // Pokušaj da učitaš stari format i migriraš ga
+                            if let Ok(mut old_config) =
+                                serde_json::from_str::<serde_json::Value>(&content)
+                            {
+                                let obj = old_config.as_object_mut().unwrap();
+
+                                // Dodaj nedostajuće polje transmission_url
+                                if !obj.contains_key("transmission_url") {
+                                    obj.insert(
+                                        "transmission_url".to_string(),
+                                        serde_json::Value::String(
+                                            "http://localhost:9091/transmission/rpc".to_string(),
+                                        ),
+                                    );
+                                }
+
+                                // Dodaj nova polja za enable/disable logiku
+                                if !obj.contains_key("download_speed_enabled") {
+                                    obj.insert(
+                                        "download_speed_enabled".to_string(),
+                                        serde_json::Value::Bool(false),
+                                    );
+                                }
+                                if !obj.contains_key("upload_speed_enabled") {
+                                    obj.insert(
+                                        "upload_speed_enabled".to_string(),
+                                        serde_json::Value::Bool(false),
+                                    );
+                                }
+                                if !obj.contains_key("dht_enabled") {
+                                    obj.insert(
+                                        "dht_enabled".to_string(),
+                                        serde_json::Value::Bool(true),
+                                    );
+                                }
+
+                                // Dodaj theme polje
+                                if !obj.contains_key("theme") {
+                                    obj.insert(
+                                        "theme".to_string(),
+                                        serde_json::Value::String("auto".to_string()),
+                                    );
+                                }
+
+                                // ISPRAVKA: Dodaj sort polja sa default vrednostima
+                                if !obj.contains_key("sort_criteria") {
+                                    obj.insert(
+                                        "sort_criteria".to_string(),
+                                        serde_json::Value::String("name".to_string()),
+                                    );
+                                }
+                                if !obj.contains_key("sort_direction") {
+                                    obj.insert(
+                                        "sort_direction".to_string(),
+                                        serde_json::Value::String("asc".to_string()),
+                                    );
+                                }
+
+                                // Pokušaj ponovo da parsiraš
+                                if let Ok(migrated_config) =
+                                    serde_json::from_value::<Self>(old_config)
+                                {
+                                    let _ = migrated_config.save(); // Sačuvaj migrirani config
+                                    return Ok(migrated_config);
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(e) => eprintln!("Greška pri čitanju config-a: {}", e),
+            }
+        }
+
+        // Fallback na default config i sačuvaj ga
+        let default_config = Self::default();
+        let _ = default_config.save(); // Sačuvaj default config
+        Ok(default_config)
+    }
+
+    pub fn save(&self) -> anyhow::Result<()> {
+        let config_path = Self::config_path();
+
+        // Kreiraj direktorijum ako ne postoji
+        if let Some(parent) = config_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        let json = serde_json::to_string_pretty(self)?;
+        std::fs::write(&config_path, json)?;
+
+        println!("Config sačuvan u: {:?}", config_path);
+        Ok(())
+    }
+
+    fn config_path() -> PathBuf {
+        dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("torrenter")
+            .join("config.json")
+    }
+}

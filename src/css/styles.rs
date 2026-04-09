@@ -1,0 +1,419 @@
+// styles.rs - KOMPLETAN FAJL SA .sort-panel STILOM
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+// Prati da li je CSS provider za skrivanje tooltipa trenutno aktivan
+static TOOLTIPS_HIDDEN: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    // Čuva referenku na aktivni provider dok je aktivan — uklanjanje zahteva istu referenku
+    static TOOLTIP_HIDE_PROVIDER: std::cell::RefCell<Option<gtk::CssProvider>> =
+        std::cell::RefCell::new(None);
+}
+
+/// Sakrije sve tooltipe na ekranu (dodaje CSS override)
+pub fn hide_all_tooltips() {
+    if TOOLTIPS_HIDDEN.swap(true, Ordering::SeqCst) {
+        return; // Već skriveni
+    }
+    if let Some(display) = gtk::gdk::Display::default() {
+        let provider = gtk::CssProvider::new();
+        provider.load_from_data("tooltip { opacity: 0; }");
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+        );
+        TOOLTIP_HIDE_PROVIDER.with(|cell| {
+            *cell.borrow_mut() = Some(provider);
+        });
+    }
+}
+
+/// Vraća tooltipe na normalno (uklanja CSS override)
+pub fn show_all_tooltips() {
+    if !TOOLTIPS_HIDDEN.swap(false, Ordering::SeqCst) {
+        return; // Već vidljivi
+    }
+    if let Some(display) = gtk::gdk::Display::default() {
+        TOOLTIP_HIDE_PROVIDER.with(|cell| {
+            if let Some(provider) = cell.borrow_mut().take() {
+                gtk::style_context_remove_provider_for_display(&display, &provider);
+            }
+        });
+    }
+}
+
+pub fn load_css() {
+    let provider = gtk::CssProvider::new();
+    provider.load_from_data(MAIN_CSS);
+
+    gtk::style_context_add_provider_for_display(
+        &gtk::gdk::Display::default().expect("Could not connect to a display."),
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+}
+
+// KOMPLETAN CSS SA SVIM STILOVIMA - JEDNA DEFINICIJA
+pub const MAIN_CSS: &str = r#"
+/* Progress bar stilovi */
+progressbar {
+    min-height: 6px;
+    margin-top: 2px;
+}
+
+progressbar trough {
+    background-color: alpha(currentColor, 0.15);
+    border-radius: 3px;
+}
+
+progressbar progress {
+    border-radius: 3px;
+    transition: all 300ms ease;
+}
+
+/* NOVO - dodaj ovo: */
+/*
+progressbar.downloading progress {
+    background-color: @accent_bg_color;
+}
+
+progressbar.seeding progress {
+    background-color: @success_color;
+}
+
+progressbar.paused progress {
+    background-color: @warning_color;
+}
++/
+/* NOVO - dodaj ovo umesto starog: */
+progressbar.downloading progress {
+    background-color: alpha(@accent_bg_color, 0.7); /* Bleđa accent za downloading */
+}
+
+progressbar.seeding progress {
+    background-color: @accent_bg_color; /* Puna accent za completed/seeding */
+}
+
+progressbar.paused progress {
+    background-color: alpha(@accent_bg_color, 0.4); /* Još bleđa accent za paused */
+}
+
+progressbar.queued progress {
+    background-color: alpha(@accent_bg_color, 0.5); /* Srednje bleđa accent za queued */
+}
+
+/* Custom OSD debljina */
+progressbar.osd {
+    min-height: 4px;
+}
+
+progressbar.osd trough {
+    min-height: 4px;
+}
+
+progressbar.osd progress {
+    min-height: 4px;
+}
+
+.downloading progressbar progress {
+    animation: pulse 2s ease-in-out infinite alternate;
+}
+
+@keyframes pulse {
+    0% { opacity: 0.8; }
+    100% { opacity: 1.0; }
+}
+
+/* Torrent container stilovi */
+.torrent-container {
+    margin-left: 24px;
+    margin-right: 24px;
+    margin-top: 4px;
+    margin-bottom: 2px;
+    padding: 6px 12px;  /* Smanjeno sa 8px na 6px za kompaktniji izgled */
+    border-radius: 12px;
+    background-color: @card_bg_color;
+    border: 1px solid alpha(currentColor, 0.15);
+    /* 3D efekat - suptilna senka */
+    box-shadow:
+        0 1px 3px alpha(black, 0.08),
+        0 1px 2px alpha(black, 0.06);
+    transition: all 0.2s ease;
+}
+
+/* Hover efekat - blago podigne box */
+.torrent-container:hover {
+    box-shadow:
+        0 2px 6px alpha(black, 0.12),
+        0 2px 4px alpha(black, 0.08);
+    transform: translateY(-1px);
+}
+
+/* Ukloni separator između redova u torrent grupi */
+.torrent-container row:not(:last-child) {
+    border-bottom: none;
+}
+
+.torrent-container row {
+    border-bottom: none;
+}
+
+/* Progress bar red bez padding-a */
+.progress-row {
+    padding: 0;
+    margin: 0;
+    min-height: 0;
+}
+
+.progress-row > * {
+    padding: 0;
+    margin: 0;
+}
+
+/* Status bar font stilovi */
+.status-bar-text {
+    font-size: 14px;
+    font-weight: 500;
+}
+
+/* Section header stilovi - smanji font i poravnaj */
+.section-header-text {
+    font-size: 13px;
+    font-weight: 600;
+    margin-left: 16px;
+    margin-top: 8px;
+    margin-bottom: 4px;
+    opacity: 0.8;
+}
+
+/* Delete button styling */
+.delete-button {
+    color: #c01c28;
+    transition: all 0.2s ease;
+}
+
+.delete-button:hover {
+    background-color: alpha(#c01c28, 0.15);
+}
+
+/* Status ikone u accent boji */
+.status-icon {
+    color: @accent_color;
+}
+
+/* Rotacija za download ikone - 90° u smeru kazaljke */
+.status-icon-download {
+    color: @accent_color;
+    transform: rotate(90deg);
+}
+
+/* Rotacija za upload ikone - 90° suprotno od kazaljke */
+.status-icon-upload {
+    color: @accent_color;
+    transform: rotate(-90deg);
+}
+
+/* Action button ikone u accent boju */
+.action-button {
+    color: @accent_color;
+    transition: all 0.2s ease;
+}
+
+.action-button:hover {
+    background-color: alpha(@accent_color, 0.1);
+}
+
+/* Stopiran torrent - bleđi prikaz */
+.torrent-stopped {
+    opacity: 0.6;
+}
+
+/* Buttons inside stopped torrents should have full opacity */
+.torrent-stopped button {
+    opacity: 1.0;
+}
+
+/* Torrent Add Dialog - Drag & Drop stilovi */
+.torrent-drop-area {
+    border: 3px dashed alpha(currentColor, 0.3);
+    border-radius: 12px;
+    padding: 16px;
+    background: alpha(currentColor, 0.02);
+    transition: all 0.3s ease;
+}
+
+.torrent-drop-area:hover {
+    border-color: @accent_color;
+    background: alpha(@accent_color, 0.05);
+}
+
+.torrent-drop-active {
+    border-color: @accent_color;
+    background-color: alpha(@accent_color, 0.12);
+    transform: scale(1.02);
+}
+
+.drop-icon {
+    font-size: 32px;
+    opacity: 0.7;
+}
+
+.drop-main-text {
+    font-size: 16px;
+    font-weight: 500;
+    opacity: 0.8;
+}
+
+.drop-or-text {
+    font-size: 12px;
+    opacity: 0.6;
+    margin-top: 4px;
+    margin-bottom: 4px;
+}
+
+.drop-desc-text {
+    font-size: 11px;
+    opacity: 0.5;
+    margin-top: 8px;
+}
+
+.file-selected {
+    font-size: 11px;
+    font-weight: 500;
+    opacity: 0.8;
+    color: @accent_color;
+}
+
+/* Settings window padding */
+window.preferences > headerbar + * {
+    padding-top: 20px;
+}
+
+/* Connection test result styling */
+.success {
+    color: @success_color;
+}
+
+.error {
+    color: @error_color;
+}
+
+/* Properties dialog tab accent colors */
+.accent-tab tab {
+    color: @accent_color;
+}
+
+.accent-tab tab image {
+    color: @accent_color;
+}
+
+/* Alternative approach - target PreferencesPage tabs directly */
+preferencespage tab image {
+    color: @accent_color;
+}
+
+/* libadwaita ViewSwitcher styling for tab icons */
+viewswitcher button image {
+    color: @accent_color;
+}
+
+/* Stack switcher styling */
+stackswitcher button image {
+    color: @accent_color;
+}
+
+/* Custom torrent title font size - između "heading" (11px) i "title-4" (14px) */
+.torrent-title {
+    font-size: 11pt;
+    font-weight: bold;
+}
+
+/* NOVO: Sort Options - specifična klasa za sort dugmad */
+.sort-button-inactive {
+    background-color: alpha(currentColor, 0.04);
+    border: 1px solid alpha(currentColor, 0.08);
+    border-radius: 6px;
+}
+
+.sort-button-inactive:hover {
+    background-color: alpha(currentColor, 0.13);
+    border-color: alpha(currentColor, 0.15);
+}
+
+/* Sort button - aktivno dugme u sivoj boji umesto accent */
+.sort-button-active {
+    background-color: alpha(currentColor, 0.15);
+    border: 1px solid alpha(currentColor, 0.25);
+    border-radius: 6px;
+    color: inherit; /* zadržava tekst u normalnoj boji */
+}
+
+.sort-button-active:hover {
+    background-color: alpha(currentColor, 0.2);
+    border-color: alpha(currentColor, 0.3);
+}
+
+/* Sort panel stilovi - NOVO */
+.sort-panel {
+    background-color: @card_bg_color;
+    border: 1px solid alpha(currentColor, 0.1);
+    border-radius: 12px;
+    box-shadow: 0 2px 8px alpha(black, 0.1);
+}
+
+/* Selektovani torrent - vizuelna indikacija */
+.torrent-container.selected {
+    background-color: alpha(@accent_bg_color, 0.12);
+    border: 1px solid alpha(@accent_bg_color, 0.7);
+}
+
+/* Ukloni sve fokus indikatore - globalno za sve widgete (osim search entry) */
+*:not(entry) {
+    outline-width: 0px;
+    outline-style: none;
+}
+
+*:focus:not(entry),
+*:focus-within:not(entry) {
+    outline-width: 0px;
+    outline-style: none;
+}
+
+/* Font za ime fajla u sidebar-u */
+.torrent-file-name .subtitle {
+    font-weight: 450;
+}
+
+/* ========== TOOLTIPS ========== */
+/* Tamna accent boja sa belim tekstom */
+tooltip {
+    background-color: shade(@accent_bg_color, 0.6);
+    color: white;
+    border: 1px solid alpha(@accent_bg_color, 0.8);
+    border-radius: 10px;
+    padding: 16px 16px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+tooltip label {
+    color: white;
+}
+
+/* Popover menu items - normal weight */
+popover.background button.flat label {
+    font-weight: normal;
+}
+
+/* Clipboard notification - darker accent color background */
+.toolbar.osd {
+    background: shade(@accent_bg_color, 0.6);
+}
+
+/* Accent color for symbolic icons */
+.accent-color {
+    color: @accent_color;
+}
+
+"#;

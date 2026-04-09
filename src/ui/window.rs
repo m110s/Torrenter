@@ -1,0 +1,319 @@
+// window.rs - KOMPLETAN FAJL
+
+use gtk::prelude::*;
+use libadwaita::prelude::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use super::dialogs::about::show_about_dialog;
+use super::dialogs::preferences::show_preferences;
+use super::header::{create_collapsed_header_bar, create_header_bar};
+use super::sidebar::create_sidebar;
+use super::status_bar::create_status_bar;
+use super::torrent_list::start_torrent_updates;
+use crate::config::AppConfig;
+
+pub fn build_ui(app: &libadwaita::Application) {
+    let config = Rc::new(RefCell::new(
+        AppConfig::load().unwrap_or_else(|_| AppConfig::default()),
+    ));
+
+    let window = libadwaita::ApplicationWindow::builder()
+        .application(app)
+        .title("Torrenter")
+        .default_width(config.borrow().window_width)
+        .default_height(config.borrow().window_height)
+        .build();
+
+    // Postavi minimalnu širinu i visinu prozora
+    window.set_size_request(700, 900);
+
+    // Create sidebar
+    let (sidebar, sidebar_widgets) = create_sidebar(&window, config.clone());
+    let sidebar_widgets = Rc::new(RefCell::new(sidebar_widgets));
+
+    // Create main area header bar with search AND sort (no add button, no menu)
+    let (header_bar_normal, search_bar, search_entry, sort_revealer, _sort_content) =
+        create_header_bar(&window, config.clone());
+
+    // Create collapsed header bar (kreiran jednom, koristi se po potrebi)
+    let header_bar_collapsed =
+        create_collapsed_header_bar(&window, config.clone(), &search_bar, &sort_revealer);
+
+    // Main area ToolbarView
+    let main_toolbar_view = libadwaita::ToolbarView::new();
+    main_toolbar_view.add_top_bar(&header_bar_normal);
+    main_toolbar_view.add_top_bar(&search_bar);
+    main_toolbar_view.add_top_bar(&sort_revealer);
+
+    // Create status bar labels
+    let dl_speed_label = Rc::new(RefCell::new(gtk::Label::new(Some("↓ 0"))));
+    let ul_speed_label = Rc::new(RefCell::new(gtk::Label::new(Some("↑ 0"))));
+    let count_label = Rc::new(RefCell::new(gtk::Label::new(Some("0 torrents"))));
+
+    // Content
+    let content = create_main_content(
+        config.clone(),
+        dl_speed_label.clone(),
+        ul_speed_label.clone(),
+        count_label.clone(),
+        search_entry,
+        &window,
+        sidebar_widgets,
+    );
+
+    // Status bar
+    let status_bar = create_status_bar(dl_speed_label, ul_speed_label, count_label);
+
+    // Set main content and status bar
+    main_toolbar_view.set_content(Some(&content));
+    main_toolbar_view.add_bottom_bar(&status_bar);
+
+    // Wrap main area in NavigationPage (bez title-a jer sidebar ima svoj title)
+    let main_page = libadwaita::NavigationPage::builder()
+        .child(&main_toolbar_view)
+        .build();
+
+    // Create OverlaySplitView with sidebar and main content
+    let split_view = libadwaita::OverlaySplitView::new();
+    split_view.set_sidebar(Some(&sidebar));
+    split_view.set_content(Some(&main_page));
+    split_view.set_min_sidebar_width(295.0);
+    split_view.set_max_sidebar_width(350.0);
+
+    window.set_content(Some(&split_view));
+
+    // Breakpoint za responsive kolaps sidebar-a kada je prozor uži od 700px
+    let breakpoint = libadwaita::Breakpoint::new(
+        libadwaita::BreakpointCondition::parse("max-width: 932sp").unwrap(),
+    );
+    breakpoint.add_setter(&split_view, "collapsed", Some(&true.to_value()));
+    window.add_breakpoint(breakpoint);
+
+    // Listen for collapse state changes and swap header bars (optimizovano - oba header-a već kreirani)
+    split_view.connect_notify_local(Some("collapsed"), {
+        let main_toolbar_view = main_toolbar_view.clone();
+        let search_bar = search_bar.clone();
+        let sort_revealer = sort_revealer.clone();
+        let header_bar_normal = header_bar_normal.clone();
+        let header_bar_collapsed = header_bar_collapsed.clone();
+
+        move |split_view, _| {
+            let is_collapsed = split_view.is_collapsed();
+            println!("🔄 Sidebar collapsed state changed: {}", is_collapsed);
+
+            if is_collapsed {
+                // Remove normal header, add collapsed header
+                main_toolbar_view.remove(&header_bar_normal);
+                main_toolbar_view.remove(&search_bar);
+                main_toolbar_view.remove(&sort_revealer);
+
+                // Add collapsed header (already created at startup)
+                main_toolbar_view.add_top_bar(&header_bar_collapsed);
+                main_toolbar_view.add_top_bar(&search_bar);
+                main_toolbar_view.add_top_bar(&sort_revealer);
+            } else {
+                // Remove collapsed header, add normal header
+                main_toolbar_view.remove(&header_bar_collapsed);
+                main_toolbar_view.remove(&search_bar);
+                main_toolbar_view.remove(&sort_revealer);
+
+                // Add normal header
+                main_toolbar_view.add_top_bar(&header_bar_normal);
+                main_toolbar_view.add_top_bar(&search_bar);
+                main_toolbar_view.add_top_bar(&sort_revealer);
+            }
+        }
+    });
+
+    // Setup window close handler
+    window.connect_close_request({
+        let config = config.clone();
+        let app_clone = app.clone();
+        move |window| {
+            // Save window size on close
+            let (width, height) = window.default_size();
+            {
+                let mut config_mut = config.borrow_mut();
+                config_mut.window_width = width;
+                config_mut.window_height = height;
+            }
+
+            if let Err(e) = config.borrow().save() {
+                eprintln!("Failed to save config on window close: {}", e);
+            }
+
+            // Quit the application to trigger shutdown handler (which will stop daemon)
+            app_clone.quit();
+
+            gtk::glib::Propagation::Proceed
+        }
+    });
+
+    // Setup keyboard shortcuts and menu actions
+    setup_actions(&window, config.clone());
+
+    window.present();
+
+    // Check if there's a startup torrent argument (magnet link or .torrent file)
+    // and auto-open the add torrent dialog with it
+    if let Some(startup_arg) = crate::take_startup_torrent_arg() {
+        println!("🚀 Auto-opening Add Torrent dialog with: {}", startup_arg);
+
+        // Use idle_add to ensure window is fully displayed before showing dialog
+        gtk::glib::idle_add_local_once({
+            let window = window.clone();
+            let config = config.clone();
+            move || {
+                use crate::ui::dialogs::add_torrent::show_add_dialog_with_initial;
+                let dialog = show_add_dialog_with_initial(&window, config, Some(startup_arg));
+                dialog.present(Some(&window));
+            }
+        });
+    }
+}
+
+fn setup_actions(window: &libadwaita::ApplicationWindow, config: Rc<RefCell<AppConfig>>) {
+    let app = window.application().unwrap();
+
+    // Settings action
+    let settings_action = gtk::gio::SimpleAction::new("settings", None);
+    settings_action.connect_activate({
+        let window = window.clone();
+        let config = config.clone();
+        move |_, _| show_preferences(&window, config.clone())
+    });
+    app.add_action(&settings_action);
+
+    // About action
+    let about_action = gtk::gio::SimpleAction::new("about", None);
+    about_action.connect_activate({
+        let window = window.clone();
+        move |_, _| show_about_dialog(&window)
+    });
+    app.add_action(&about_action);
+
+    // Reconnect action
+    let reconnect_action = gtk::gio::SimpleAction::new("reconnect", None);
+    reconnect_action.connect_activate({
+        let window = window.clone();
+        move |_, _| {
+            perform_reconnect(&window);
+        }
+    });
+    app.add_action(&reconnect_action);
+}
+
+// Show toast message
+pub fn show_toast(window: &libadwaita::ApplicationWindow, message: &str) {
+    // Try to find ToastOverlay in the widget hierarchy
+    if let Some(_content) = window.content() {
+        // Create toast
+        let toast = libadwaita::Toast::new(message);
+        toast.set_timeout(3);
+
+        // Try to add toast to a ToastOverlay if available
+        // For now, just print to console as fallback
+        println!("🔔 {}", message);
+
+        // Alternative: Show as notification in header or status bar
+        // This is a simple implementation - you can enhance it
+    }
+}
+
+// Perform reconnect to transmission daemon
+fn perform_reconnect(window: &libadwaita::ApplicationWindow) {
+    println!("🔄 Starting reconnect process...");
+
+    // Prvo proveri da li daemon već radi i odgovara na RPC
+    match crate::utils::daemon::ensure_daemon_running() {
+        Ok(_) => {
+            println!("✅ Daemon is already working fine");
+            show_toast(window, "Transmission daemon is already connected");
+            return;
+        }
+        Err(_) => {
+            println!("⚠️ Daemon not responding, proceeding with reconnect...");
+        }
+    }
+
+    // Pokaži toast da je reconnect u toku
+    show_toast(window, "Reconnecting to Transmission daemon...");
+
+    // Pokreni reconnect u background thread-u
+    std::thread::spawn(|| {
+        // Kill postojeći daemon
+        let _ = std::process::Command::new("pkill")
+            .arg("-9")
+            .arg("-f")
+            .arg("transmission-daemon")
+            .output();
+
+        // Kratko čekanje
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+
+        // Pokreni novi daemon
+        let result = crate::utils::daemon::ensure_daemon_running();
+
+        match result {
+            Ok(_) => println!("✅ Reconnect successful"),
+            Err(e) => println!("❌ Reconnect failed: {}", e),
+        }
+    });
+}
+
+fn create_main_content(
+    config: Rc<RefCell<AppConfig>>,
+    dl_speed_label: Rc<RefCell<gtk::Label>>,
+    ul_speed_label: Rc<RefCell<gtk::Label>>,
+    count_label: Rc<RefCell<gtk::Label>>,
+    search_entry: gtk::SearchEntry,
+    window: &libadwaita::ApplicationWindow, // DODANO za clipboard monitor
+    sidebar_widgets: Rc<RefCell<super::sidebar::SidebarWidgets>>,
+) -> gtk::Widget {
+    // Main container with proper padding
+    let main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    main_box.set_margin_start(12);
+    main_box.set_margin_end(12);
+    main_box.set_margin_top(12);
+
+    // NOVO: Dodaj clipboard notification na vrh
+    let clipboard_revealer = crate::clipboard_monitor::setup_clipboard_monitoring(window);
+    main_box.append(&clipboard_revealer);
+
+    // Create scrolled window for torrent list
+    let scrolled = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vscrollbar_policy(gtk::PolicyType::Automatic)
+        .vexpand(true)
+        .build();
+
+    // Create list view for torrents with proper styling
+    let torrent_list = gtk::ListBox::new();
+    torrent_list.set_selection_mode(gtk::SelectionMode::None);
+    torrent_list.add_css_class("background");
+
+    // Add placeholder for empty state
+    let placeholder = libadwaita::StatusPage::builder()
+        .title("No torrents")
+        .description("Add a torrent by clicking the '+' button")
+        .icon_name("folder-download-symbolic")
+        .build();
+
+    torrent_list.set_placeholder(Some(&placeholder));
+    scrolled.set_child(Some(&torrent_list));
+    main_box.append(&scrolled);
+
+    // Start periodic updates using the torrent_list module
+    start_torrent_updates(
+        torrent_list.clone(),
+        config,
+        dl_speed_label,
+        ul_speed_label,
+        count_label,
+        search_entry,
+        sidebar_widgets,
+    );
+
+    main_box.upcast()
+}
