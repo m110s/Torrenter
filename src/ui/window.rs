@@ -8,6 +8,7 @@ use std::rc::Rc;
 use super::dialogs::about::show_about_dialog;
 use super::dialogs::preferences::show_preferences;
 use super::header::{create_collapsed_header_bar, create_header_bar};
+use super::piece_map_panel::{build_piece_map_panel, register_piece_map_widgets};
 use super::sidebar::create_sidebar;
 use super::status_bar::create_status_bar;
 use super::torrent_list::{start_torrent_updates, TorrentWidgetCache};
@@ -28,8 +29,23 @@ pub fn build_ui(app: &libadwaita::Application) {
     // Postavi minimalnu širinu i visinu prozora
     window.set_size_request(700, 900);
 
+    // Create piece map OverlaySplitView (true overlay from the right, initially hidden)
+    // collapsed=true — sidebar floats over content, never pushes it aside
+    // pin_sidebar=false (default) — clicking anywhere outside the panel closes it
+    let piece_map_sv = libadwaita::OverlaySplitView::new();
+    piece_map_sv.set_sidebar_position(gtk::PackType::End);
+    piece_map_sv.set_collapsed(true);
+    piece_map_sv.set_show_sidebar(false);
+    piece_map_sv.set_min_sidebar_width(450.0);
+    piece_map_sv.set_max_sidebar_width(450.0);
+
+    // Build piece map panel and register for refresh updates
+    let (piece_map_toolbar, piece_map_widgets) = build_piece_map_panel(&piece_map_sv);
+    register_piece_map_widgets(piece_map_widgets);
+    piece_map_sv.set_sidebar(Some(&piece_map_toolbar));
+
     // Create sidebar
-    let (sidebar, sidebar_widgets) = create_sidebar(&window, config.clone());
+    let (sidebar, sidebar_widgets) = create_sidebar(&window, config.clone(), piece_map_sv.clone());
     let sidebar_widgets = Rc::new(RefCell::new(sidebar_widgets));
 
     // Create main area header bar with search AND sort (no add button, no menu)
@@ -37,8 +53,13 @@ pub fn build_ui(app: &libadwaita::Application) {
         create_header_bar(&window, config.clone());
 
     // Create collapsed header bar (kreiran jednom, koristi se po potrebi)
-    let header_bar_collapsed =
-        create_collapsed_header_bar(&window, config.clone(), &search_bar, &sort_revealer);
+    let header_bar_collapsed = create_collapsed_header_bar(
+        &window,
+        config.clone(),
+        &search_bar,
+        &sort_revealer,
+        piece_map_sv.clone(),
+    );
 
     // Main area ToolbarView
     let main_toolbar_view = libadwaita::ToolbarView::new();
@@ -75,10 +96,13 @@ pub fn build_ui(app: &libadwaita::Application) {
         .child(&main_toolbar_view)
         .build();
 
-    // Create OverlaySplitView with sidebar and main content
+    // Piece map panel wraps the main page (overlay from the right)
+    piece_map_sv.set_content(Some(&main_page));
+
+    // Create OverlaySplitView with sidebar (left) and piece_map_sv (right overlay wrapper)
     let split_view = libadwaita::OverlaySplitView::new();
     split_view.set_sidebar(Some(&sidebar));
-    split_view.set_content(Some(&main_page));
+    split_view.set_content(Some(&piece_map_sv));
     split_view.set_min_sidebar_width(295.0);
     split_view.set_max_sidebar_width(350.0);
 
@@ -126,6 +150,20 @@ pub fn build_ui(app: &libadwaita::Application) {
             }
         }
     });
+
+    // Close piece map when clicking on the left sidebar (it's outside piece_map_sv's content)
+    {
+        let click = gtk::GestureClick::new();
+        click.set_button(0); // any mouse button
+        let piece_map_sv_close = piece_map_sv.clone();
+        click.connect_pressed(move |gesture, _, _, _| {
+            if piece_map_sv_close.shows_sidebar() {
+                piece_map_sv_close.set_show_sidebar(false);
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+            }
+        });
+        sidebar.add_controller(click);
+    }
 
     // Setup window close handler
     window.connect_close_request({

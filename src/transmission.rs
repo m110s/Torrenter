@@ -117,6 +117,14 @@ pub struct TorrentInfo {
     pub is_private: bool,
     #[serde(rename = "isStalled", default)]
     pub is_stalled: bool,
+
+    // Piece map
+    #[serde(default)]
+    pub pieces: Option<String>, // base64 encoded bitfield
+    #[serde(rename = "pieceCount", default)]
+    pub piece_count: i64,
+    #[serde(rename = "pieceSize", default)]
+    pub piece_size: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -634,7 +642,11 @@ impl TransmissionClient {
                 "error",
                 "errorString",
                 // Auto-resume labels
-                "labels"
+                "labels",
+                // Piece map
+                "pieces",
+                "pieceCount",
+                "pieceSize"
             ]),
         );
 

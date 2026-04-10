@@ -302,7 +302,9 @@ pub async fn update_torrent_list(
             if !force_refresh
                 && super::refresh::try_in_place_refresh(&filtered_torrents, &widget_cache)
             {
-                return; // Successful in-place refresh
+                // Still update piece map even on in-place refresh
+                crate::ui::piece_map_panel::update_piece_map_from_cache();
+                return;
             }
 
             // Full rebuild when necessary
@@ -313,6 +315,9 @@ pub async fn update_torrent_list(
                 &sort_criteria,
                 &sort_direction,
             );
+
+            // Update piece map panel with selected torrent data
+            crate::ui::piece_map_panel::update_piece_map_from_cache();
         }
         Ok(Err(e)) => {
             // Check if error is connection refused - daemon is stopped

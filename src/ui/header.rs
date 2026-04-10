@@ -127,6 +127,7 @@ pub fn create_collapsed_header_bar(
     config: Rc<RefCell<AppConfig>>,
     search_bar: &gtk::SearchBar,
     sort_revealer: &gtk::Revealer,
+    piece_map_sv: libadwaita::OverlaySplitView,
 ) -> libadwaita::HeaderBar {
     let header_bar = libadwaita::HeaderBar::new();
 
@@ -157,6 +158,25 @@ pub fn create_collapsed_header_bar(
     });
 
     header_bar.pack_start(&add_button);
+
+    // Piece map toggle button (left, next to Add)
+    let piece_map_btn = gtk::ToggleButton::builder()
+        .icon_name("view-grid-symbolic")
+        .tooltip_text("Show piece map")
+        .build();
+
+    piece_map_sv.bind_property("show-sidebar", &piece_map_btn, "active")
+        .flags(gtk::glib::BindingFlags::BIDIRECTIONAL | gtk::glib::BindingFlags::SYNC_CREATE)
+        .build();
+
+    piece_map_sv.connect_notify_local(Some("show-sidebar"), {
+        let piece_map_btn = piece_map_btn.clone();
+        move |sv, _| {
+            piece_map_btn.set_has_tooltip(!sv.shows_sidebar());
+        }
+    });
+
+    header_bar.pack_start(&piece_map_btn);
 
     // Hamburger menu button
     let menu_button = gtk::MenuButton::builder()
