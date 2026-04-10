@@ -121,6 +121,9 @@ fn initial_load_and_setup_refresh(
                     dialog.add(&files_page);
                     dialog.add(&limits_page);
 
+                    // Ctrl+PageUp/PageDown za navigaciju između tabova
+                    setup_tab_keyboard_navigation(&dialog);
+
                     // NOVO: Setup tab change instant refresh
                     setup_tab_change_instant_refresh(
                         &dialog,
@@ -185,6 +188,72 @@ fn setup_tab_change_instant_refresh(
 }
 
 // NOVA FUNKCIJA: Pronađi ViewStack za instant refresh
+fn setup_tab_keyboard_navigation(dialog: &libadwaita::PreferencesWindow) {
+    let key_ctrl = gtk::EventControllerKey::new();
+    key_ctrl.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let dialog_weak = dialog.downgrade();
+
+    key_ctrl.connect_key_pressed(move |_, keyval, _, modifiers| {
+        let ctrl = modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK);
+        if !ctrl {
+            return gtk::glib::Propagation::Proceed;
+        }
+
+        let delta: i32 = match keyval {
+            gtk::gdk::Key::Page_Down | gtk::gdk::Key::KP_Page_Down => 1,
+            gtk::gdk::Key::Page_Up | gtk::gdk::Key::KP_Page_Up => -1,
+            _ => return gtk::glib::Propagation::Proceed,
+        };
+
+        if let Some(dialog) = dialog_weak.upgrade() {
+            if let Some(viewstack) = find_viewstack(&dialog) {
+                // Pokupi sve child widgete iz ViewStack-a
+                let mut children: Vec<gtk::Widget> = Vec::new();
+                let mut child = viewstack.first_child();
+                while let Some(c) = child {
+                    children.push(c.clone());
+                    child = c.next_sibling();
+                }
+
+                let n = children.len();
+                if n == 0 {
+                    return gtk::glib::Propagation::Proceed;
+                }
+
+                // Nađi trenutni vidljivi child
+                let visible = viewstack.visible_child();
+                let current_idx = visible.as_ref()
+                    .and_then(|v| children.iter().position(|c| c == v))
+                    .unwrap_or(0) as i32;
+
+                let new_idx = (current_idx + delta).rem_euclid(n as i32) as usize;
+                viewstack.set_visible_child(&children[new_idx]);
+            } else {
+                println!("❌ ViewStack NOT found in dialog");
+            }
+        }
+
+        gtk::glib::Propagation::Stop
+    });
+
+    dialog.add_controller(key_ctrl);
+}
+
+fn find_viewstack(widget: &impl IsA<gtk::Widget>) -> Option<libadwaita::ViewStack> {
+    let widget = widget.as_ref();
+    if let Some(vs) = widget.downcast_ref::<libadwaita::ViewStack>() {
+        return Some(vs.clone());
+    }
+    let mut child = widget.first_child();
+    while let Some(c) = child {
+        if let Some(vs) = find_viewstack(&c) {
+            return Some(vs);
+        }
+        child = c.next_sibling();
+    }
+    None
+}
+
 fn find_viewstack_for_instant_refresh(
     widget: &impl IsA<gtk::Widget>,
     torrent_id: i32,

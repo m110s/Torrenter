@@ -491,6 +491,7 @@ fn create_hierarchical_file_list(
             list_row.set_child(Some(&file_row));
             list_row.set_selectable(false);
             list_row.set_activatable(false);
+            list_row.set_focusable(false);
 
             list_row.set_visible(false);
 
@@ -508,6 +509,7 @@ fn create_hierarchical_file_list(
             list_row.set_child(Some(&file_row));
             list_row.set_selectable(false);
             list_row.set_activatable(false);
+            list_row.set_focusable(false);
             container.append(&list_row);
 
             file_rows.push(file_row);
@@ -650,6 +652,7 @@ fn create_folder_header_row(
     list_row.set_child(Some(&folder_row));
     list_row.set_selectable(false);
     list_row.set_activatable(false);
+    list_row.set_focusable(false);
     container.append(&list_row);
 
     (folder_row, folder_checkbox)
