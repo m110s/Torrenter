@@ -11,6 +11,7 @@ use super::{
         create_trackers_page_with_refs,
         create_files_page_with_refs,
         create_limits_page_with_refs,
+        create_health_page,
     },
     refresh::start_simple_refresh,
     helpers::truncate_name,
@@ -27,7 +28,7 @@ pub fn show_torrent_properties(
         .content_height(865)
         .build();
 
-    // Prikaži loading spinner dok se učitavaju podaci
+    // Prikaži loading spinner odmah
     let loading_page = libadwaita::PreferencesPage::new();
     loading_page.set_title("Loading...");
     loading_page.set_icon_name(Some("content-loading-symbolic"));
@@ -49,31 +50,30 @@ pub fn show_torrent_properties(
 
     dialog.present(Some(window));
 
-    // Setup automatski refresh na svakih 3 sekunde
     let torrent_id = torrent.id;
     let transmission_url = transmission_url.to_string();
     let dialog_weak = dialog.downgrade();
+    let window_weak = window.downgrade();
 
-    // Inicijalni load podataka
     initial_load_and_setup_refresh(
         dialog_weak.clone(),
+        window_weak,
         loading_page,
         torrent_id,
         transmission_url.clone(),
     );
-
 }
 
 // Glavna funkcija za inicijalno učitavanje i setup refresh-a
 fn initial_load_and_setup_refresh(
     dialog_weak: gtk::glib::WeakRef<libadwaita::PreferencesDialog>,
+    window_weak: gtk::glib::WeakRef<libadwaita::ApplicationWindow>,
     loading_page: libadwaita::PreferencesPage,
     torrent_id: i32,
     transmission_url: String,
 ) {
     let transmission_url_clone = transmission_url.clone();
 
-    // Asinhrono učitavanje detaljnih podataka
     gtk::glib::spawn_future_local(async move {
         let result = std::thread::spawn(move || -> anyhow::Result<crate::transmission::TorrentInfo> {
             let rt = tokio::runtime::Runtime::new()?;
@@ -99,24 +99,35 @@ fn initial_load_and_setup_refresh(
         if let Some(dialog) = dialog_weak.upgrade() {
             match result {
                 Ok(detailed_torrent) => {
-                    // Ukloni loading page
+                    // Ukloni loading page, dodaj prave tabove
                     dialog.remove(&loading_page);
 
-                    // Kreiraj stranice sa widget reference-ima
                     let (info_page, info_widgets) = create_information_page_with_refs(&detailed_torrent);
                     let (peers_page, peers_widgets) = create_peers_page_with_refs(&detailed_torrent, &transmission_url);
                     let (trackers_page, trackers_widgets) = create_trackers_page_with_refs(&detailed_torrent, &transmission_url);
                     let (files_page, files_widgets) = create_files_page_with_refs(&detailed_torrent, &transmission_url);
                     let (limits_page, _limits_widgets) = create_limits_page_with_refs(&detailed_torrent, &transmission_url);
+                    let health_page = create_health_page(&detailed_torrent, &transmission_url);
 
                     dialog.add(&info_page);
                     dialog.add(&peers_page);
                     dialog.add(&trackers_page);
                     dialog.add(&files_page);
                     dialog.add(&limits_page);
+                    dialog.add(&health_page);
 
-                    // Ctrl+PageUp/PageDown za navigaciju između tabova
-                    setup_tab_keyboard_navigation(&dialog);
+                    // Ctrl+PageUp/PageDown — controller na window, uvek prima evente
+                    let pages = vec![
+                        info_page.clone(),
+                        peers_page.clone(),
+                        trackers_page.clone(),
+                        files_page.clone(),
+                        limits_page.clone(),
+                        health_page.clone(),
+                    ];
+                    if let Some(window) = window_weak.upgrade() {
+                        setup_tab_keyboard_navigation(&window, dialog_weak.clone(), pages);
+                    }
 
                     // NOVO: Setup tab change instant refresh
                     setup_tab_change_instant_refresh(
@@ -159,7 +170,6 @@ fn initial_load_and_setup_refresh(
     });
 }
 
-// NOVA FUNKCIJA: Setup tab change instant refresh
 fn setup_tab_change_instant_refresh(
     dialog: &libadwaita::PreferencesDialog,
     torrent_id: i32,
@@ -169,116 +179,8 @@ fn setup_tab_change_instant_refresh(
     trackers_widgets: super::widgets::TrackersWidgets,
     files_widgets: super::widgets::FilesWidgets,
 ) {
-    // Pronađi ViewStack i povej ga sa tab change instant refresh
-    find_viewstack_for_instant_refresh(
-        dialog,
-        torrent_id,
-        transmission_url,
-        info_widgets,
-        peers_widgets,
-        trackers_widgets,
-        files_widgets,
-    );
-}
-
-// NOVA FUNKCIJA: Pronađi ViewStack za instant refresh
-fn setup_tab_keyboard_navigation(dialog: &libadwaita::PreferencesDialog) {
-    let key_ctrl = gtk::EventControllerKey::new();
-    key_ctrl.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let dialog_weak = dialog.downgrade();
-
-    key_ctrl.connect_key_pressed(move |_, keyval, _, modifiers| {
-        let ctrl = modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK);
-        if !ctrl {
-            return gtk::glib::Propagation::Proceed;
-        }
-
-        let delta: i32 = match keyval {
-            gtk::gdk::Key::Page_Down | gtk::gdk::Key::KP_Page_Down => 1,
-            gtk::gdk::Key::Page_Up | gtk::gdk::Key::KP_Page_Up => -1,
-            _ => return gtk::glib::Propagation::Proceed,
-        };
-
-        if let Some(dialog) = dialog_weak.upgrade() {
-            if let Some(viewstack) = find_viewstack(&dialog) {
-                // Pokupi sve child widgete iz ViewStack-a
-                let mut children: Vec<gtk::Widget> = Vec::new();
-                let mut child = viewstack.first_child();
-                while let Some(c) = child {
-                    children.push(c.clone());
-                    child = c.next_sibling();
-                }
-
-                let n = children.len();
-                if n == 0 {
-                    return gtk::glib::Propagation::Proceed;
-                }
-
-                // Nađi trenutni vidljivi child
-                let visible = viewstack.visible_child();
-                let current_idx = visible.as_ref()
-                    .and_then(|v| children.iter().position(|c| c == v))
-                    .unwrap_or(0) as i32;
-
-                let new_idx = (current_idx + delta).rem_euclid(n as i32) as usize;
-                viewstack.set_visible_child(&children[new_idx]);
-            }
-        }
-
-        gtk::glib::Propagation::Stop
-    });
-
-    dialog.add_controller(key_ctrl);
-}
-
-fn find_viewstack(widget: &impl IsA<gtk::Widget>) -> Option<libadwaita::ViewStack> {
-    let widget = widget.as_ref();
-    if let Some(vs) = widget.downcast_ref::<libadwaita::ViewStack>() {
-        return Some(vs.clone());
-    }
-    let mut child = widget.first_child();
-    while let Some(c) = child {
-        if let Some(vs) = find_viewstack(&c) {
-            return Some(vs);
-        }
-        child = c.next_sibling();
-    }
-    None
-}
-
-fn find_viewstack_for_instant_refresh(
-    widget: &impl IsA<gtk::Widget>,
-    torrent_id: i32,
-    transmission_url: String,
-    info_widgets: super::widgets::InfoWidgets,
-    peers_widgets: super::widgets::PeersWidgets,
-    trackers_widgets: super::widgets::TrackersWidgets,
-    files_widgets: super::widgets::FilesWidgets,
-) {
-    let widget = widget.as_ref();
-
-    // Ako je ViewStack, povej ga
-    if let Some(viewstack) = widget.downcast_ref::<libadwaita::ViewStack>() {
-        viewstack.connect_visible_child_name_notify(move |_| {
-            // UKLONJENA: println!("📑 Tab changed - instant refresh");
-            super::refresh::trigger_instant_refresh(
-                torrent_id,
-                transmission_url.clone(),
-                info_widgets.clone(),
-                peers_widgets.clone(),
-                trackers_widgets.clone(),
-                files_widgets.clone(),
-            );
-        });
-
-        return; // Našli smo ViewStack
-    }
-
-    // Rekurzivno traži kroz decu
-    let mut child = widget.first_child();
-    while let Some(current_child) = child {
-        find_viewstack_for_instant_refresh(
-            &current_child,
+    dialog.connect_notify_local(Some("visible-page"), move |_, _| {
+        super::refresh::trigger_instant_refresh(
             torrent_id,
             transmission_url.clone(),
             info_widgets.clone(),
@@ -286,6 +188,63 @@ fn find_viewstack_for_instant_refresh(
             trackers_widgets.clone(),
             files_widgets.clone(),
         );
-        child = current_child.next_sibling();
+    });
+}
+
+fn setup_tab_keyboard_navigation(
+    window: &libadwaita::ApplicationWindow,
+    dialog_weak: gtk::glib::WeakRef<libadwaita::PreferencesDialog>,
+    pages: Vec<libadwaita::PreferencesPage>,
+) {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let current_idx = Rc::new(Cell::new(0usize));
+    let n = pages.len();
+
+    let key_ctrl = gtk::EventControllerKey::new();
+    key_ctrl.set_propagation_phase(gtk::PropagationPhase::Capture);
+
+    // Ukloni controller sa window-a kada se dijalog zatvori
+    let key_ctrl_weak = key_ctrl.downgrade();
+    let window_weak = window.downgrade();
+    if let Some(dialog) = dialog_weak.upgrade() {
+        dialog.connect_closed(move |_| {
+            if let (Some(window), Some(key_ctrl)) = (window_weak.upgrade(), key_ctrl_weak.upgrade()) {
+                window.remove_controller(&key_ctrl);
+            }
+        });
     }
+
+    key_ctrl.connect_key_pressed(move |_, keyval, _, modifiers| {
+        let Some(dialog) = dialog_weak.upgrade() else {
+            return gtk::glib::Propagation::Proceed;
+        };
+
+        // ESC — zatvori dijalog
+        if keyval == gtk::gdk::Key::Escape {
+            dialog.close();
+            return gtk::glib::Propagation::Stop;
+        }
+
+        let ctrl = modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK);
+        if !ctrl {
+            return gtk::glib::Propagation::Proceed;
+        }
+
+        let delta: i32 = match keyval {
+            gtk::gdk::Key::Page_Down | gtk::gdk::Key::KP_Page_Down => 1,
+            gtk::gdk::Key::Page_Up   | gtk::gdk::Key::KP_Page_Up   => -1,
+            _ => return gtk::glib::Propagation::Proceed,
+        };
+
+        let idx = current_idx.get();
+        let new_idx = (idx as i32 + delta).rem_euclid(n as i32) as usize;
+        current_idx.set(new_idx);
+        dialog.set_visible_page(&pages[new_idx]);
+
+        gtk::glib::Propagation::Stop
+    });
+
+    window.add_controller(key_ctrl);
 }

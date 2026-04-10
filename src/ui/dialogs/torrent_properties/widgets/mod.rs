@@ -6,6 +6,7 @@ pub mod peers;
 pub mod trackers;
 pub mod files;
 pub mod limits;
+pub mod health;
 
 // Re-export glavnih struktura i funkcija
 pub use structs::*;
@@ -14,3 +15,4 @@ pub use peers::*;
 pub use trackers::*;
 pub use files::*;
 pub use limits::*;
+pub use health::*;

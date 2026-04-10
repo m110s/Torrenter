@@ -713,7 +713,11 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
     let group_for_click = group.clone();
     let widget_cache_for_click = widget_cache.clone();
 
-    left_click_gesture.connect_pressed(move |gesture, _, x, y| {
+    left_click_gesture.connect_pressed(move |gesture, n_press, x, y| {
+        // Ignoriši drugi klik duplog klika — double_click_gesture to obrađuje
+        if n_press > 1 {
+            return;
+        }
         // Proveri da li je klik na button-u
         if let Some(widget) = gesture.widget() {
             if let Some(pick) = widget.pick(x, y, gtk::PickFlags::DEFAULT) {

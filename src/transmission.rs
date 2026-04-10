@@ -109,6 +109,14 @@ pub struct TorrentInfo {
     // Auto-resume feature - Transmission labels support
     #[serde(default)]
     pub labels: Vec<String>, // Labels for torrent categorization and pending
+
+    // Health / diagnostics polja
+    #[serde(rename = "metadataPercentComplete", default)]
+    pub metadata_percent_complete: f64,
+    #[serde(rename = "isPrivate", default)]
+    pub is_private: bool,
+    #[serde(rename = "isStalled", default)]
+    pub is_stalled: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -157,6 +165,8 @@ pub struct SessionSettings {
     pub encryption: String,
     #[serde(rename = "dht-enabled")]
     pub dht_enabled: bool,
+    #[serde(rename = "pex-enabled")]
+    pub pex_enabled: bool,
     #[serde(rename = "download-queue-enabled")]
     pub download_queue_enabled: bool,
     #[serde(rename = "download-queue-size")]
@@ -261,6 +271,21 @@ impl TransmissionClient {
             Ok(settings)
         } else {
             Err(anyhow::anyhow!("No arguments in session-get response"))
+        }
+    }
+
+    // Test da li je port otvoren (pita eksterni Transmission server)
+    pub async fn port_test(&mut self) -> anyhow::Result<bool> {
+        let response = self
+            .make_request("port-test", serde_json::Value::Null)
+            .await?;
+
+        if let Some(args) = response.arguments {
+            Ok(args.get("port-is-open")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false))
+        } else {
+            Err(anyhow::anyhow!("No arguments in port-test response"))
         }
     }
 
@@ -521,7 +546,13 @@ impl TransmissionClient {
                 "downloadLimited",
                 "uploadLimited",
                 // Auto-resume labels
-                "labels"
+                "labels",
+                // Health / diagnostics
+                "metadataPercentComplete",
+                "isPrivate",
+                "isStalled",
+                "error",
+                "errorString"
             ]),
         );
 
