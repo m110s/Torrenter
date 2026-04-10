@@ -25,29 +25,48 @@ pub fn show_torrent_properties(
     let dialog = libadwaita::PreferencesDialog::builder()
         .title(&format!("Properties - {}", truncate_name(&torrent.name, 40)))
         .content_width(650)
-        .content_height(865)
+        .content_height(870)
         .build();
 
-    // Prikaži loading spinner odmah
-    let loading_page = libadwaita::PreferencesPage::new();
-    loading_page.set_title("Loading...");
-    loading_page.set_icon_name(Some("content-loading-symbolic"));
+    // Kreiraj sve tabove odmah iz podataka koje već imamo
+    let (info_page, info_widgets) = create_information_page_with_refs(torrent);
+    let (peers_page, peers_widgets) = create_peers_page_with_refs(torrent, transmission_url);
+    let (trackers_page, trackers_widgets) = create_trackers_page_with_refs(torrent, transmission_url);
+    let (files_page, files_widgets) = create_files_page_with_refs(torrent, transmission_url);
+    let (limits_page, _limits_widgets) = create_limits_page_with_refs(torrent, transmission_url);
+    let (health_page, health_widgets) = create_health_page(torrent, transmission_url);
 
-    let loading_group = libadwaita::PreferencesGroup::new();
-    loading_group.set_title("Loading torrent details");
+    dialog.add(&info_page);
+    dialog.add(&peers_page);
+    dialog.add(&trackers_page);
+    dialog.add(&files_page);
+    dialog.add(&limits_page);
+    dialog.add(&health_page);
 
-    let loading_row = libadwaita::ActionRow::builder()
-        .title("Fetching detailed information...")
-        .subtitle("Please wait while we load peer, tracker, and file data")
-        .build();
+    // Keyboard navigacija
+    let pages = vec![
+        info_page.clone(),
+        peers_page.clone(),
+        trackers_page.clone(),
+        files_page.clone(),
+        limits_page.clone(),
+        health_page.clone(),
+    ];
+    setup_tab_keyboard_navigation(window, dialog.downgrade(), pages);
 
-    let spinner = gtk::Spinner::new();
-    spinner.start();
-    loading_row.add_suffix(&spinner);
-    loading_group.add(&loading_row);
-    loading_page.add(&loading_group);
-    dialog.add(&loading_page);
+    // Tab change instant refresh
+    setup_tab_change_instant_refresh(
+        &dialog,
+        torrent.id,
+        transmission_url.to_string(),
+        info_widgets.clone(),
+        peers_widgets.clone(),
+        trackers_widgets.clone(),
+        files_widgets.clone(),
+        health_widgets.clone(),
+    );
 
+    // Prikaži odmah — nema čekanja
     dialog.present(Some(window));
 
     let torrent_id = torrent.id;
@@ -58,22 +77,43 @@ pub fn show_torrent_properties(
     initial_load_and_setup_refresh(
         dialog_weak.clone(),
         window_weak,
-        loading_page,
         torrent_id,
         transmission_url.clone(),
+        info_widgets,
+        peers_widgets,
+        trackers_widgets,
+        files_widgets,
+        health_widgets,
     );
 }
 
 // Glavna funkcija za inicijalno učitavanje i setup refresh-a
 fn initial_load_and_setup_refresh(
     dialog_weak: gtk::glib::WeakRef<libadwaita::PreferencesDialog>,
-    window_weak: gtk::glib::WeakRef<libadwaita::ApplicationWindow>,
-    loading_page: libadwaita::PreferencesPage,
+    _window_weak: gtk::glib::WeakRef<libadwaita::ApplicationWindow>,
     torrent_id: i32,
     transmission_url: String,
+    info_widgets: super::widgets::InfoWidgets,
+    peers_widgets: super::widgets::PeersWidgets,
+    trackers_widgets: super::widgets::TrackersWidgets,
+    files_widgets: super::widgets::FilesWidgets,
+    health_widgets: super::widgets::HealthWidgets,
 ) {
     let transmission_url_clone = transmission_url.clone();
 
+    // Pokrni 3-sekundni refresh odmah
+    start_simple_refresh(
+        dialog_weak.clone(),
+        torrent_id,
+        transmission_url.clone(),
+        info_widgets.clone(),
+        peers_widgets.clone(),
+        trackers_widgets.clone(),
+        files_widgets.clone(),
+        health_widgets.clone(),
+    );
+
+    // Async dohvati detalje i odmah osveži widgete
     gtk::glib::spawn_future_local(async move {
         let result = std::thread::spawn(move || -> anyhow::Result<crate::transmission::TorrentInfo> {
             let rt = tokio::runtime::Runtime::new()?;
@@ -96,62 +136,10 @@ fn initial_load_and_setup_refresh(
             })
         }).join().unwrap_or_else(|_| Err(anyhow::anyhow!("Thread panicked")));
 
-        if let Some(dialog) = dialog_weak.upgrade() {
+        if dialog_weak.upgrade().is_some() {
             match result {
-                Ok(detailed_torrent) => {
-                    // Ukloni loading page, dodaj prave tabove
-                    dialog.remove(&loading_page);
-
-                    let (info_page, info_widgets) = create_information_page_with_refs(&detailed_torrent);
-                    let (peers_page, peers_widgets) = create_peers_page_with_refs(&detailed_torrent, &transmission_url);
-                    let (trackers_page, trackers_widgets) = create_trackers_page_with_refs(&detailed_torrent, &transmission_url);
-                    let (files_page, files_widgets) = create_files_page_with_refs(&detailed_torrent, &transmission_url);
-                    let (limits_page, _limits_widgets) = create_limits_page_with_refs(&detailed_torrent, &transmission_url);
-                    let health_page = create_health_page(&detailed_torrent, &transmission_url);
-
-                    dialog.add(&info_page);
-                    dialog.add(&peers_page);
-                    dialog.add(&trackers_page);
-                    dialog.add(&files_page);
-                    dialog.add(&limits_page);
-                    dialog.add(&health_page);
-
-                    // Ctrl+PageUp/PageDown — controller na window, uvek prima evente
-                    let pages = vec![
-                        info_page.clone(),
-                        peers_page.clone(),
-                        trackers_page.clone(),
-                        files_page.clone(),
-                        limits_page.clone(),
-                        health_page.clone(),
-                    ];
-                    if let Some(window) = window_weak.upgrade() {
-                        setup_tab_keyboard_navigation(&window, dialog_weak.clone(), pages);
-                    }
-
-                    // NOVO: Setup tab change instant refresh
-                    setup_tab_change_instant_refresh(
-                        &dialog,
-                        torrent_id,
-                        transmission_url.clone(),
-                        info_widgets.clone(),
-                        peers_widgets.clone(),
-                        trackers_widgets.clone(),
-                        files_widgets.clone(),
-                    );
-
-                    // Započni postojeći refresh sistem (3 sekunde)
-                    start_simple_refresh(
-                        dialog_weak.clone(),
-                        torrent_id,
-                        transmission_url.clone(),
-                        info_widgets.clone(),
-                        peers_widgets.clone(),
-                        trackers_widgets.clone(),
-                        files_widgets.clone(),
-                    );
-
-                    // NOVO: Pokreni instant refresh odmah
+                Ok(_) => {
+                    // Detalji su stigli — osveži sve tabove
                     super::refresh::trigger_instant_refresh(
                         torrent_id,
                         transmission_url,
@@ -159,11 +147,11 @@ fn initial_load_and_setup_refresh(
                         peers_widgets,
                         trackers_widgets,
                         files_widgets,
+                        health_widgets,
                     );
                 }
                 Err(e) => {
                     eprintln!("Failed to load torrent details: {}", e);
-                    // Možemo dodati error page
                 }
             }
         }
@@ -178,6 +166,7 @@ fn setup_tab_change_instant_refresh(
     peers_widgets: super::widgets::PeersWidgets,
     trackers_widgets: super::widgets::TrackersWidgets,
     files_widgets: super::widgets::FilesWidgets,
+    health_widgets: super::widgets::HealthWidgets,
 ) {
     dialog.connect_notify_local(Some("visible-page"), move |_, _| {
         super::refresh::trigger_instant_refresh(
@@ -187,6 +176,7 @@ fn setup_tab_change_instant_refresh(
             peers_widgets.clone(),
             trackers_widgets.clone(),
             files_widgets.clone(),
+            health_widgets.clone(),
         );
     });
 }

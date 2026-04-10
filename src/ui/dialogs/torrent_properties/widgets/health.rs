@@ -2,50 +2,55 @@ use libadwaita::prelude::*;
 
 use crate::transmission::TorrentInfo;
 use crate::{get_transmission_client, update_client_session_id};
+use super::structs::HealthWidgets;
 
-pub fn create_health_page(torrent: &TorrentInfo, transmission_url: &str) -> libadwaita::PreferencesPage {
+pub fn metadata_subtitle(torrent: &TorrentInfo) -> String {
+    // Transmission ne šalje metadataPercentComplete za gotove torrente (ostaje 0.0)
+    // Ako je torrent 100% done, metadata je definitivo kompletna
+    if torrent.percent_done >= 1.0 || torrent.metadata_percent_complete >= 1.0 {
+        "Complete ✅".to_string()
+    } else if torrent.metadata_percent_complete > 0.0 {
+        format!("{:.0}% ⏳", torrent.metadata_percent_complete * 100.0)
+    } else {
+        "Fetching… ⏳".to_string()
+    }
+}
+
+pub fn create_health_page(torrent: &TorrentInfo, transmission_url: &str) -> (libadwaita::PreferencesPage, HealthWidgets) {
     let page = libadwaita::PreferencesPage::new();
     page.set_title("Health");
     page.set_icon_name(Some("emote-love-symbolic"));
 
-    // ── Metadata ─────────────────────────────────────────────
+    // ── Metadata ─────────────────────────────────────────────────────────────
     let metadata_group = libadwaita::PreferencesGroup::new();
     metadata_group.set_title("Metadata");
 
-    let meta_pct = torrent.metadata_percent_complete;
     let meta_row = libadwaita::ActionRow::builder()
         .title("Metadata fetch")
+        .subtitle(&metadata_subtitle(torrent))
         .build();
-    if meta_pct >= 1.0 {
-        meta_row.set_subtitle("Complete ✅");
-    } else {
-        meta_row.set_subtitle(&format!("{:.0}% ⏳", meta_pct * 100.0));
-    }
-    metadata_group.add(&meta_row);
 
     let private_row = libadwaita::ActionRow::builder()
         .title("Private torrent")
         .subtitle(if torrent.is_private { "Yes 🔒" } else { "No" })
         .build();
-    metadata_group.add(&private_row);
+
+    metadata_group.add(&make_row_pair(meta_row.clone(), private_row.clone()));
 
     let stalled_row = libadwaita::ActionRow::builder()
         .title("Stalled")
         .subtitle(if torrent.is_stalled { "Yes ⚠️" } else { "No ✅" })
         .build();
-    metadata_group.add(&stalled_row);
 
-    if !torrent.error_string.is_empty() {
-        let error_row = libadwaita::ActionRow::builder()
-            .title("Error")
-            .subtitle(&torrent.error_string)
-            .build();
-        metadata_group.add(&error_row);
-    }
+    let error_row = libadwaita::ActionRow::builder()
+        .title("Error")
+        .subtitle(if torrent.error_string.is_empty() { "None ✅" } else { &torrent.error_string })
+        .build();
 
+    metadata_group.add(&make_row_pair(stalled_row.clone(), error_row.clone()));
     page.add(&metadata_group);
 
-    // ── Peer Analysis ────────────────────────────────────────
+    // ── Peer Analysis ─────────────────────────────────────────────────────────
     let peer_group = libadwaita::PreferencesGroup::new();
     peer_group.set_title("Peer Analysis");
 
@@ -55,72 +60,97 @@ pub fn create_health_page(torrent: &TorrentInfo, transmission_url: &str) -> liba
         .title("Total connected")
         .subtitle(&total.to_string())
         .build();
-    peer_group.add(&total_row);
-
     let choking_row = libadwaita::ActionRow::builder()
         .title("Choking us")
-        .subtitle(&format!("{}{}", choking, if choking > 0 && choking == total { "  ⚠️" } else { "" }))
+        .subtitle(&choking_subtitle(choking, total))
         .build();
-    peer_group.add(&choking_row);
+    peer_group.add(&make_row_pair(total_row.clone(), choking_row.clone()));
 
-    let dl_from_row = libadwaita::ActionRow::builder()
+    let downloading_row = libadwaita::ActionRow::builder()
         .title("Downloading from")
         .subtitle(&downloading.to_string())
         .build();
-    peer_group.add(&dl_from_row);
-
-    let dht_row = libadwaita::ActionRow::builder()
-        .title("Via DHT")
-        .subtitle(&via_dht.to_string())
-        .build();
-    peer_group.add(&dht_row);
-
-    let pex_row = libadwaita::ActionRow::builder()
-        .title("Via PEX")
-        .subtitle(&via_pex.to_string())
-        .build();
-    peer_group.add(&pex_row);
-
-    let enc_row = libadwaita::ActionRow::builder()
+    let encrypted_row = libadwaita::ActionRow::builder()
         .title("Encrypted")
         .subtitle(&encrypted.to_string())
         .build();
-    peer_group.add(&enc_row);
+    peer_group.add(&make_row_pair(downloading_row.clone(), encrypted_row.clone()));
+
+    let via_dht_row = libadwaita::ActionRow::builder()
+        .title("Via DHT")
+        .subtitle(&via_dht.to_string())
+        .build();
+    let via_pex_row = libadwaita::ActionRow::builder()
+        .title("Via PEX")
+        .subtitle(&via_pex.to_string())
+        .build();
+    peer_group.add(&make_row_pair(via_dht_row.clone(), via_pex_row.clone()));
 
     page.add(&peer_group);
 
-    // ── Session Config ───────────────────────────────────────
-    // Placeholder redovi koji se popune async
+    // ── Session Config ────────────────────────────────────────────────────────
     let session_group = libadwaita::PreferencesGroup::new();
     session_group.set_title("Session Config");
 
-    let dht_session_row = libadwaita::ActionRow::builder()
-        .title("DHT")
-        .subtitle("Loading…")
-        .build();
-    session_group.add(&dht_session_row);
+    let dht_session_row = libadwaita::ActionRow::builder().title("DHT").subtitle("Loading…").build();
+    let pex_session_row = libadwaita::ActionRow::builder().title("PEX").subtitle("Loading…").build();
+    session_group.add(&make_row_pair(dht_session_row.clone(), pex_session_row.clone()));
 
-    let pex_session_row = libadwaita::ActionRow::builder()
-        .title("PEX")
-        .subtitle("Loading…")
-        .build();
-    session_group.add(&pex_session_row);
-
-    let port_row = libadwaita::ActionRow::builder()
-        .title("Port")
-        .subtitle("Loading…")
-        .build();
-    session_group.add(&port_row);
-
-    let enc_session_row = libadwaita::ActionRow::builder()
-        .title("Encryption")
-        .subtitle("Loading…")
-        .build();
-    session_group.add(&enc_session_row);
+    let port_row = libadwaita::ActionRow::builder().title("Port").subtitle("Loading…").build();
+    let enc_session_row = libadwaita::ActionRow::builder().title("Encryption").subtitle("Loading…").build();
+    session_group.add(&make_row_pair(port_row.clone(), enc_session_row.clone()));
 
     page.add(&session_group);
 
-    // Async load session settings + port test
+    // Async load session settings + port test (jednom pri otvaranju)
+    load_session_config_async(transmission_url, dht_session_row, pex_session_row, port_row, enc_session_row);
+
+    let widgets = HealthWidgets {
+        metadata_fetch_row: meta_row,
+        private_row,
+        stalled_row,
+        error_row,
+        total_row,
+        choking_row,
+        downloading_row,
+        encrypted_row,
+        via_dht_row,
+        via_pex_row,
+    };
+
+    (page, widgets)
+}
+
+pub fn update_health_widgets(widgets: &HealthWidgets, torrent: &TorrentInfo) {
+    widgets.metadata_fetch_row.set_subtitle(&metadata_subtitle(torrent));
+    widgets.private_row.set_subtitle(if torrent.is_private { "Yes 🔒" } else { "No" });
+    widgets.stalled_row.set_subtitle(if torrent.is_stalled { "Yes ⚠️" } else { "No ✅" });
+    widgets.error_row.set_subtitle(if torrent.error_string.is_empty() { "None ✅" } else { &torrent.error_string });
+
+    let (total, choking, downloading, via_dht, via_pex, encrypted) = analyze_peers(torrent);
+    widgets.total_row.set_subtitle(&total.to_string());
+    widgets.choking_row.set_subtitle(&choking_subtitle(choking, total));
+    widgets.downloading_row.set_subtitle(&downloading.to_string());
+    widgets.encrypted_row.set_subtitle(&encrypted.to_string());
+    widgets.via_dht_row.set_subtitle(&via_dht.to_string());
+    widgets.via_pex_row.set_subtitle(&via_pex.to_string());
+}
+
+fn choking_subtitle(choking: usize, total: usize) -> String {
+    if choking > 0 && choking == total && total > 0 {
+        format!("{} ⚠️", choking)
+    } else {
+        choking.to_string()
+    }
+}
+
+fn load_session_config_async(
+    transmission_url: &str,
+    dht_row: libadwaita::ActionRow,
+    pex_row: libadwaita::ActionRow,
+    port_row: libadwaita::ActionRow,
+    enc_row: libadwaita::ActionRow,
+) {
     let url = transmission_url.to_string();
     gtk::glib::spawn_future_local(async move {
         let result = std::thread::spawn(move || -> anyhow::Result<(crate::transmission::SessionSettings, bool)> {
@@ -137,32 +167,36 @@ pub fn create_health_page(torrent: &TorrentInfo, transmission_url: &str) -> liba
         }).join().unwrap_or_else(|_| Err(anyhow::anyhow!("Thread panicked")));
 
         if let Ok((s, port_open)) = result {
-            dht_session_row.set_subtitle(if s.dht_enabled { "Enabled ✅" } else { "Disabled ❌" });
-            pex_session_row.set_subtitle(if s.pex_enabled { "Enabled ✅" } else { "Disabled ❌" });
-
-            let port_text = if port_open {
-                format!("{}  ✅ open", s.peer_port)
-            } else {
-                format!("{}  ❌ closed", s.peer_port)
-            };
-            port_row.set_subtitle(&port_text);
-
-            let enc_text = match s.encryption.as_str() {
+            dht_row.set_subtitle(if s.dht_enabled { "Enabled ✅" } else { "Disabled ❌" });
+            pex_row.set_subtitle(if s.pex_enabled { "Enabled ✅" } else { "Disabled ❌" });
+            port_row.set_subtitle(&format!("{}  {}", s.peer_port, if port_open { "✅ open" } else { "❌ closed" }));
+            enc_row.set_subtitle(match s.encryption.as_str() {
                 "required"  => "Required 🔒",
                 "preferred" => "Preferred",
-                "tolerated" => "Tolerated (plain allowed)",
+                "tolerated" => "Tolerated",
                 other       => other,
-            };
-            enc_session_row.set_subtitle(enc_text);
+            });
         } else {
-            dht_session_row.set_subtitle("Unavailable");
-            pex_session_row.set_subtitle("Unavailable");
+            dht_row.set_subtitle("Unavailable");
+            pex_row.set_subtitle("Unavailable");
             port_row.set_subtitle("Unavailable");
-            enc_session_row.set_subtitle("Unavailable");
+            enc_row.set_subtitle("Unavailable");
         }
     });
+}
 
-    page
+// Kreira par redova u horizontalnom Box-u — isti pattern kao Info tab
+fn make_row_pair(left: libadwaita::ActionRow, right: libadwaita::ActionRow) -> libadwaita::ActionRow {
+    let container = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    container.set_homogeneous(true);
+    container.set_margin_start(12);
+    container.set_margin_end(12);
+    container.append(&left);
+    container.append(&right);
+
+    let wrapper = libadwaita::ActionRow::new();
+    wrapper.set_child(Some(&container));
+    wrapper
 }
 
 fn analyze_peers(torrent: &TorrentInfo) -> (usize, usize, usize, usize, usize, usize) {
@@ -179,7 +213,6 @@ fn analyze_peers(torrent: &TorrentInfo) -> (usize, usize, usize, usize, usize, u
     let mut encrypted = 0usize;
 
     for peer in peers {
-        // clientIsChoked = they are choking us (we can't download from them)
         if peer.get("clientIsChoked").and_then(|v| v.as_bool()).unwrap_or(false) {
             choking += 1;
         }

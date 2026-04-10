@@ -1,6 +1,20 @@
 // Widget reference struct-ovi za in-place refresh
 
 #[derive(Clone)]
+pub struct HealthWidgets {
+    pub metadata_fetch_row: libadwaita::ActionRow,
+    pub private_row: libadwaita::ActionRow,
+    pub stalled_row: libadwaita::ActionRow,
+    pub error_row: libadwaita::ActionRow,
+    pub total_row: libadwaita::ActionRow,
+    pub choking_row: libadwaita::ActionRow,
+    pub downloading_row: libadwaita::ActionRow,
+    pub encrypted_row: libadwaita::ActionRow,
+    pub via_dht_row: libadwaita::ActionRow,
+    pub via_pex_row: libadwaita::ActionRow,
+}
+
+#[derive(Clone)]
 pub struct InfoWidgets {
     pub progress_bar: libadwaita::ActionRow,  // SADA JE ActionRow umesto ProgressBar!
     pub progress_row: libadwaita::ActionRow,

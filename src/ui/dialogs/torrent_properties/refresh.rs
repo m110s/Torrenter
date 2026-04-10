@@ -5,7 +5,8 @@ use crate::utils::{format_size, format_speed};
 use crate::{get_transmission_client, update_client_session_id};
 
 use super::helpers::*;
-use super::widgets::{FilesWidgets, InfoWidgets, PeersWidgets, TrackersWidgets};
+use super::widgets::{FilesWidgets, HealthWidgets, InfoWidgets, PeersWidgets, TrackersWidgets};
+use super::widgets::health::update_health_widgets;
 
 // === WANTED FILES FUNKCIJE - LOKALNE VERZIJE ZA REFRESH ===
 
@@ -98,6 +99,7 @@ pub fn trigger_instant_refresh(
     peers_widgets: PeersWidgets,
     trackers_widgets: TrackersWidgets,
     files_widgets: FilesWidgets,
+    health_widgets: HealthWidgets,
 ) {
     // ISPRAVKA: Koristi spawn_future_local umesto std::thread::spawn
     // jer GTK widget-i nisu Send i ne mogu se slati između thread-ova
@@ -133,6 +135,7 @@ pub fn trigger_instant_refresh(
                 update_peers_widgets(&peers_widgets, &torrent);
                 update_trackers_widgets(&trackers_widgets, &torrent);
                 update_files_widgets(&files_widgets, &torrent);
+                update_health_widgets(&health_widgets, &torrent);
             }
             Err(e) => {
                 eprintln!("❌ Instant refresh failed: {}", e);
@@ -152,6 +155,7 @@ pub fn start_simple_refresh(
     peers_widgets: PeersWidgets,
     trackers_widgets: TrackersWidgets,
     files_widgets: FilesWidgets,
+    health_widgets: HealthWidgets,
 ) {
     // Timeout na svakih 3 sekunde - JEDNOSTAVAN!
     gtk::glib::timeout_add_seconds_local(3, move || {
@@ -161,6 +165,7 @@ pub fn start_simple_refresh(
         let peers_widgets = peers_widgets.clone();
         let trackers_widgets = trackers_widgets.clone();
         let files_widgets = files_widgets.clone();
+        let health_widgets = health_widgets.clone();
 
         gtk::glib::spawn_future_local(async move {
             // Učitaj nove podatke
@@ -198,6 +203,7 @@ pub fn start_simple_refresh(
                     update_peers_widgets(&peers_widgets, &updated_torrent);
                     update_trackers_widgets(&trackers_widgets, &updated_torrent);
                     update_files_widgets(&files_widgets, &updated_torrent);
+                    update_health_widgets(&health_widgets, &updated_torrent);
                 }
             }
         });
