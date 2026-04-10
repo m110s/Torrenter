@@ -228,8 +228,6 @@ fn setup_tab_keyboard_navigation(dialog: &libadwaita::PreferencesWindow) {
 
                 let new_idx = (current_idx + delta).rem_euclid(n as i32) as usize;
                 viewstack.set_visible_child(&children[new_idx]);
-            } else {
-                println!("❌ ViewStack NOT found in dialog");
             }
         }
 

@@ -19,6 +19,8 @@ pub struct AppConfig {
 
     // Network podešavanja
     pub dht_enabled: bool,
+    #[serde(default = "default_pex_enabled")]
+    pub pex_enabled: bool,
 
     // Ostala podešavanja
     pub download_dir: PathBuf,
@@ -28,6 +30,10 @@ pub struct AppConfig {
     pub sort_criteria: String, // "name", "progress", "size", etc.
     #[serde(default = "default_sort_direction")]
     pub sort_direction: String, // "asc", "desc"
+}
+
+fn default_pex_enabled() -> bool {
+    true
 }
 
 fn default_sort_criteria() -> String {
@@ -50,6 +56,7 @@ impl Default for AppConfig {
             theme: "auto".to_string(), // Default na Auto (prati sistem)
             transmission_url: "http://localhost:9091/transmission/rpc".to_string(),
             dht_enabled: true, // Enabled by default
+            pex_enabled: true, // Enabled by default
             download_dir: dirs::download_dir().unwrap_or_else(|| PathBuf::from("./downloads")),
             sort_criteria: "name".to_string(),
             sort_direction: "asc".to_string(),
@@ -100,6 +107,12 @@ impl AppConfig {
                                 if !obj.contains_key("dht_enabled") {
                                     obj.insert(
                                         "dht_enabled".to_string(),
+                                        serde_json::Value::Bool(true),
+                                    );
+                                }
+                                if !obj.contains_key("pex_enabled") {
+                                    obj.insert(
+                                        "pex_enabled".to_string(),
                                         serde_json::Value::Bool(true),
                                     );
                                 }

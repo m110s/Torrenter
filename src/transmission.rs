@@ -375,6 +375,22 @@ impl TransmissionClient {
         }
     }
 
+    pub async fn set_pex(&mut self, enabled: bool) -> anyhow::Result<()> {
+        let mut arguments = HashMap::new();
+        arguments.insert("pex-enabled", serde_json::Value::Bool(enabled));
+
+        let response = self
+            .make_request("session-set", serde_json::to_value(arguments)?)
+            .await?;
+
+        if response.result == "success" {
+            println!("Successfully updated PEX: {}", enabled);
+            Ok(())
+        } else {
+            Err(anyhow::anyhow!("Failed to set PEX: {}", response.result))
+        }
+    }
+
     // NOVA METODA: Postavljanje download queue
     pub async fn set_download_queue(&mut self, enabled: bool, size: u32) -> anyhow::Result<()> {
         let mut arguments = HashMap::new();

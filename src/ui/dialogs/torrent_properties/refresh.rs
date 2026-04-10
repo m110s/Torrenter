@@ -456,6 +456,13 @@ pub fn update_peers_widgets(widgets: &PeersWidgets, torrent: &crate::transmissio
     let peer_list_title = format!("Peer List ({} total)", connected_peers);
     widgets.peer_list_title_row.set_title(&peer_list_title);
 
+    // Pomeri fokus pre brisanja da se izbegne grab_focus na orphan row
+    if let Some(root) = widgets.peer_list_container.root() {
+        if let Some(window) = root.downcast_ref::<gtk::Window>() {
+            gtk::prelude::GtkWindowExt::set_focus(window, gtk::Widget::NONE);
+        }
+    }
+
     // Očisti postojeće peer widget-e iz kontejnera
     while let Some(child) = widgets.peer_list_container.first_child() {
         widgets.peer_list_container.remove(&child);

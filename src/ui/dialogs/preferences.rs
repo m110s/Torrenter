@@ -313,8 +313,8 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
 
     // DHT Settings Group
     let dht_group = libadwaita::PreferencesGroup::new();
-    dht_group.set_title("DHT Settings");
-    dht_group.set_description(Some("Distributed Hash Table for peer discovery"));
+    dht_group.set_title("Peer Discovery");
+    dht_group.set_description(Some("DHT and PEX settings for finding peers"));
 
     let dht_row = libadwaita::SwitchRow::builder()
         .title("Enable DHT")
@@ -353,6 +353,44 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     });
 
     dht_group.add(&dht_row);
+
+    let pex_row = libadwaita::SwitchRow::builder()
+        .title("Enable PEX")
+        .subtitle("Peer Exchange — share peer lists between connected peers")
+        .build();
+
+    {
+        let config_borrow = config.borrow();
+        pex_row.set_active(config_borrow.pex_enabled);
+    }
+
+    pex_row.connect_active_notify({
+        let config = config.clone();
+        move |switch| {
+            let enabled = switch.is_active();
+            config.borrow_mut().pex_enabled = enabled;
+
+            let transmission_url = config.borrow().transmission_url.clone();
+            std::thread::spawn(move || {
+                if let Ok(rt) = tokio::runtime::Runtime::new() {
+                    rt.block_on(async {
+                        if let Ok(mut client) = get_transmission_client(&transmission_url) {
+                            if let Err(e) = client.set_pex(enabled).await {
+                                eprintln!("Failed to update PEX setting: {}", e);
+                            } else {
+                                println!("✅ Updated PEX setting: {}", enabled);
+                            }
+                            if let Some(session_id) = &client.session_id {
+                                update_client_session_id(&transmission_url, session_id.clone());
+                            }
+                        }
+                    });
+                }
+            });
+        }
+    });
+
+    dht_group.add(&pex_row);
     general_page.add(&dht_group);
 
     // Downloading Page
