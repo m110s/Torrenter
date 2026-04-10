@@ -145,7 +145,7 @@ pub fn trigger_instant_refresh(
 
 // Jednostavan refresh sistem
 pub fn start_simple_refresh(
-    dialog_weak: gtk::glib::WeakRef<libadwaita::PreferencesWindow>,
+    dialog_weak: gtk::glib::WeakRef<libadwaita::PreferencesDialog>,
     torrent_id: i32,
     transmission_url: String,
     info_widgets: InfoWidgets,

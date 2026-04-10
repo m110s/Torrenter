@@ -21,12 +21,10 @@ pub fn show_torrent_properties(
     torrent: &TorrentInfo,
     transmission_url: &str
 ) {
-    let dialog = libadwaita::PreferencesWindow::builder()
+    let dialog = libadwaita::PreferencesDialog::builder()
         .title(&format!("Properties - {}", truncate_name(&torrent.name, 40)))
-        .modal(true)
-        .transient_for(window)
-        .default_width(650)
-        .default_height(865)
+        .content_width(650)
+        .content_height(865)
         .build();
 
     // Prikaži loading spinner dok se učitavaju podaci
@@ -49,7 +47,7 @@ pub fn show_torrent_properties(
     loading_page.add(&loading_group);
     dialog.add(&loading_page);
 
-    dialog.present();
+    dialog.present(Some(window));
 
     // Setup automatski refresh na svakih 3 sekunde
     let torrent_id = torrent.id;
@@ -64,15 +62,11 @@ pub fn show_torrent_properties(
         transmission_url.clone(),
     );
 
-    // Setup close handler
-    dialog.connect_close_request(move |_| {
-        gtk::glib::Propagation::Proceed
-    });
 }
 
 // Glavna funkcija za inicijalno učitavanje i setup refresh-a
 fn initial_load_and_setup_refresh(
-    dialog_weak: gtk::glib::WeakRef<libadwaita::PreferencesWindow>,
+    dialog_weak: gtk::glib::WeakRef<libadwaita::PreferencesDialog>,
     loading_page: libadwaita::PreferencesPage,
     torrent_id: i32,
     transmission_url: String,
@@ -167,7 +161,7 @@ fn initial_load_and_setup_refresh(
 
 // NOVA FUNKCIJA: Setup tab change instant refresh
 fn setup_tab_change_instant_refresh(
-    dialog: &libadwaita::PreferencesWindow,
+    dialog: &libadwaita::PreferencesDialog,
     torrent_id: i32,
     transmission_url: String,
     info_widgets: super::widgets::InfoWidgets,
@@ -188,7 +182,7 @@ fn setup_tab_change_instant_refresh(
 }
 
 // NOVA FUNKCIJA: Pronađi ViewStack za instant refresh
-fn setup_tab_keyboard_navigation(dialog: &libadwaita::PreferencesWindow) {
+fn setup_tab_keyboard_navigation(dialog: &libadwaita::PreferencesDialog) {
     let key_ctrl = gtk::EventControllerKey::new();
     key_ctrl.set_propagation_phase(gtk::PropagationPhase::Capture);
     let dialog_weak = dialog.downgrade();

@@ -80,12 +80,10 @@ fn format_path_subtitle(path: &str, free_space: i64) -> String {
 }
 
 pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCell<AppConfig>>) {
-    let dialog = libadwaita::PreferencesWindow::builder()
+    let dialog = libadwaita::PreferencesDialog::builder()
         .title("Settings")
-        .modal(true)
-        .transient_for(window)
-        .default_width(514)
-        .default_height(660)
+        .content_width(514)
+        .content_height(660)
         .build();
 
     // General Page
@@ -427,7 +425,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     }
 
     dir_button.connect_clicked({
-        let window = dialog.clone();
+        let window = window.clone();
         let config = config.clone();
         let download_dir_row = download_dir_row.clone();
         move |_button| {
@@ -961,7 +959,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     dialog.add(&network_page);
 
     let config_clone = config.clone();
-    dialog.connect_close_request(move |_| {
+    dialog.connect_closed(move |_| {
         match config_clone.borrow().save() {
             Ok(_) => println!("✅ Config saved successfully when closing settings"),
             Err(e) => eprintln!("❌ Failed to save config: {}", e),
@@ -972,9 +970,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
             let config_borrow = config_clone.borrow();
             apply_speed_limits_to_transmission(&*config_borrow);
         }
-
-        gtk::glib::Propagation::Proceed
     });
 
-    dialog.present();
+    dialog.present(Some(window));
 }

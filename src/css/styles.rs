@@ -18,7 +18,7 @@ pub fn hide_all_tooltips() {
     }
     if let Some(display) = gtk::gdk::Display::default() {
         let provider = gtk::CssProvider::new();
-        provider.load_from_data("tooltip { opacity: 0; }");
+        provider.load_from_string("tooltip { opacity: 0; }");
         gtk::style_context_add_provider_for_display(
             &display,
             &provider,
@@ -46,7 +46,7 @@ pub fn show_all_tooltips() {
 
 pub fn load_css() {
     let provider = gtk::CssProvider::new();
-    provider.load_from_data(MAIN_CSS);
+    provider.load_from_string(MAIN_CSS);
 
     gtk::style_context_add_provider_for_display(
         &gtk::gdk::Display::default().expect("Could not connect to a display."),
