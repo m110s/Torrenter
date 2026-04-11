@@ -25,6 +25,7 @@ pub struct PieceMapWidgets {
     pub eta_label: gtk::Label,
     pub piece_count_label: gtk::Label,
     pub drawing_area: gtk::DrawingArea,
+    pub piece_scrolled: gtk::ScrolledWindow,
     /// Shared data between update function and Cairo draw func
     pub torrent_data: Rc<RefCell<Option<TorrentInfo>>>,
 }
@@ -158,11 +159,12 @@ pub fn build_piece_map_panel(
         }
     });
 
-    // ScrolledWindow ograničava visinu frame-a, kockice se skroluju unutra
+    // ScrolledWindow prati prirodnu visinu drawing area (koliko pieces ima)
+    // Spoljni scrolled window skroluje ako prelazi prozor
     let piece_scrolled = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
-        .vscrollbar_policy(gtk::PolicyType::Automatic)
-        .vexpand(true)
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
         .child(&drawing_area)
         .build();
 
@@ -194,6 +196,7 @@ pub fn build_piece_map_panel(
         eta_label,
         piece_count_label,
         drawing_area,
+        piece_scrolled,
         torrent_data,
     };
 
@@ -277,7 +280,7 @@ pub fn update_piece_map_panel(widgets: &PieceMapWidgets, torrent: Option<&Torren
 
     let piece_count = t_with_pieces.piece_count;
     *widgets.torrent_data.borrow_mut() = Some(t_with_pieces);
-    update_drawing_height(&widgets.drawing_area, piece_count as usize);
+    update_drawing_height(&widgets.drawing_area, &widgets.piece_scrolled, piece_count as usize);
     widgets.drawing_area.queue_draw();
 }
 
@@ -344,9 +347,12 @@ fn get_accent_rgb() -> (f64, f64, f64) {
     (color.red() as f64, color.green() as f64, color.blue() as f64)
 }
 
-fn update_drawing_height(area: &gtk::DrawingArea, piece_count: usize) {
+fn update_drawing_height(area: &gtk::DrawingArea, scrolled: &gtk::ScrolledWindow, piece_count: usize) {
     if piece_count == 0 {
         area.set_content_height(50);
+        scrolled.set_propagate_natural_height(true);
+        scrolled.set_vexpand(false);
+        scrolled.set_vscrollbar_policy(gtk::PolicyType::Never);
         return;
     }
 
@@ -355,13 +361,26 @@ fn update_drawing_height(area: &gtk::DrawingArea, piece_count: usize) {
     let step = sq + gap;
 
     let available = area.width() as f64;
-    let width = if available > 16.0 { available } else { 402.0 }; // 450 - 48px margins
+    let width = if available > 16.0 { available } else { 402.0 };
 
     let cols = ((width / step).floor() as usize).max(1);
     let rows = (piece_count + cols - 1) / cols;
     let height = (rows as f64 * step + 4.0) as i32;
 
     area.set_content_height(height.max(50));
+
+    // Ako pieces staju u panel → prirodna visina, bez scroll-a
+    // Ako ne staju → vexpand + unutrašnji scroll
+    let panel_height = 500; // konzervativna procena vidljive visine panela
+    if height <= panel_height {
+        scrolled.set_propagate_natural_height(true);
+        scrolled.set_vexpand(false);
+        scrolled.set_vscrollbar_policy(gtk::PolicyType::Never);
+    } else {
+        scrolled.set_propagate_natural_height(false);
+        scrolled.set_vexpand(true);
+        scrolled.set_vscrollbar_policy(gtk::PolicyType::Automatic);
+    }
 }
 
 // ── Widget helpers ────────────────────────────────────────────────────────────
@@ -476,7 +495,7 @@ pub fn start_pieces_refresh_timer(
                             t.piece_size = piece_size;
                         }
                         drop(borrow);
-                        update_drawing_height(&widgets.drawing_area, piece_count as usize);
+                        update_drawing_height(&widgets.drawing_area, &widgets.piece_scrolled, piece_count as usize);
                         widgets.drawing_area.queue_draw();
                     }
                 });
@@ -515,7 +534,15 @@ pub fn fetch_pieces_now(transmission_url: String) {
                         t.piece_size = piece_size;
                     }
                     drop(borrow);
-                    update_drawing_height(&widgets.drawing_area, piece_count as usize);
+                    // Ažuriraj piece_count_label odmah
+                    if piece_count > 0 {
+                        widgets.piece_count_label.set_text(&format!(
+                            "{} × {}",
+                            piece_count,
+                            crate::utils::format_size(piece_size)
+                        ));
+                    }
+                    update_drawing_height(&widgets.drawing_area, &widgets.piece_scrolled, piece_count as usize);
                     widgets.drawing_area.queue_draw();
                 }
             });
