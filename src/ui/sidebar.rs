@@ -8,6 +8,27 @@ use std::rc::Rc;
 use super::dialogs::add_torrent::show_add_dialog;
 use crate::config::AppConfig;
 
+pub fn show_shortcuts_window(window: &libadwaita::ApplicationWindow) {
+    let dialog = libadwaita::ShortcutsDialog::new();
+
+    // Torrent List sekcija
+    let list_section = libadwaita::ShortcutsSection::new(Some("Torrent List"));
+    list_section.add(libadwaita::ShortcutsItem::new("Navigate Up", "Up"));
+    list_section.add(libadwaita::ShortcutsItem::new("Navigate Down", "Down"));
+    list_section.add(libadwaita::ShortcutsItem::new("Open Properties", "Return"));
+    list_section.add(libadwaita::ShortcutsItem::new("Toggle Piece Map", "<ctrl>m"));
+    dialog.add(list_section);
+
+    // Properties Dialog sekcija
+    let props_section = libadwaita::ShortcutsSection::new(Some("Properties Dialog"));
+    props_section.add(libadwaita::ShortcutsItem::new("Next Tab", "<ctrl>Page_Down"));
+    props_section.add(libadwaita::ShortcutsItem::new("Previous Tab", "<ctrl>Page_Up"));
+    props_section.add(libadwaita::ShortcutsItem::new("Close Dialog", "Escape"));
+    dialog.add(props_section);
+
+    dialog.present(Some(window));
+}
+
 /// Struktura koja drži reference na sve widgete u sidebar-u za ažuriranje
 #[derive(Clone)]
 pub struct SidebarWidgets {
@@ -197,11 +218,34 @@ fn create_sidebar_header(
 
     popover_box.append(&reconnect_btn);
 
-    // Separator između Reconnect i ostalih opcija
-    let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
-    separator.set_margin_top(4);
-    separator.set_margin_bottom(4);
-    popover_box.append(&separator);
+    // Separator ispod Reconnect
+    let sep1 = gtk::Separator::new(gtk::Orientation::Horizontal);
+    sep1.set_margin_top(4);
+    sep1.set_margin_bottom(4);
+    popover_box.append(&sep1);
+
+    // Shortcuts dugme
+    let shortcuts_btn = gtk::Button::builder()
+        .label("Shortcuts")
+        .css_classes(["flat"])
+        .hexpand(true)
+        .build();
+    shortcuts_btn.child().unwrap().set_halign(gtk::Align::Start);
+    shortcuts_btn.connect_clicked({
+        let popover = popover.clone();
+        let window = window.clone();
+        move |_| {
+            popover.popdown();
+            show_shortcuts_window(&window);
+        }
+    });
+    popover_box.append(&shortcuts_btn);
+
+    // Separator ispod Shortcuts
+    let sep2 = gtk::Separator::new(gtk::Orientation::Horizontal);
+    sep2.set_margin_top(4);
+    sep2.set_margin_bottom(4);
+    popover_box.append(&sep2);
 
     popover_box.append(&preferences_btn);
     popover_box.append(&about_btn);
