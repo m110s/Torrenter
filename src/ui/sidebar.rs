@@ -113,18 +113,16 @@ fn create_sidebar_header(
 
     header_bar.pack_start(&add_button);
 
-    // Piece map toggle button (left, next to Add)
+    // Piece map toggle button (lijevo, pored Add)
     let piece_map_btn = gtk::ToggleButton::builder()
         .icon_name("view-grid-symbolic")
         .tooltip_text("Show piece map")
         .build();
 
-    // Sync button state with sidebar visibility
     piece_map_sv.bind_property("show-sidebar", &piece_map_btn, "active")
         .flags(gtk::glib::BindingFlags::BIDIRECTIONAL | gtk::glib::BindingFlags::SYNC_CREATE)
         .build();
 
-    // Hide tooltip while panel is open
     piece_map_sv.connect_notify_local(Some("show-sidebar"), {
         let piece_map_btn = piece_map_btn.clone();
         move |sv, _| {

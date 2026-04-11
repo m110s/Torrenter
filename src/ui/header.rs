@@ -159,7 +159,7 @@ pub fn create_collapsed_header_bar(
 
     header_bar.pack_start(&add_button);
 
-    // Piece map toggle button (left, next to Add)
+    // Piece map toggle button (lijevo, pored Add)
     let piece_map_btn = gtk::ToggleButton::builder()
         .icon_name("view-grid-symbolic")
         .tooltip_text("Show piece map")

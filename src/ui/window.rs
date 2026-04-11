@@ -8,7 +8,7 @@ use std::rc::Rc;
 use super::dialogs::about::show_about_dialog;
 use super::dialogs::preferences::show_preferences;
 use super::header::{create_collapsed_header_bar, create_header_bar};
-use super::piece_map_panel::{build_piece_map_panel, register_piece_map_widgets};
+use super::piece_map_panel::{build_piece_map_panel, register_piece_map_widgets, start_pieces_refresh_timer};
 use super::sidebar::create_sidebar;
 use super::status_bar::create_status_bar;
 use super::torrent_list::{start_torrent_updates, TorrentWidgetCache};
@@ -29,20 +29,28 @@ pub fn build_ui(app: &libadwaita::Application) {
     // Postavi minimalnu širinu i visinu prozora
     window.set_size_request(700, 900);
 
-    // Create piece map OverlaySplitView (true overlay from the right, initially hidden)
-    // collapsed=true — sidebar floats over content, never pushes it aside
-    // pin_sidebar=false (default) — clicking anywhere outside the panel closes it
+    // Piece map OverlaySplitView (overlay s desne strane, inicijalno skriveno)
     let piece_map_sv = libadwaita::OverlaySplitView::new();
     piece_map_sv.set_sidebar_position(gtk::PackType::End);
     piece_map_sv.set_collapsed(true);
     piece_map_sv.set_show_sidebar(false);
-    piece_map_sv.set_min_sidebar_width(450.0);
-    piece_map_sv.set_max_sidebar_width(450.0);
+    piece_map_sv.set_min_sidebar_width(500.0);
+    piece_map_sv.set_max_sidebar_width(500.0);
 
-    // Build piece map panel and register for refresh updates
     let (piece_map_toolbar, piece_map_widgets) = build_piece_map_panel(&piece_map_sv);
     register_piece_map_widgets(piece_map_widgets);
     piece_map_sv.set_sidebar(Some(&piece_map_toolbar));
+
+    // Odmah popuni panel kad se otvori (ne čekaj 2s refresh ni 3s pieces timer)
+    {
+        let transmission_url = config.borrow().transmission_url.clone();
+        piece_map_sv.connect_notify_local(Some("show-sidebar"), move |sv, _| {
+            if sv.shows_sidebar() {
+                super::piece_map_panel::update_piece_map_from_cache();
+                super::piece_map_panel::fetch_pieces_now(transmission_url.clone());
+            }
+        });
+    }
 
     // Create sidebar
     let (sidebar, sidebar_widgets) = create_sidebar(&window, config.clone(), piece_map_sv.clone());
@@ -96,10 +104,10 @@ pub fn build_ui(app: &libadwaita::Application) {
         .child(&main_toolbar_view)
         .build();
 
-    // Piece map panel wraps the main page (overlay from the right)
+    // Piece map panel wraps main page (overlay s desne strane)
     piece_map_sv.set_content(Some(&main_page));
 
-    // Create OverlaySplitView with sidebar (left) and piece_map_sv (right overlay wrapper)
+    // Create OverlaySplitView with sidebar and piece_map_sv as content
     let split_view = libadwaita::OverlaySplitView::new();
     split_view.set_sidebar(Some(&sidebar));
     split_view.set_content(Some(&piece_map_sv));
@@ -151,10 +159,10 @@ pub fn build_ui(app: &libadwaita::Application) {
         }
     });
 
-    // Close piece map when clicking on the left sidebar (it's outside piece_map_sv's content)
+    // Zatvori piece map panel klikom na lijevi sidebar
     {
         let click = gtk::GestureClick::new();
-        click.set_button(0); // any mouse button
+        click.set_button(0);
         let piece_map_sv_close = piece_map_sv.clone();
         click.connect_pressed(move |gesture, _, _, _| {
             if piece_map_sv_close.shows_sidebar() {
@@ -164,6 +172,10 @@ pub fn build_ui(app: &libadwaita::Application) {
         });
         sidebar.add_controller(click);
     }
+
+    // Pokreni 3s timer za osvježavanje piece mape (samo kad je panel otvoren)
+    let transmission_url = config.borrow().transmission_url.clone();
+    start_pieces_refresh_timer(piece_map_sv.clone(), transmission_url);
 
     // Setup window close handler
     window.connect_close_request({

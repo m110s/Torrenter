@@ -2,7 +2,6 @@
 
 use gtk::cairo;
 use gtk::prelude::*;
-use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -131,21 +130,22 @@ pub fn build_piece_map_panel(
     transfer_section.append(&cols);
     content_box.append(&transfer_section);
 
-    // ── Piece map section — card styled via PreferencesGroup ──────────────────
-    let pieces_group = libadwaita::PreferencesGroup::new();
-    pieces_group.set_title("Piece Map");
+    // ── Piece map — Frame (card+view) sa ScrolledWindow unutra ───────────────
+    let pieces_section = gtk::Box::new(gtk::Orientation::Vertical, 8);
+
+    let pieces_title = gtk::Label::builder()
+        .label("Piece Map")
+        .halign(gtk::Align::Start)
+        .build();
+    pieces_title.add_css_class("heading");
+    pieces_section.append(&pieces_title);
 
     let torrent_data: Rc<RefCell<Option<TorrentInfo>>> = Rc::new(RefCell::new(None));
 
     let drawing_area = gtk::DrawingArea::new();
     drawing_area.set_hexpand(true);
     drawing_area.set_content_height(200);
-    drawing_area.set_margin_start(4);
-    drawing_area.set_margin_end(4);
-    drawing_area.set_margin_top(4);
-    drawing_area.set_margin_bottom(4);
 
-    // Register draw function — captures Rc clone, always runs on main thread
     let torrent_data_draw = torrent_data.clone();
     drawing_area.set_draw_func(move |area, ctx, _w, _h| {
         let borrow = torrent_data_draw.borrow();
@@ -154,12 +154,21 @@ pub fn build_piece_map_panel(
         }
     });
 
-    let da_row = libadwaita::ActionRow::new();
-    da_row.set_child(Some(&drawing_area));
-    da_row.set_activatable(false);
-    pieces_group.add(&da_row);
+    // ScrolledWindow ograničava visinu frame-a, kockice se skroluju unutra
+    let piece_scrolled = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vscrollbar_policy(gtk::PolicyType::Automatic)
+        .vexpand(true)
+        .child(&drawing_area)
+        .build();
 
-    content_box.append(&pieces_group);
+    let piece_frame = gtk::Frame::new(None);
+    piece_frame.add_css_class("view");
+    piece_frame.add_css_class("card");
+    piece_frame.set_child(Some(&piece_scrolled));
+
+    pieces_section.append(&piece_frame);
+    content_box.append(&pieces_section);
 
     scrolled.set_child(Some(&content_box));
     stack.add_named(&scrolled, Some("content"));
@@ -194,8 +203,8 @@ pub fn update_piece_map_panel(widgets: &PieceMapWidgets, torrent: Option<&Torren
 
     widgets.stack.set_visible_child_name("content");
 
-    let short_name = if t.name.len() > 35 {
-        format!("{}…", &t.name[..35])
+    let short_name = if t.name.len() > 60 {
+        format!("{}…", &t.name[..60])
     } else {
         t.name.clone()
     };
@@ -236,8 +245,20 @@ pub fn update_piece_map_panel(widgets: &PieceMapWidgets, torrent: Option<&Torren
     };
     widgets.piece_count_label.set_text(&piece_info);
 
-    *widgets.torrent_data.borrow_mut() = Some(t.clone());
-    update_drawing_height(&widgets.drawing_area, t.piece_count as usize);
+    // Preserve pieces from previous fetch — bulk cache never contains pieces data
+    let mut t_with_pieces = t.clone();
+    if t_with_pieces.pieces.is_none() {
+        if let Some(ref existing) = *widgets.torrent_data.borrow() {
+            if existing.id == t.id {
+                t_with_pieces.pieces = existing.pieces.clone();
+                if t_with_pieces.piece_count == 0 { t_with_pieces.piece_count = existing.piece_count; }
+                if t_with_pieces.piece_size == 0 { t_with_pieces.piece_size = existing.piece_size; }
+            }
+        }
+    }
+    let piece_count = t_with_pieces.piece_count;
+    *widgets.torrent_data.borrow_mut() = Some(t_with_pieces);
+    update_drawing_height(&widgets.drawing_area, piece_count as usize);
     widgets.drawing_area.queue_draw();
 }
 
@@ -387,4 +408,96 @@ fn format_eta(eta: Option<i64>, percent_done: f64) -> String {
         }
         _ => "—".to_string(),
     }
+}
+
+// ── Pieces background refresh ─────────────────────────────────────────────────
+
+/// Starts a 3-second timer that fetches piece data only for the selected torrent,
+/// and only when the piece map panel is visible.
+/// Called once from window.rs after the UI is set up.
+pub fn start_pieces_refresh_timer(
+    piece_map_sv: libadwaita::OverlaySplitView,
+    transmission_url: String,
+) {
+    use crate::TOKIO_RUNTIME;
+    use crate::ui::torrent_list::types::get_selected_torrent_id;
+
+    gtk::glib::timeout_add_seconds_local(3, move || {
+        // Skip entirely when panel is hidden
+        if !piece_map_sv.shows_sidebar() {
+            return gtk::glib::ControlFlow::Continue;
+        }
+
+        let Some(id) = get_selected_torrent_id() else {
+            return gtk::glib::ControlFlow::Continue;
+        };
+
+        let url = transmission_url.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel::<Option<(String, i64, i64)>>();
+
+        TOKIO_RUNTIME.spawn(async move {
+            let result = async {
+                let mut client = crate::get_transmission_client(&url)?;
+                client.get_torrent_pieces(id).await
+            }
+            .await;
+            let _ = tx.send(result.unwrap_or(None));
+        });
+
+        gtk::glib::spawn_future_local(async move {
+            if let Ok(Some((pieces, piece_count, piece_size))) = rx.await {
+                PIECE_MAP_WIDGETS.with(|w| {
+                    if let Some(ref widgets) = *w.borrow() {
+                        let mut borrow = widgets.torrent_data.borrow_mut();
+                        if let Some(ref mut t) = *borrow {
+                            t.pieces = Some(pieces);
+                            t.piece_count = piece_count;
+                            t.piece_size = piece_size;
+                        }
+                        drop(borrow);
+                        update_drawing_height(&widgets.drawing_area, piece_count as usize);
+                        widgets.drawing_area.queue_draw();
+                    }
+                });
+            }
+        });
+
+        gtk::glib::ControlFlow::Continue
+    });
+}
+
+/// Jednokratni immediate fetch pieces — pozovi kad se panel otvori.
+pub fn fetch_pieces_now(transmission_url: String) {
+    use crate::TOKIO_RUNTIME;
+    use crate::ui::torrent_list::types::get_selected_torrent_id;
+
+    let Some(id) = get_selected_torrent_id() else { return; };
+    let url = transmission_url;
+    let (tx, rx) = tokio::sync::oneshot::channel::<Option<(String, i64, i64)>>();
+
+    TOKIO_RUNTIME.spawn(async move {
+        let result = async {
+            let mut client = crate::get_transmission_client(&url)?;
+            client.get_torrent_pieces(id).await
+        }.await;
+        let _ = tx.send(result.unwrap_or(None));
+    });
+
+    gtk::glib::spawn_future_local(async move {
+        if let Ok(Some((pieces, piece_count, piece_size))) = rx.await {
+            PIECE_MAP_WIDGETS.with(|w| {
+                if let Some(ref widgets) = *w.borrow() {
+                    let mut borrow = widgets.torrent_data.borrow_mut();
+                    if let Some(ref mut t) = *borrow {
+                        t.pieces = Some(pieces);
+                        t.piece_count = piece_count;
+                        t.piece_size = piece_size;
+                    }
+                    drop(borrow);
+                    update_drawing_height(&widgets.drawing_area, piece_count as usize);
+                    widgets.drawing_area.queue_draw();
+                }
+            });
+        }
+    });
 }

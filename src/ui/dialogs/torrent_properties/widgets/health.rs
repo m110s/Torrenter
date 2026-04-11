@@ -151,36 +151,54 @@ fn load_session_config_async(
     port_row: libadwaita::ActionRow,
     enc_row: libadwaita::ActionRow,
 ) {
-    let url = transmission_url.to_string();
-    gtk::glib::spawn_future_local(async move {
-        let result = std::thread::spawn(move || -> anyhow::Result<(crate::transmission::SessionSettings, bool)> {
-            let rt = tokio::runtime::Runtime::new()?;
-            rt.block_on(async {
-                let mut client = get_transmission_client(&url)?;
-                let settings = client.get_session_settings().await?;
-                let port_open = client.port_test().await.unwrap_or(false);
-                if let Some(sid) = &client.session_id {
-                    update_client_session_id(&url, sid.clone());
-                }
-                Ok((settings, port_open))
-            })
-        }).join().unwrap_or_else(|_| Err(anyhow::anyhow!("Thread panicked")));
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
-        if let Ok((s, port_open)) = result {
-            dht_row.set_subtitle(if s.dht_enabled { "Enabled ✅" } else { "Disabled ❌" });
-            pex_row.set_subtitle(if s.pex_enabled { "Enabled ✅" } else { "Disabled ❌" });
-            port_row.set_subtitle(&format!("{}  {}", s.peer_port, if port_open { "✅ open" } else { "❌ closed" }));
-            enc_row.set_subtitle(match s.encryption.as_str() {
-                "required"  => "Required 🔒",
-                "preferred" => "Preferred",
-                "tolerated" => "Tolerated",
-                other       => other,
-            });
-        } else {
-            dht_row.set_subtitle("Unavailable");
-            pex_row.set_subtitle("Unavailable");
-            port_row.set_subtitle("Unavailable");
-            enc_row.set_subtitle("Unavailable");
+    let url = transmission_url.to_string();
+
+    let result_slot: Arc<Mutex<Option<anyhow::Result<(crate::transmission::SessionSettings, bool)>>>> =
+        Arc::new(Mutex::new(None));
+    let slot_thread = result_slot.clone();
+
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let result = rt.block_on(async {
+            let mut client = get_transmission_client(&url)?;
+            let settings = client.get_session_settings().await?;
+            let port_open = client.port_test().await.unwrap_or(false);
+            if let Some(sid) = &client.session_id {
+                update_client_session_id(&url, sid.clone());
+            }
+            Ok((settings, port_open))
+        });
+        *slot_thread.lock().unwrap() = Some(result);
+    });
+
+    gtk::glib::timeout_add_local(Duration::from_millis(50), move || {
+        match result_slot.lock().unwrap().take() {
+            None => gtk::glib::ControlFlow::Continue,
+            Some(Ok((s, port_open))) => {
+                dht_row.set_subtitle(if s.dht_enabled { "Enabled ✅" } else { "Disabled ❌" });
+                pex_row.set_subtitle(if s.pex_enabled { "Enabled ✅" } else { "Disabled ❌" });
+                port_row.set_subtitle(&format!("{}  {}", s.peer_port, if port_open { "✅ open" } else { "❌ closed" }));
+                enc_row.set_subtitle(match s.encryption.as_str() {
+                    "required"  => "Required 🔒",
+                    "preferred" => "Preferred",
+                    "tolerated" => "Tolerated",
+                    other       => other,
+                });
+                gtk::glib::ControlFlow::Break
+            }
+            Some(Err(_)) => {
+                dht_row.set_subtitle("Unavailable");
+                pex_row.set_subtitle("Unavailable");
+                port_row.set_subtitle("Unavailable");
+                enc_row.set_subtitle("Unavailable");
+                gtk::glib::ControlFlow::Break
+            }
         }
     });
 }

@@ -283,6 +283,28 @@ impl TransmissionClient {
     }
 
     // Test da li je port otvoren (pita eksterni Transmission server)
+    /// Lightweight fetch — ONLY pieces bitfield, count, size. Never call in bulk fetch!
+    pub async fn get_torrent_pieces(&mut self, torrent_id: i32) -> anyhow::Result<Option<(String, i64, i64)>> {
+        let mut arguments = HashMap::new();
+        arguments.insert("ids".to_string(), serde_json::json!([torrent_id]));
+        arguments.insert("fields".to_string(), serde_json::json!(["id", "pieces", "pieceCount", "pieceSize"]));
+
+        let response = self.make_request("torrent-get", serde_json::to_value(arguments)?).await?;
+        if let Some(args) = response.arguments {
+            if let Some(torrents) = args.get("torrents").and_then(|t| t.as_array()) {
+                if let Some(t) = torrents.first() {
+                    let pieces = t.get("pieces").and_then(|v| v.as_str()).map(|s| s.to_string());
+                    let piece_count = t.get("pieceCount").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let piece_size = t.get("pieceSize").and_then(|v| v.as_i64()).unwrap_or(0);
+                    if let Some(p) = pieces {
+                        return Ok(Some((p, piece_count, piece_size)));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
     pub async fn port_test(&mut self) -> anyhow::Result<bool> {
         let response = self
             .make_request("port-test", serde_json::Value::Null)
@@ -642,11 +664,7 @@ impl TransmissionClient {
                 "error",
                 "errorString",
                 // Auto-resume labels
-                "labels",
-                // Piece map
-                "pieces",
-                "pieceCount",
-                "pieceSize"
+                "labels"
             ]),
         );
 
