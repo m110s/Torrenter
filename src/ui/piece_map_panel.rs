@@ -252,18 +252,7 @@ pub fn update_piece_map_panel(widgets: &PieceMapWidgets, torrent: Option<&Torren
 
     widgets.eta_label.set_text(&format_eta(t.eta, t.percent_done));
 
-    let piece_info = if t.piece_count > 0 {
-        format!(
-            "{} × {}",
-            t.piece_count,
-            crate::utils::format_size(t.piece_size)
-        )
-    } else {
-        "—".to_string()
-    };
-    widgets.piece_count_label.set_text(&piece_info);
-
-    // Preserve pieces from previous fetch — bulk cache never contains pieces data
+    // Preserve pieces/pieceCount/pieceSize from previous fetch — bulk cache never contains these
     let mut t_with_pieces = t.clone();
     if t_with_pieces.pieces.is_none() {
         if let Some(ref existing) = *widgets.torrent_data.borrow() {
@@ -274,6 +263,18 @@ pub fn update_piece_map_panel(widgets: &PieceMapWidgets, torrent: Option<&Torren
             }
         }
     }
+
+    let piece_info = if t_with_pieces.piece_count > 0 {
+        format!(
+            "{} × {}",
+            t_with_pieces.piece_count,
+            crate::utils::format_size(t_with_pieces.piece_size)
+        )
+    } else {
+        "—".to_string()
+    };
+    widgets.piece_count_label.set_text(&piece_info);
+
     let piece_count = t_with_pieces.piece_count;
     *widgets.torrent_data.borrow_mut() = Some(t_with_pieces);
     update_drawing_height(&widgets.drawing_area, piece_count as usize);
