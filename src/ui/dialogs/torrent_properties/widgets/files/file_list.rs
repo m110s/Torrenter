@@ -565,6 +565,11 @@ fn create_folder_header_row(
     folder_checkbox.set_tooltip_text(Some("Select/deselect all files in this folder"));
     folder_checkbox.set_sensitive(true);
 
+    // Flag koji blokira connect_toggled tokom inicijalizacije
+    let initializing = std::rc::Rc::new(std::cell::Cell::new(true));
+    let initializing_for_timer = initializing.clone();
+    let initializing_for_handler = initializing.clone();
+
     // Izračunaj inicijalno stanje folder checkbox-a
     let container_clone_for_init = container.clone();
     let folder_path_for_init = folder_info.path.clone();
@@ -576,6 +581,7 @@ fn create_folder_header_row(
         if !is_inconsistent {
             folder_checkbox_clone_for_init.set_active(is_active);
         }
+        initializing_for_timer.set(false);
     });
 
     // Folder checkbox logika
@@ -584,7 +590,16 @@ fn create_folder_header_row(
     let transmission_url = transmission_url.to_string();
 
     folder_checkbox.connect_toggled(move |cb| {
+        // Blokiraj tokom inicijalizacije - sprečava lažne RPC pozive pri otvaranju
+        if initializing_for_handler.get() {
+            return;
+        }
+
         if super::file_operations::is_file_operation_in_progress() {
+            return;
+        }
+
+        if super::file_operations::is_refreshing_files() {
             return;
         }
 
@@ -970,6 +985,10 @@ fn create_file_checkbox(
 
         checkbox.connect_toggled(move |cb| {
             let selected = cb.is_active();
+
+            if super::file_operations::is_refreshing_files() {
+                return;
+            }
 
             if super::file_operations::is_file_operation_in_progress() {
                 return;

@@ -708,7 +708,6 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
     let left_click_gesture = gtk::GestureClick::new();
     left_click_gesture.set_button(1); // Levi klik
 
-    let properties_torrent_info = torrent.clone();
     let torrent_id_for_click = torrent.id;
     let group_for_click = group.clone();
     let widget_cache_for_click = widget_cache.clone();
@@ -730,13 +729,15 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
             let currently_selected = super::types::get_selected_torrent_id();
 
             if currently_selected == Some(torrent_id_for_click) {
-                // Već selektovan - otvori popup
+                // Već selektovan - otvori popup (uvek sveži podaci iz cache-a)
                 if let Some(window) = widget
                     .root()
                     .and_downcast::<libadwaita::ApplicationWindow>()
                 {
-                    let transmission_url = "http://localhost:9091/transmission/rpc";
-                    show_torrent_properties(&window, &properties_torrent_info, transmission_url);
+                    if let Some(torrent_info) = super::types::get_cached_torrent_info(torrent_id_for_click) {
+                        let transmission_url = "http://localhost:9091/transmission/rpc";
+                        show_torrent_properties(&window, &torrent_info, transmission_url);
+                    }
                 }
             } else {
                 // Nije selektovan - selektuj ga
@@ -765,7 +766,6 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
     let double_click_gesture = gtk::GestureClick::new();
     double_click_gesture.set_button(1);
 
-    let properties_torrent_info_double = torrent.clone();
     let torrent_id_for_double = torrent.id;
     let group_for_double = group.clone();
     let widget_cache_for_double = widget_cache.clone();
@@ -798,13 +798,15 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
                 super::trigger_sidebar_refresh();
             }
 
-            // Otvori popup
+            // Otvori popup sa svežim podacima iz cache-a
             if let Some(window) = widget
                 .root()
                 .and_downcast::<libadwaita::ApplicationWindow>()
             {
-                let transmission_url = "http://localhost:9091/transmission/rpc";
-                show_torrent_properties(&window, &properties_torrent_info_double, transmission_url);
+                if let Some(torrent_info) = super::types::get_cached_torrent_info(torrent_id_for_double) {
+                    let transmission_url = "http://localhost:9091/transmission/rpc";
+                    show_torrent_properties(&window, &torrent_info, transmission_url);
+                }
             }
         }
     });

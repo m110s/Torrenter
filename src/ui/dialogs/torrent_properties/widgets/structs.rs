@@ -79,8 +79,10 @@ pub struct FilesWidgets {
     // ListBox container kao peers/trackers
     #[allow(dead_code)]
     pub file_list_container: gtk::ListBox,
-    // NOVO: Checkbox references za file selection
+    // Checkbox references za file selection
     pub file_checkboxes: Vec<gtk::CheckButton>,
+    // Jednom postavimo checkbox stanje iz svežih podataka, posle ne diramo
+    pub checkboxes_initialized: std::rc::Rc<std::cell::Cell<bool>>,
     // DODANO: Bulk control buttons (ne koriste se u refresh, samo za setup)
     #[allow(dead_code)]
     pub select_all_btn: gtk::Button,

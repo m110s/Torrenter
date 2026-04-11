@@ -495,6 +495,7 @@ impl TransmissionClient {
                 "trackerStats",
                 "files",
                 "fileStats",
+                "wanted",
                 // Error handling
                 "error",
                 "errorString",

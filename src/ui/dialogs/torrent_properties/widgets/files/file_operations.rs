@@ -7,6 +7,7 @@ lazy_static::lazy_static! {
     static ref FORCE_MAIN_REFRESH: Arc<Mutex<bool>> = Arc::new(Mutex::new(false));
     static ref FILE_OPERATION_IN_PROGRESS: Arc<Mutex<bool>> = Arc::new(Mutex::new(false));
     static ref SORT_CHANGE_REFRESH: Arc<Mutex<bool>> = Arc::new(Mutex::new(false));
+    static ref REFRESHING_FILES: Arc<Mutex<bool>> = Arc::new(Mutex::new(false));
 }
 
 // === ANTI-SPAM FUNKCIJE ===
@@ -19,6 +20,21 @@ pub fn set_file_operation_in_progress(in_progress: bool) {
 // Proveri da li je file operacija u toku
 pub fn is_file_operation_in_progress() -> bool {
     if let Ok(flag) = FILE_OPERATION_IN_PROGRESS.lock() {
+        *flag
+    } else {
+        false
+    }
+}
+
+// Postavi/proveri flag za refresh (blokira checkbox handlere tokom UI refresh-a)
+pub fn set_refreshing_files(val: bool) {
+    if let Ok(mut flag) = REFRESHING_FILES.lock() {
+        *flag = val;
+    }
+}
+
+pub fn is_refreshing_files() -> bool {
+    if let Ok(flag) = REFRESHING_FILES.lock() {
         *flag
     } else {
         false

@@ -530,20 +530,22 @@ pub fn show_torrent_context_menu(
 
     // Properties action - UPDATED TO CALL PROPERTIES DIALOG
     let properties_action = gtk::gio::SimpleAction::new("properties", None);
-    let torrent_info_clone = torrent_info.clone();
+    let torrent_id_for_props = torrent_info.id;
     let widget_clone_props = widget.clone();
     properties_action.connect_activate(move |_, _| {
         if let Ok(mut menu_open) = CONTEXT_MENU_OPEN.lock() {
             *menu_open = false;
         }
 
-        // Get the main window and show properties dialog
+        // Uvek sveži podaci iz cache-a
         if let Some(window) = widget_clone_props
             .root()
             .and_downcast::<libadwaita::ApplicationWindow>()
         {
-            let transmission_url = "http://localhost:9091/transmission/rpc";
-            show_torrent_properties(&window, &torrent_info_clone, transmission_url);
+            if let Some(torrent_info) = super::types::get_cached_torrent_info(torrent_id_for_props) {
+                let transmission_url = "http://localhost:9091/transmission/rpc";
+                show_torrent_properties(&window, &torrent_info, transmission_url);
+            }
         }
     });
     action_group.add_action(&properties_action);

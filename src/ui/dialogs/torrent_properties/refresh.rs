@@ -91,7 +91,6 @@ fn get_effective_progress_refresh(torrent: &crate::transmission::TorrentInfo) ->
     }
 }
 
-// === INSTANT REFRESH FUNKCIJA - ISPRAVKA ZA GTK THREAD SAFETY ===
 pub fn trigger_instant_refresh(
     torrent_id: i32,
     transmission_url: String,
@@ -101,44 +100,48 @@ pub fn trigger_instant_refresh(
     files_widgets: FilesWidgets,
     health_widgets: HealthWidgets,
 ) {
-    // ISPRAVKA: Koristi spawn_future_local umesto std::thread::spawn
-    // jer GTK widget-i nisu Send i ne mogu se slati između thread-ova
-    gtk::glib::spawn_future_local(async move {
-        // Pozovi transmission API u background thread
-        let result = std::thread::spawn(
-            move || -> anyhow::Result<crate::transmission::TorrentInfo> {
-                let rt = tokio::runtime::Runtime::new()?;
-                rt.block_on(async {
-                    match get_transmission_client(&transmission_url) {
-                        Ok(mut client) => match client.get_torrent_details(torrent_id).await {
-                            Ok(Some(detailed_torrent)) => {
-                                if let Some(session_id) = &client.session_id {
-                                    update_client_session_id(&transmission_url, session_id.clone());
-                                }
-                                Ok(detailed_torrent)
-                            }
-                            Ok(None) => Err(anyhow::anyhow!("Torrent not found")),
-                            Err(e) => Err(e),
-                        },
-                        Err(e) => Err(e),
-                    }
-                })
-            },
-        )
-        .join()
-        .unwrap_or_else(|_| Err(anyhow::anyhow!("Thread panicked")));
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
-        // Ažuriraj UI na main thread - sada su widget-i dostupni
-        match result {
-            Ok(torrent) => {
+    let result_slot: Arc<Mutex<Option<anyhow::Result<crate::transmission::TorrentInfo>>>> =
+        Arc::new(Mutex::new(None));
+    let slot_thread = result_slot.clone();
+    let url = transmission_url.clone();
+
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let result = rt.block_on(async {
+            match get_transmission_client(&url) {
+                Ok(mut client) => match client.get_torrent_details(torrent_id).await {
+                    Ok(Some(t)) => {
+                        if let Some(sid) = &client.session_id {
+                            update_client_session_id(&url, sid.clone());
+                        }
+                        Ok(t)
+                    }
+                    Ok(None) => Err(anyhow::anyhow!("Torrent not found")),
+                    Err(e) => Err(e),
+                },
+                Err(e) => Err(e),
+            }
+        });
+        *slot_thread.lock().unwrap() = Some(result);
+    });
+
+    gtk::glib::timeout_add_local(Duration::from_millis(50), move || {
+        match result_slot.lock().unwrap().take() {
+            None => gtk::glib::ControlFlow::Continue,
+            Some(Ok(torrent)) => {
                 update_info_widgets(&info_widgets, &torrent);
                 update_peers_widgets(&peers_widgets, &torrent);
                 update_trackers_widgets(&trackers_widgets, &torrent);
                 update_files_widgets(&files_widgets, &torrent);
                 update_health_widgets(&health_widgets, &torrent);
+                gtk::glib::ControlFlow::Break
             }
-            Err(e) => {
+            Some(Err(e)) => {
                 eprintln!("❌ Instant refresh failed: {}", e);
+                gtk::glib::ControlFlow::Break
             }
         }
     });
@@ -157,53 +160,56 @@ pub fn start_simple_refresh(
     files_widgets: FilesWidgets,
     health_widgets: HealthWidgets,
 ) {
-    // Timeout na svakih 3 sekunde - JEDNOSTAVAN!
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
     gtk::glib::timeout_add_seconds_local(3, move || {
-        let transmission_url_clone = transmission_url.clone();
-        let dialog_weak = dialog_weak.clone();
-        let info_widgets = info_widgets.clone();
-        let peers_widgets = peers_widgets.clone();
-        let trackers_widgets = trackers_widgets.clone();
-        let files_widgets = files_widgets.clone();
-        let health_widgets = health_widgets.clone();
+        let url = transmission_url.clone();
+        let dw = dialog_weak.clone();
+        let iw = info_widgets.clone();
+        let pw = peers_widgets.clone();
+        let tw = trackers_widgets.clone();
+        let fw = files_widgets.clone();
+        let hw = health_widgets.clone();
 
-        gtk::glib::spawn_future_local(async move {
-            // Učitaj nove podatke
-            let result = std::thread::spawn(
-                move || -> anyhow::Result<crate::transmission::TorrentInfo> {
-                    let rt = tokio::runtime::Runtime::new()?;
-                    rt.block_on(async {
-                        match get_transmission_client(&transmission_url_clone) {
-                            Ok(mut client) => match client.get_torrent_details(torrent_id).await {
-                                Ok(Some(detailed_torrent)) => {
-                                    if let Some(session_id) = &client.session_id {
-                                        update_client_session_id(
-                                            &transmission_url_clone,
-                                            session_id.clone(),
-                                        );
-                                    }
-                                    Ok(detailed_torrent)
-                                }
-                                Ok(None) => Err(anyhow::anyhow!("Torrent not found")),
-                                Err(e) => Err(e),
-                            },
-                            Err(e) => Err(e),
+        let result_slot: Arc<Mutex<Option<anyhow::Result<crate::transmission::TorrentInfo>>>> =
+            Arc::new(Mutex::new(None));
+        let slot_thread = result_slot.clone();
+
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            let result = rt.block_on(async {
+                match get_transmission_client(&url) {
+                    Ok(mut client) => match client.get_torrent_details(torrent_id).await {
+                        Ok(Some(t)) => {
+                            if let Some(sid) = &client.session_id {
+                                update_client_session_id(&url, sid.clone());
+                            }
+                            Ok(t)
                         }
-                    })
-                },
-            )
-            .join()
-            .unwrap_or_else(|_| Err(anyhow::anyhow!("Thread panicked")));
+                        Ok(None) => Err(anyhow::anyhow!("Torrent not found")),
+                        Err(e) => Err(e),
+                    },
+                    Err(e) => Err(e),
+                }
+            });
+            *slot_thread.lock().unwrap() = Some(result);
+        });
 
-            // In-place refresh postojećih widget-a
-            if let Some(_dialog) = dialog_weak.upgrade() {
-                if let Ok(updated_torrent) = result {
-                    // KLJUČNO: Samo ažuriraj postojeće widget-e - NE dira tab-ove!
-                    update_info_widgets(&info_widgets, &updated_torrent);
-                    update_peers_widgets(&peers_widgets, &updated_torrent);
-                    update_trackers_widgets(&trackers_widgets, &updated_torrent);
-                    update_files_widgets(&files_widgets, &updated_torrent);
-                    update_health_widgets(&health_widgets, &updated_torrent);
+        gtk::glib::timeout_add_local(Duration::from_millis(50), move || {
+            match result_slot.lock().unwrap().take() {
+                None => gtk::glib::ControlFlow::Continue,
+                Some(result) => {
+                    if dw.upgrade().is_some() {
+                        if let Ok(torrent) = result {
+                            update_info_widgets(&iw, &torrent);
+                            update_peers_widgets(&pw, &torrent);
+                            update_trackers_widgets(&tw, &torrent);
+                            update_files_widgets(&fw, &torrent);
+                            update_health_widgets(&hw, &torrent);
+                        }
+                    }
+                    gtk::glib::ControlFlow::Break
                 }
             }
         });
@@ -746,19 +752,33 @@ pub fn update_trackers_widgets(
 
 // ENHANCED FILES REFRESH FUNKCIJA - Ažurira wanted stanje i recalculate progress
 pub fn update_files_widgets(widgets: &FilesWidgets, torrent: &crate::transmission::TorrentInfo) {
-    // ===  AŽURIRANJE CHECKBOX STANJA NA OSNOVU TRANSMISSION PODATAKA ===
-    if let Some(wanted_array) = &torrent.wanted {
-        for (i, &wanted_int) in wanted_array.iter().enumerate() {
-            if i < widgets.file_checkboxes.len() {
-                // ISPRAVKA: Konvertuj integer u boolean (0=false, 1=true)
-                let is_wanted = wanted_int != 0;
-                widgets.file_checkboxes[i].set_active(is_wanted);
+    // ===  JEDNOKRATNO AŽURIRANJE CHECKBOX STANJA IZ SVEŽIH PODATAKA ===
+    // Checkboxe inicijalizujemo samo jednom (iz prvih svežih podataka sa servera).
+    // Posle toga, korisnik kontroliše checkboxe i mi ih ne diramo tokom refresh-a.
+    if !widgets.checkboxes_initialized.get() {
+        let mut any_data = false;
+        for (i, checkbox) in widgets.file_checkboxes.iter().enumerate() {
+            // file_stats.wanted je primarni izvor (boolean, uvek tačan)
+            let is_wanted = torrent.file_stats.as_ref()
+                .and_then(|fs| fs.get(i))
+                .and_then(|fs| fs.get("wanted"))
+                .and_then(|w| w.as_bool())
+                .or_else(|| {
+                    torrent.wanted.as_ref()
+                        .and_then(|w| w.get(i))
+                        .map(|&v| v != 0)
+                });
+
+            if let Some(wanted) = is_wanted {
+                // Blokiraj handlere tokom ove inicijalizacije
+                crate::ui::dialogs::torrent_properties::widgets::files::file_operations::set_refreshing_files(true);
+                checkbox.set_active(wanted);
+                crate::ui::dialogs::torrent_properties::widgets::files::file_operations::set_refreshing_files(false);
+                any_data = true;
             }
         }
-    } else {
-        // FALLBACK: Ako nema wanted array, postavi sve na true (default)
-        for checkbox in &widgets.file_checkboxes {
-            checkbox.set_active(true);
+        if any_data {
+            widgets.checkboxes_initialized.set(true);
         }
     }
 

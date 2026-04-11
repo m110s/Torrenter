@@ -23,6 +23,7 @@ pub fn create_files_page_with_refs(torrent: &TorrentInfo, transmission_url: &str
         file_progress_bars,
         file_list_container,
         file_checkboxes: file_checkboxes.clone(),
+        checkboxes_initialized: std::rc::Rc::new(std::cell::Cell::new(false)),
         select_all_btn: select_all_btn.clone(),
         select_none_btn: select_none_btn.clone(),
         invert_btn: invert_btn.clone(),
@@ -283,8 +284,27 @@ fn create_file_list_group(torrent: &TorrentInfo, transmission_url: &str) -> (lib
 
     if file_count > 0 {
         if let Some(files) = &torrent.files {
-            // NOVA IMPLEMENTACIJA: Hijerarhijski prikaz (ali i dalje flat lista)
-            create_real_file_list_with_references(&file_list_container, files, &mut file_rows, &mut file_progress_bars, &mut file_checkboxes, torrent.id, transmission_url);
+            // Spoji 'wanted' iz file_stats ili wanted array u svaki file objekat
+            // jer Transmission 'files' array nema 'wanted' polje — samo fileStats ima
+            let files_with_wanted: Vec<serde_json::Value> = files.iter().enumerate().map(|(i, file)| {
+                let is_wanted = torrent.file_stats.as_ref()
+                    .and_then(|fs| fs.get(i))
+                    .and_then(|fs| fs.get("wanted"))
+                    .and_then(|w| w.as_bool())
+                    .unwrap_or_else(|| {
+                        torrent.wanted.as_ref()
+                            .and_then(|w| w.get(i))
+                            .map(|&v| v != 0)
+                            .unwrap_or(true)
+                    });
+                let mut f = file.clone();
+                if let Some(obj) = f.as_object_mut() {
+                    obj.insert("wanted".to_string(), serde_json::Value::Bool(is_wanted));
+                }
+                f
+            }).collect();
+
+            create_real_file_list_with_references(&file_list_container, &files_with_wanted, &mut file_rows, &mut file_progress_bars, &mut file_checkboxes, torrent.id, transmission_url);
         }
     } else {
         let no_files_row = libadwaita::ActionRow::builder()
