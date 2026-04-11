@@ -165,6 +165,8 @@ pub fn build_piece_map_panel(
     let piece_frame = gtk::Frame::new(None);
     piece_frame.add_css_class("view");
     piece_frame.add_css_class("card");
+    piece_frame.set_margin_start(8);
+    piece_frame.set_margin_end(8);
     piece_frame.set_child(Some(&piece_scrolled));
 
     pieces_section.append(&piece_frame);
@@ -289,6 +291,7 @@ fn draw_piece_map(area: &gtk::DrawingArea, ctx: &cairo::Context, torrent: &Torre
     let gap = 1.0_f64;
     let step = sq + gap;
     let cols = ((width / step).floor() as usize).max(1);
+    let x_offset = ((width - cols as f64 * step) / 2.0).floor(); // centering
 
     let (ar, ag, ab) = get_accent_rgb();
 
@@ -303,7 +306,7 @@ fn draw_piece_map(area: &gtk::DrawingArea, ctx: &cairo::Context, torrent: &Torre
 
         let col = i % cols;
         let row_idx = i / cols;
-        let x = col as f64 * step;
+        let x = x_offset + col as f64 * step;
         let y = row_idx as f64 * step;
 
         if is_done {
@@ -367,6 +370,7 @@ fn add_info_row(grid: &gtk::Grid, row: i32, key: &str) -> gtk::Label {
         .halign(gtk::Align::Start)
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .hexpand(true)
+        .margin_start(10)
         .build();
 
     grid.attach(&key_label, 0, row, 1, 1);

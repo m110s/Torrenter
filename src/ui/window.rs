@@ -104,17 +104,17 @@ pub fn build_ui(app: &libadwaita::Application) {
         .child(&main_toolbar_view)
         .build();
 
-    // Piece map panel wraps main page (overlay s desne strane)
-    piece_map_sv.set_content(Some(&main_page));
-
-    // Create OverlaySplitView with sidebar and piece_map_sv as content
+    // Create OverlaySplitView with sidebar and main content
     let split_view = libadwaita::OverlaySplitView::new();
     split_view.set_sidebar(Some(&sidebar));
-    split_view.set_content(Some(&piece_map_sv));
+    split_view.set_content(Some(&main_page));
     split_view.set_min_sidebar_width(295.0);
     split_view.set_max_sidebar_width(350.0);
 
-    window.set_content(Some(&split_view));
+    // Piece map panel wraps cijeli split_view — dim pokriva i sidebar i main
+    piece_map_sv.set_content(Some(&split_view));
+
+    window.set_content(Some(&piece_map_sv));
 
     // Breakpoint za responsive kolaps sidebar-a kada je prozor uži od 700px
     let breakpoint = libadwaita::Breakpoint::new(
@@ -176,6 +176,23 @@ pub fn build_ui(app: &libadwaita::Application) {
     // Pokreni 3s timer za osvježavanje piece mape (samo kad je panel otvoren)
     let transmission_url = config.borrow().transmission_url.clone();
     start_pieces_refresh_timer(piece_map_sv.clone(), transmission_url);
+
+    // Ctrl+M — toggle piece map panel
+    {
+        let key_ctrl = gtk::EventControllerKey::new();
+        key_ctrl.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let piece_map_sv_km = piece_map_sv.clone();
+        key_ctrl.connect_key_pressed(move |_, keyval, _, modifiers| {
+            let ctrl = modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK);
+            if ctrl && keyval == gtk::gdk::Key::m {
+                let show = !piece_map_sv_km.shows_sidebar();
+                piece_map_sv_km.set_show_sidebar(show);
+                return gtk::glib::Propagation::Stop;
+            }
+            gtk::glib::Propagation::Proceed
+        });
+        window.add_controller(key_ctrl);
+    }
 
     // Setup window close handler
     window.connect_close_request({
