@@ -19,8 +19,10 @@ pub struct PieceMapWidgets {
     pub status_label: gtk::Label,
     pub progress_label: gtk::Label,
     pub peers_label: gtk::Label,
-    pub eta_label: gtk::Label,
+    pub seeders_label: gtk::Label,
     pub size_label: gtk::Label,
+    pub downloaded_label: gtk::Label,
+    pub eta_label: gtk::Label,
     pub piece_count_label: gtk::Label,
     pub drawing_area: gtk::DrawingArea,
     /// Shared data between update function and Cairo draw func
@@ -113,17 +115,19 @@ pub fn build_piece_map_panel(
     let left_grid = make_info_grid();
     let right_grid = make_info_grid();
 
-    // Left column: Download, Status, Peers, Size
+    // Left column: Download, Status, Peers, Size, ETA
     let dl_label = add_info_row(&left_grid, 0, "↓ Download");
     let status_label = add_info_row(&left_grid, 1, "Status");
     let peers_label = add_info_row(&left_grid, 2, "Peers");
     let size_label = add_info_row(&left_grid, 3, "Size");
+    let eta_label = add_info_row(&left_grid, 4, "ETA");
 
-    // Right column: Upload, Progress, ETA, Pieces
+    // Right column: Upload, Progress, Seeders, Downloaded, Pieces
     let ul_label = add_info_row(&right_grid, 0, "↑ Upload");
     let progress_label = add_info_row(&right_grid, 1, "Progress");
-    let eta_label = add_info_row(&right_grid, 2, "ETA");
-    let piece_count_label = add_info_row(&right_grid, 3, "Pieces");
+    let seeders_label = add_info_row(&right_grid, 2, "Seeders");
+    let downloaded_label = add_info_row(&right_grid, 3, "Downloaded");
+    let piece_count_label = add_info_row(&right_grid, 4, "Pieces");
 
     cols.append(&left_grid);
     cols.append(&right_grid);
@@ -184,8 +188,10 @@ pub fn build_piece_map_panel(
         status_label,
         progress_label,
         peers_label,
-        eta_label,
+        seeders_label,
         size_label,
+        downloaded_label,
+        eta_label,
         piece_count_label,
         drawing_area,
         torrent_data,
@@ -225,16 +231,26 @@ pub fn update_piece_map_panel(widgets: &PieceMapWidgets, torrent: Option<&Torren
         .progress_label
         .set_text(&format!("{:.1}%", t.percent_done * 100.0));
 
-    let peer_count = t.peers.as_ref().map(|p| p.len()).unwrap_or(0);
-    widgets
-        .peers_label
-        .set_text(&format!("{} connected", peer_count));
-
-    widgets.eta_label.set_text(&format_eta(t.eta, t.percent_done));
+    let (peer_count, seeders) = if let Some(peers) = &t.peers {
+        let seeders = peers.iter().filter(|p| {
+            p.get("progress").and_then(|v| v.as_f64()).unwrap_or(0.0) >= 1.0
+        }).count();
+        (peers.len(), seeders)
+    } else {
+        (0, 0)
+    };
+    widgets.peers_label.set_text(&format!("{}", peer_count));
+    widgets.seeders_label.set_text(&format!("{} of {}", seeders, peer_count));
 
     widgets
         .size_label
         .set_text(&crate::utils::format_size(t.total_size));
+
+    widgets
+        .downloaded_label
+        .set_text(&crate::utils::format_size(t.downloaded_ever));
+
+    widgets.eta_label.set_text(&format_eta(t.eta, t.percent_done));
 
     let piece_info = if t.piece_count > 0 {
         format!(
