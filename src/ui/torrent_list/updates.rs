@@ -65,8 +65,10 @@ pub fn start_torrent_updates(
     search_entry: gtk::SearchEntry,
     sidebar_widgets: Rc<RefCell<SidebarWidgets>>,
 ) -> TorrentWidgetCache {
-    // Check if daemon is running first
-    let _ = ensure_daemon_running();
+    // Check if daemon is running — u OS threadu da ne blokira GTK
+    std::thread::spawn(|| {
+        let _ = ensure_daemon_running();
+    });
 
     let widget_cache: TorrentWidgetCache = Rc::new(RefCell::new(std::collections::HashMap::new()));
 
