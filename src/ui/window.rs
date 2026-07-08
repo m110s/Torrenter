@@ -205,34 +205,6 @@ pub fn build_ui(app: &libadwaita::Application) {
         window.add_controller(key_ctrl);
     }
 
-    // Blokiraj dupli-klik → maximize/fullscreen dok je otvoren neki AdwDialog.
-    // Capture faza na prozoru vidi event pre header-a (koji je window handle),
-    // pa "pojede" dupli klik van dijaloga umesto da prozor ode u full screen.
-    // Timestamp fallback: ako prvi klik zatvori dijalog, drugi klik (u kratkom
-    // roku) i dalje blokiramo da ne bi okinuo maximize.
-    {
-        use libadwaita::prelude::AdwApplicationWindowExt;
-        use std::cell::Cell;
-        let dbl_guard = gtk::GestureClick::new();
-        dbl_guard.set_button(0); // svako dugme
-        dbl_guard.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let window_guard = window.clone();
-        let last_dialog_seen: Rc<Cell<Option<std::time::Instant>>> = Rc::new(Cell::new(None));
-        dbl_guard.connect_pressed(move |gesture, n_press, _, _| {
-            let dialog_now = window_guard.visible_dialog().is_some();
-            if dialog_now {
-                last_dialog_seen.set(Some(std::time::Instant::now()));
-            }
-            let recently = last_dialog_seen
-                .get()
-                .is_some_and(|t| t.elapsed().as_millis() < 500);
-            if n_press >= 2 && (dialog_now || recently) {
-                gesture.set_state(gtk::EventSequenceState::Claimed);
-            }
-        });
-        window.add_controller(dbl_guard);
-    }
-
     // Setup window close handler
     window.connect_close_request({
         let config = config.clone();
