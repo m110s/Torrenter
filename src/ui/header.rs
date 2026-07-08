@@ -17,12 +17,13 @@ pub fn create_header_bar(
     gtk::SearchBar,
     gtk::SearchEntry,
     gtk::Revealer,
+    gtk::Revealer,
     gtk::Box,
 ) {
-    // Header Bar (main area - only search and sort, no add button or menu)
+    // Header Bar (main area - only search, filter and sort, no add button or menu)
     let header_bar = libadwaita::HeaderBar::new();
 
-    // Sort toggle button - pack first (biće najlevlje od pack_end widgeta)
+    // Sort toggle button - pack first (biće najdesnije od pack_end widgeta)
     let sort_button = gtk::ToggleButton::builder()
         .icon_name("view-list-symbolic")
         .tooltip_text("Sort torrents")
@@ -30,7 +31,15 @@ pub fn create_header_bar(
 
     header_bar.pack_end(&sort_button);
 
-    // Search toggle button - pack second (biće desno od Sort)
+    // Filter toggle button - pack second (biće između Search i Sort)
+    let filter_button = gtk::ToggleButton::builder()
+        .icon_name("funnel-symbolic")
+        .tooltip_text("Filter torrents")
+        .build();
+
+    header_bar.pack_end(&filter_button);
+
+    // Search toggle button - pack third (biće najlevlje)
     let search_button = gtk::ToggleButton::builder()
         .icon_name("edit-find-symbolic")
         .tooltip_text("Search torrents")
@@ -38,7 +47,7 @@ pub fn create_header_bar(
 
     header_bar.pack_end(&search_button);
 
-    // Create search bar
+    // Create search bar - sadrži SAMO search entry
     let search_bar = gtk::SearchBar::new();
     let search_entry = gtk::SearchEntry::builder()
         .placeholder_text("Search torrents...")
@@ -47,23 +56,7 @@ pub fn create_header_bar(
         .margin_top(4)
         .build();
 
-    // Wrap search entry + filter buttons in one vertical box inside SearchBar
-    let search_bar_content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    search_bar_content.append(&search_entry);
-
-    let filter_container = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    filter_container.add_css_class("sort-panel");
-    filter_container.set_hexpand(true);
-    filter_container.set_margin_start(36);
-    filter_container.set_margin_end(36);
-    filter_container.set_margin_top(16);
-    filter_container.set_margin_bottom(8);
-
-    let filter_content = create_filter_content();
-    filter_container.append(&filter_content);
-    search_bar_content.append(&filter_container);
-
-    search_bar.set_child(Some(&search_bar_content));
+    search_bar.set_child(Some(&search_entry));
     search_bar.connect_entry(&search_entry);
 
     // Connect search button to search bar
@@ -113,11 +106,45 @@ pub fn create_header_bar(
         }
     });
 
+    // Create filter revealer with container (isti dizajn kao sort)
+    let filter_revealer = gtk::Revealer::builder()
+        .transition_type(gtk::RevealerTransitionType::SlideDown)
+        .transition_duration(300)
+        .build();
+
+    let filter_container = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    filter_container.add_css_class("sort-panel");
+    filter_container.set_margin_start(36);
+    filter_container.set_margin_end(36);
+    filter_container.set_margin_top(8);
+    filter_container.set_margin_bottom(8);
+
+    let filter_content = create_filter_content();
+    filter_container.append(&filter_content);
+    filter_revealer.set_child(Some(&filter_container));
+
+    // Connect filter button to revealer
+    filter_button.connect_toggled({
+        let filter_revealer = filter_revealer.clone();
+        move |button| {
+            filter_revealer.set_reveal_child(button.is_active());
+        }
+    });
+
+    // Sakrij tooltip dok je filter panel otvoren
+    filter_revealer.connect_notify_local(Some("reveal-child"), {
+        let filter_button = filter_button.clone();
+        move |revealer, _| {
+            filter_button.set_has_tooltip(!revealer.reveals_child());
+        }
+    });
+
     (
         header_bar,
         search_bar,
         search_entry,
         sort_revealer,
+        filter_revealer,
         sort_content,
     )
 }
@@ -128,6 +155,7 @@ pub fn create_collapsed_header_bar(
     config: Rc<RefCell<AppConfig>>,
     search_bar: &gtk::SearchBar,
     sort_revealer: &gtk::Revealer,
+    filter_revealer: &gtk::Revealer,
     piece_map_sv: libadwaita::OverlaySplitView,
 ) -> libadwaita::HeaderBar {
     let header_bar = libadwaita::HeaderBar::new();
@@ -317,7 +345,31 @@ pub fn create_collapsed_header_bar(
 
     header_bar.pack_end(&sort_button);
 
-    // Search toggle button (pack_end #3 - najdesnije)
+    // Filter toggle button (pack_end #3 - između Search i Sort)
+    let filter_button = gtk::ToggleButton::builder()
+        .icon_name("funnel-symbolic")
+        .tooltip_text("Filter torrents")
+        .build();
+
+    // Connect filter button to existing revealer
+    filter_button.connect_toggled({
+        let filter_revealer = filter_revealer.clone();
+        move |button| {
+            filter_revealer.set_reveal_child(button.is_active());
+        }
+    });
+
+    // Sakrij tooltip dok je filter panel otvoren
+    filter_revealer.connect_notify_local(Some("reveal-child"), {
+        let filter_button = filter_button.clone();
+        move |revealer, _| {
+            filter_button.set_has_tooltip(!revealer.reveals_child());
+        }
+    });
+
+    header_bar.pack_end(&filter_button);
+
+    // Search toggle button (pack_end #4 - najlevlje)
     let search_button = gtk::ToggleButton::builder()
         .icon_name("edit-find-symbolic")
         .tooltip_text("Search torrents")

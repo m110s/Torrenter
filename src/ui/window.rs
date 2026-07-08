@@ -19,6 +19,9 @@ pub fn build_ui(app: &libadwaita::Application) {
         AppConfig::load().unwrap_or_else(|_| AppConfig::default()),
     ));
 
+    // Inicijalizuj globalni flag za single/double klik iz config-a
+    super::torrent_list::types::set_single_click_open(config.borrow().single_click_open);
+
     let window = libadwaita::ApplicationWindow::builder()
         .application(app)
         .title("Torrenter")
@@ -39,6 +42,7 @@ pub fn build_ui(app: &libadwaita::Application) {
 
     let (piece_map_toolbar, piece_map_widgets) = build_piece_map_panel(&piece_map_sv);
     register_piece_map_widgets(piece_map_widgets);
+    super::piece_map_panel::register_piece_map_sv(piece_map_sv.clone());
     piece_map_sv.set_sidebar(Some(&piece_map_toolbar));
 
     // Odmah popuni panel kad se otvori (ne čekaj 2s refresh ni 3s pieces timer)
@@ -56,8 +60,8 @@ pub fn build_ui(app: &libadwaita::Application) {
     let (sidebar, sidebar_widgets) = create_sidebar(&window, config.clone(), piece_map_sv.clone());
     let sidebar_widgets = Rc::new(RefCell::new(sidebar_widgets));
 
-    // Create main area header bar with search AND sort (no add button, no menu)
-    let (header_bar_normal, search_bar, search_entry, sort_revealer, _sort_content) =
+    // Create main area header bar with search, filter AND sort (no add button, no menu)
+    let (header_bar_normal, search_bar, search_entry, sort_revealer, filter_revealer, _sort_content) =
         create_header_bar(&window, config.clone());
 
     // Create collapsed header bar (kreiran jednom, koristi se po potrebi)
@@ -66,6 +70,7 @@ pub fn build_ui(app: &libadwaita::Application) {
         config.clone(),
         &search_bar,
         &sort_revealer,
+        &filter_revealer,
         piece_map_sv.clone(),
     );
 
@@ -73,6 +78,7 @@ pub fn build_ui(app: &libadwaita::Application) {
     let main_toolbar_view = libadwaita::ToolbarView::new();
     main_toolbar_view.add_top_bar(&header_bar_normal);
     main_toolbar_view.add_top_bar(&search_bar);
+    main_toolbar_view.add_top_bar(&filter_revealer);
     main_toolbar_view.add_top_bar(&sort_revealer);
 
     // Create status bar labels
@@ -128,6 +134,7 @@ pub fn build_ui(app: &libadwaita::Application) {
         let main_toolbar_view = main_toolbar_view.clone();
         let search_bar = search_bar.clone();
         let sort_revealer = sort_revealer.clone();
+        let filter_revealer = filter_revealer.clone();
         let header_bar_normal = header_bar_normal.clone();
         let header_bar_collapsed = header_bar_collapsed.clone();
 
@@ -139,21 +146,25 @@ pub fn build_ui(app: &libadwaita::Application) {
                 // Remove normal header, add collapsed header
                 main_toolbar_view.remove(&header_bar_normal);
                 main_toolbar_view.remove(&search_bar);
+                main_toolbar_view.remove(&filter_revealer);
                 main_toolbar_view.remove(&sort_revealer);
 
                 // Add collapsed header (already created at startup)
                 main_toolbar_view.add_top_bar(&header_bar_collapsed);
                 main_toolbar_view.add_top_bar(&search_bar);
+                main_toolbar_view.add_top_bar(&filter_revealer);
                 main_toolbar_view.add_top_bar(&sort_revealer);
             } else {
                 // Remove collapsed header, add normal header
                 main_toolbar_view.remove(&header_bar_collapsed);
                 main_toolbar_view.remove(&search_bar);
+                main_toolbar_view.remove(&filter_revealer);
                 main_toolbar_view.remove(&sort_revealer);
 
                 // Add normal header
                 main_toolbar_view.add_top_bar(&header_bar_normal);
                 main_toolbar_view.add_top_bar(&search_bar);
+                main_toolbar_view.add_top_bar(&filter_revealer);
                 main_toolbar_view.add_top_bar(&sort_revealer);
             }
         }

@@ -226,6 +226,34 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     appearance_group.add(&controls_row);
     general_page.add(&appearance_group);
 
+    // Interaction Group — single vs double click za otvaranje properties
+    let interaction_group = libadwaita::PreferencesGroup::new();
+    interaction_group.set_title("Interaction");
+    interaction_group.set_description(Some("How the torrent list responds to clicks"));
+
+    let single_click_row = libadwaita::SwitchRow::builder()
+        .title("Open properties with single click")
+        .subtitle("Off: double click opens properties (default)")
+        .build();
+
+    {
+        let config_borrow = config.borrow();
+        single_click_row.set_active(config_borrow.single_click_open);
+    }
+
+    single_click_row.connect_active_notify({
+        let config = config.clone();
+        move |switch| {
+            let enabled = switch.is_active();
+            config.borrow_mut().single_click_open = enabled;
+            // Primeni odmah (bez restarta)
+            crate::ui::torrent_list::types::set_single_click_open(enabled);
+        }
+    });
+
+    interaction_group.add(&single_click_row);
+    general_page.add(&interaction_group);
+
     // Transmission Connection Group
     let connection_group = libadwaita::PreferencesGroup::new();
     connection_group.set_title("Connection");

@@ -22,6 +22,12 @@ pub fn show_torrent_properties(
     torrent: &TorrentInfo,
     transmission_url: &str
 ) {
+    // Ako je Properties već otvoren, ne otvaraj još jedan (npr. višestruki Enter)
+    if crate::ui::torrent_list::types::is_properties_open() {
+        return;
+    }
+    crate::ui::torrent_list::types::set_properties_open(true);
+
     let dialog = libadwaita::PreferencesDialog::builder()
         .title(&format!("Properties - {}", truncate_name(&torrent.name, 40)))
         .content_width(650)
@@ -65,6 +71,11 @@ pub fn show_torrent_properties(
         files_widgets.clone(),
         health_widgets.clone(),
     );
+
+    // Resetuj flag kada se dijalog zatvori — dozvoli ponovno otvaranje
+    dialog.connect_closed(|_| {
+        crate::ui::torrent_list::types::set_properties_open(false);
+    });
 
     // Prikaži odmah — nema čekanja
     dialog.present(Some(window));

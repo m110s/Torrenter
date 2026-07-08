@@ -1,11 +1,37 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 
 // Global selected torrent ID (-1 means no selection)
 static SELECTED_TORRENT_ID: AtomicI32 = AtomicI32::new(-1);
+
+// Global flag — true while a Properties dialog is open (prevents opening duplicates)
+static PROPERTIES_OPEN: AtomicBool = AtomicBool::new(false);
+
+// Global flag — true if Properties opens on single click (default false = double click)
+static SINGLE_CLICK_OPEN: AtomicBool = AtomicBool::new(false);
+
+/// Returns true if Properties should open on a single click (else double click).
+pub fn is_single_click_open() -> bool {
+    SINGLE_CLICK_OPEN.load(Ordering::SeqCst)
+}
+
+/// Sets whether Properties opens on a single click.
+pub fn set_single_click_open(enabled: bool) {
+    SINGLE_CLICK_OPEN.store(enabled, Ordering::SeqCst);
+}
+
+/// Returns true if a Properties dialog is currently open.
+pub fn is_properties_open() -> bool {
+    PROPERTIES_OPEN.load(Ordering::SeqCst)
+}
+
+/// Sets whether a Properties dialog is currently open.
+pub fn set_properties_open(open: bool) {
+    PROPERTIES_OPEN.store(open, Ordering::SeqCst);
+}
 
 // Global flag to prevent refresh while context menu is open
 lazy_static::lazy_static! {

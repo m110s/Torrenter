@@ -729,34 +729,40 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
             let currently_selected = super::types::get_selected_torrent_id();
 
             if currently_selected == Some(torrent_id_for_click) {
-                // Već selektovan - otvori popup (uvek sveži podaci iz cache-a)
-                if let Some(window) = widget
-                    .root()
-                    .and_downcast::<libadwaita::ApplicationWindow>()
-                {
-                    if let Some(torrent_info) = super::types::get_cached_torrent_info(torrent_id_for_click) {
-                        let transmission_url = "http://localhost:9091/transmission/rpc";
-                        show_torrent_properties(&window, &torrent_info, transmission_url);
+                // Već selektovan. U single-click modu otvori properties (kao ranije),
+                // inače ne radi ništa — properties se otvara na dupli klik.
+                if super::types::is_single_click_open() {
+                    if let Some(window) = widget
+                        .root()
+                        .and_downcast::<libadwaita::ApplicationWindow>()
+                    {
+                        if let Some(torrent_info) =
+                            super::types::get_cached_torrent_info(torrent_id_for_click)
+                        {
+                            let transmission_url = "http://localhost:9091/transmission/rpc";
+                            show_torrent_properties(&window, &torrent_info, transmission_url);
+                        }
                     }
                 }
-            } else {
-                // Nije selektovan - selektuj ga
-                // Prvo ukloni CSS klasu sa prethodno selektovanog
-                if let Some(prev_id) = currently_selected {
-                    if let Some(prev_refs) = widget_cache_for_click.borrow().get(&prev_id) {
-                        prev_refs.group.remove_css_class("selected");
-                        prev_refs.group.remove_css_class("accent");
-                    }
-                }
-
-                // Postavi novi selektovani
-                super::types::set_selected_torrent_id(torrent_id_for_click);
-                group_for_click.add_css_class("selected");
-                group_for_click.add_css_class("accent");
-
-                // Trigger instant sidebar refresh
-                super::trigger_sidebar_refresh();
+                return;
             }
+
+            // Nije selektovan - selektuj ga
+            // Prvo ukloni CSS klasu sa prethodno selektovanog
+            if let Some(prev_id) = currently_selected {
+                if let Some(prev_refs) = widget_cache_for_click.borrow().get(&prev_id) {
+                    prev_refs.group.remove_css_class("selected");
+                    prev_refs.group.remove_css_class("accent");
+                }
+            }
+
+            // Postavi novi selektovani
+            super::types::set_selected_torrent_id(torrent_id_for_click);
+            group_for_click.add_css_class("selected");
+            group_for_click.add_css_class("accent");
+
+            // Trigger instant sidebar refresh
+            super::trigger_sidebar_refresh();
         }
     });
 

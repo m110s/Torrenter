@@ -34,11 +34,29 @@ pub struct PieceMapWidgets {
 
 thread_local! {
     static PIECE_MAP_WIDGETS: RefCell<Option<PieceMapWidgets>> = const { RefCell::new(None) };
+    static PIECE_MAP_SV: RefCell<Option<libadwaita::OverlaySplitView>> = const { RefCell::new(None) };
 }
 
 pub fn register_piece_map_widgets(widgets: PieceMapWidgets) {
     PIECE_MAP_WIDGETS.with(|w| {
         *w.borrow_mut() = Some(widgets);
+    });
+}
+
+/// Registers the OverlaySplitView so the panel can be opened programmatically
+/// (e.g. from the torrent context menu "Show Piece Map").
+pub fn register_piece_map_sv(sv: libadwaita::OverlaySplitView) {
+    PIECE_MAP_SV.with(|s| {
+        *s.borrow_mut() = Some(sv);
+    });
+}
+
+/// Opens the piece map panel for the currently selected torrent.
+pub fn show_piece_map_panel() {
+    PIECE_MAP_SV.with(|s| {
+        if let Some(ref sv) = *s.borrow() {
+            sv.set_show_sidebar(true);
+        }
     });
 }
 

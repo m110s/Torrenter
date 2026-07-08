@@ -48,6 +48,9 @@ pub fn show_torrent_context_menu(
     // Open folder opcija
     group2.append(Some("Open Folder"), Some("torrent.open-folder"));
 
+    // Show piece map opcija
+    group2.append(Some("Show Piece Map"), Some("torrent.show-pieces"));
+
     // Priority submenu - show checkmark on currently active priority
     let priority_submenu = gtk::gio::Menu::new();
 
@@ -488,6 +491,28 @@ pub fn show_torrent_context_menu(
         }
     });
     action_group.add_action(&open_folder_action);
+
+    // Show piece map action — selektuj torrent i otvori piece map panel
+    let show_pieces_action = gtk::gio::SimpleAction::new("show-pieces", None);
+    show_pieces_action.connect_activate(move |_, _| {
+        if let Ok(mut menu_open) = CONTEXT_MENU_OPEN.lock() {
+            *menu_open = false;
+        }
+
+        // Selektuj ovaj torrent da piece map prikaže njegove podatke
+        super::types::set_selected_torrent_id(torrent_id);
+
+        // Otvori panel i odmah popuni podatke (za slučaj da je već otvoren)
+        crate::ui::piece_map_panel::show_piece_map_panel();
+        crate::ui::piece_map_panel::update_piece_map_from_cache();
+        crate::ui::piece_map_panel::fetch_pieces_now(
+            "http://localhost:9091/transmission/rpc".to_string(),
+        );
+
+        // Osveži listu da se odrazi selekcija
+        crate::ui::torrent_list::trigger_immediate_refresh();
+    });
+    action_group.add_action(&show_pieces_action);
 
     // Copy magnet action
     let copy_magnet_action = gtk::gio::SimpleAction::new("copy-magnet", None);

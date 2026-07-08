@@ -30,6 +30,10 @@ pub struct AppConfig {
     pub sort_criteria: String, // "name", "progress", "size", etc.
     #[serde(default = "default_sort_direction")]
     pub sort_direction: String, // "asc", "desc"
+
+    // Interakcija: da li se properties otvara na single klik (default false = dupli klik)
+    #[serde(default)]
+    pub single_click_open: bool,
 }
 
 fn default_pex_enabled() -> bool {
@@ -60,6 +64,7 @@ impl Default for AppConfig {
             download_dir: dirs::download_dir().unwrap_or_else(|| PathBuf::from("./downloads")),
             sort_criteria: "name".to_string(),
             sort_direction: "asc".to_string(),
+            single_click_open: false, // Default: properties na dupli klik
         }
     }
 }

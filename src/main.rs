@@ -155,6 +155,13 @@ fn main() -> anyhow::Result<()> {
     // Load CSS styles
     load_css();
 
+    // Register custom icon search path za dev build (funnel-symbolic koji nije u temi).
+    // Installed build dobija ikonu preko install.sh u standardni hicolor/actions folder.
+    if let Some(display) = gtk::gdk::Display::default() {
+        let icon_theme = gtk::IconTheme::for_display(&display);
+        icon_theme.add_search_path(concat!(env!("CARGO_MANIFEST_DIR"), "/icons"));
+    }
+
     // Initialize and apply saved theme
     initialize_theme();
 

@@ -55,6 +55,7 @@ mkdir -p "$ICON_DIR/64x64/apps"
 mkdir -p "$ICON_DIR/128x128/apps"
 mkdir -p "$ICON_DIR/256x256/apps"
 mkdir -p "$ICON_DIR/scalable/apps"
+mkdir -p "$ICON_DIR/scalable/actions"
 
 # Create config directory with proper ownership
 if [[ $EUID -eq 0 ]] && [[ -n "$SUDO_USER" ]]; then
@@ -87,6 +88,11 @@ chmod +x "$INSTALL_DIR/$APP_NAME"
 
 # Install icons
 echo -e "${BLUE}🎨 Installing icons...${NC}"
+
+# Install custom symbolic icons (funnel za filter dugme) u standardni hicolor folder
+if [ -f "icons/hicolor/scalable/actions/funnel-symbolic.svg" ]; then
+    cp "icons/hicolor/scalable/actions/funnel-symbolic.svg" "$ICON_DIR/scalable/actions/funnel-symbolic.svg"
+fi
 
 # Look for icon in the project directory first
 ICON_FILE=""
