@@ -776,9 +776,31 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
     let group_for_double = group.clone();
     let widget_cache_for_double = widget_cache.clone();
 
+    // Konzumiraj dupli klik na redu da ne "iscuri" do prozora (default akcija =
+    // toggle-maximize/fullscreen). Bitno kada je properties već otvoren pa
+    // released handler ne uradi ništa.
+    double_click_gesture.connect_pressed(move |gesture, n_press, x, y| {
+        if n_press < 2 {
+            return;
+        }
+        if let Some(widget) = gesture.widget() {
+            if let Some(pick) = widget.pick(x, y, gtk::PickFlags::DEFAULT) {
+                if pick.ancestor(gtk::Button::static_type()).is_some() {
+                    return; // ostavi klik dugmadima
+                }
+            }
+        }
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+    });
+
     double_click_gesture.connect_released(move |gesture, n_press, x, y| {
         if n_press != 2 {
             return; // Samo dupli klik
+        }
+
+        // Ako je properties već otvoren, ne radi ništa (klik je već konzumiran gore)
+        if super::types::is_properties_open() {
+            return;
         }
 
         if let Some(widget) = gesture.widget() {

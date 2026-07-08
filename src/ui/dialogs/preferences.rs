@@ -80,10 +80,13 @@ fn format_path_subtitle(path: &str, free_space: i64) -> String {
 }
 
 pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCell<AppConfig>>) {
+    // Fiksna širina; visina prati veličinu prozora.
+    // AdwDialog nikad ne može biti veći od prozora, pa veliki content_height znači
+    // da je visina uvek ograničena na prozor → dinamički se menja pri resize-u.
     let dialog = libadwaita::PreferencesDialog::builder()
         .title("Settings")
         .content_width(514)
-        .content_height(660)
+        .content_height(10000)
         .build();
 
     // General Page
