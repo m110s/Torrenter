@@ -133,7 +133,7 @@ pub fn full_rebuild_torrent_list(
     update_progress_sorted_order(&sorted_torrents, sort_criteria, sort_direction);
 
     // Ažuriraj vidljivi redosled ID-jeva za keyboard navigaciju
-    // Redosled sekcija: Downloading → Pending → Queued → Seeding → Stopped → Other
+    // Redosled sekcija: Downloading → Pending → Queued → Stopped → Seeding → Other
     {
         if let Ok(mut order) = super::types::VISIBLE_TORRENT_ORDER.lock() {
             order.clear();
@@ -155,10 +155,10 @@ pub fn full_rebuild_torrent_list(
             for s in [3i32, 5] {
                 if let Some(ids) = other_groups.get(&s) { order.extend(ids); }
             }
-            // Status 6 (seeding)
-            if let Some(ids) = other_groups.get(&6) { order.extend(ids); }
             // Status 0 (stopped, non-pending)
             if let Some(ids) = other_groups.get(&0) { order.extend(ids); }
+            // Status 6 (seeding)
+            if let Some(ids) = other_groups.get(&6) { order.extend(ids); }
             // Status 1, 2 (other)
             for s in [1i32, 2] {
                 if let Some(ids) = other_groups.get(&s) { order.extend(ids); }
@@ -196,7 +196,7 @@ pub fn full_rebuild_torrent_list(
         }
     }
 
-    // Auto-selektuj prvi torrent ako nema selekcije (prioritet: Downloading > Pending > Queued > Seeding > Stopped > Other)
+    // Auto-selektuj prvi torrent ako nema selekcije (prioritet: Downloading > Pending > Queued > Stopped > Seeding > Other)
     if super::types::get_selected_torrent_id().is_none() {
         let first_torrent_id = if !downloading.is_empty() {
             Some(downloading[0].id)
@@ -204,10 +204,10 @@ pub fn full_rebuild_torrent_list(
             Some(auto_resume[0].id)
         } else if !queued.is_empty() {
             Some(queued[0].id)
-        } else if !seeding.is_empty() {
-            Some(seeding[0].id)
         } else if !stopped.is_empty() {
             Some(stopped[0].id)
+        } else if !seeding.is_empty() {
+            Some(seeding[0].id)
         } else if !other.is_empty() {
             Some(other[0].id)
         } else {
@@ -220,7 +220,7 @@ pub fn full_rebuild_torrent_list(
     }
 
     // Add sections (već sortirani)
-    // Order: Downloading → Pending → Queued → Seeding → Stopped → Other
+    // Order: Downloading → Pending → Queued → Stopped → Seeding → Other
     if !downloading.is_empty() {
         add_torrent_section(
             torrent_list,
@@ -240,11 +240,11 @@ pub fn full_rebuild_torrent_list(
     if !queued.is_empty() {
         add_torrent_section(torrent_list, "Queued", queued, widget_cache.clone());
     }
-    if !seeding.is_empty() {
-        add_torrent_section(torrent_list, "Seeding", seeding, widget_cache.clone());
-    }
     if !stopped.is_empty() {
         add_torrent_section(torrent_list, "Stopped", stopped, widget_cache.clone());
+    }
+    if !seeding.is_empty() {
+        add_torrent_section(torrent_list, "Seeding", seeding, widget_cache.clone());
     }
     if !other.is_empty() {
         add_torrent_section(torrent_list, "Other", other, widget_cache);
