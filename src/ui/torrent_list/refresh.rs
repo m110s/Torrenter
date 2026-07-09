@@ -415,12 +415,12 @@ pub fn update_torrent_widget_in_place(widget_refs: &TorrentWidgetRefs, torrent: 
                 // Downloading - right-click to pending is available
                 widget_refs
                     .action_button
-                    .set_tooltip_text(Some("Left-click to pause\nRight-click to pending"));
+                    .set_tooltip_text(Some("Left-click to stop\nRight-click to pending"));
             } else {
                 // Seeding/queued/other - pending not available
                 widget_refs
                     .action_button
-                    .set_tooltip_text(Some("Pause torrent"));
+                    .set_tooltip_text(Some("Stop torrent"));
             }
         }
     }

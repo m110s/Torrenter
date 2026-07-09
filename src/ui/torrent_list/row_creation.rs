@@ -382,7 +382,7 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
         // Downloading - show pause button with pending option
         gtk::Button::builder()
             .icon_name("media-playback-pause-symbolic")
-            .tooltip_text("Left-click to pause\nRight-click to pending")
+            .tooltip_text("Left-click to stop\nRight-click to pending")
             .valign(gtk::Align::Center)
             .width_request(32)
             .height_request(32)
@@ -391,7 +391,7 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
         // Seeding/queued/other active - show pause button without pending option
         gtk::Button::builder()
             .icon_name("media-playback-pause-symbolic")
-            .tooltip_text("Pause torrent")
+            .tooltip_text("Stop torrent")
             .valign(gtk::Align::Center)
             .width_request(32)
             .height_request(32)

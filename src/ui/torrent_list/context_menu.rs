@@ -32,8 +32,8 @@ pub fn show_torrent_context_menu(
         // Stopped - show only Start
         group1.append(Some("Start"), Some("torrent.start"));
     } else {
-        // Active - show Pause and Send to Pending
-        group1.append(Some("Pause"), Some("torrent.pause"));
+        // Active - show Stop and Send to Pending
+        group1.append(Some("Stop"), Some("torrent.pause"));
         group1.append(Some("Send to Pending"), Some("torrent.pending"));
     }
 
