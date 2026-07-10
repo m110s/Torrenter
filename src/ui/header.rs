@@ -9,6 +9,45 @@ use crate::config::AppConfig;
 use crate::ui::dialogs::add_torrent::show_add_dialog;
 use crate::ui::sidebar::show_shortcuts_window;
 
+// Indikator dugmad (filter/search) — registruju se iz oba header-a (normalni i
+// collapsed), a stiluju zajedno kada je filter aktivan / search polje popunjeno.
+thread_local! {
+    static FILTER_INDICATOR_BTNS: RefCell<Vec<gtk::ToggleButton>> = const { RefCell::new(Vec::new()) };
+    static SEARCH_INDICATOR_BTNS: RefCell<Vec<gtk::ToggleButton>> = const { RefCell::new(Vec::new()) };
+}
+
+fn register_filter_indicator(btn: &gtk::ToggleButton) {
+    FILTER_INDICATOR_BTNS.with(|v| v.borrow_mut().push(btn.clone()));
+}
+
+fn register_search_indicator(btn: &gtk::ToggleButton) {
+    SEARCH_INDICATOR_BTNS.with(|v| v.borrow_mut().push(btn.clone()));
+}
+
+fn set_filter_indicator_active(active: bool) {
+    FILTER_INDICATOR_BTNS.with(|v| {
+        for b in v.borrow().iter() {
+            if active {
+                b.add_css_class("header-indicator-active");
+            } else {
+                b.remove_css_class("header-indicator-active");
+            }
+        }
+    });
+}
+
+fn set_search_indicator_active(active: bool) {
+    SEARCH_INDICATOR_BTNS.with(|v| {
+        for b in v.borrow().iter() {
+            if active {
+                b.add_css_class("header-indicator-active");
+            } else {
+                b.remove_css_class("header-indicator-active");
+            }
+        }
+    });
+}
+
 pub fn create_header_bar(
     _window: &libadwaita::ApplicationWindow,
     config: Rc<RefCell<AppConfig>>,
@@ -38,6 +77,7 @@ pub fn create_header_bar(
         .build();
 
     header_bar.pack_end(&filter_button);
+    register_filter_indicator(&filter_button);
 
     // Search toggle button - pack third (biće najlevlje)
     let search_button = gtk::ToggleButton::builder()
@@ -46,6 +86,7 @@ pub fn create_header_bar(
         .build();
 
     header_bar.pack_end(&search_button);
+    register_search_indicator(&search_button);
 
     // Create search bar - sadrži SAMO search entry
     let search_bar = gtk::SearchBar::new();
@@ -58,6 +99,11 @@ pub fn create_header_bar(
 
     search_bar.set_child(Some(&search_entry));
     search_bar.connect_entry(&search_entry);
+
+    // Boldiraj search ikonu dok ima teksta u polju
+    search_entry.connect_search_changed(|entry| {
+        set_search_indicator_active(!entry.text().is_empty());
+    });
 
     // Connect search button to search bar
     search_bar
@@ -368,6 +414,7 @@ pub fn create_collapsed_header_bar(
     });
 
     header_bar.pack_end(&filter_button);
+    register_filter_indicator(&filter_button);
 
     // Search toggle button (pack_end #4 - najlevlje)
     let search_button = gtk::ToggleButton::builder()
@@ -390,6 +437,7 @@ pub fn create_collapsed_header_bar(
     });
 
     header_bar.pack_end(&search_button);
+    register_search_indicator(&search_button);
 
     header_bar
 }
@@ -684,7 +732,10 @@ fn create_filter_content() -> gtk::Box {
                 }
             }
 
+            // Boldiraj filter ikonu dok je bar jedan filter aktivan
+            let filter_active = !new_filter.is_empty();
             crate::ui::torrent_list::set_filter_state(new_filter);
+            set_filter_indicator_active(filter_active);
 
             // Trigger immediate refresh
             crate::ui::torrent_list::trigger_immediate_refresh();

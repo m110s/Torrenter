@@ -198,6 +198,13 @@ progressbar.osd progress {
     background-color: alpha(#c01c28, 0.15);
 }
 
+/* Header indikator (filter/search) — aktivan kada je filter uključen ili
+   search polje popunjeno: ikona u accent boji da se istakne */
+.header-indicator-active {
+    color: @accent_color;
+    font-weight: bold;
+}
+
 /* Status ikone u accent boji */
 .status-icon {
     color: @accent_color;
