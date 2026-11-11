@@ -743,17 +743,18 @@ impl TransmissionClient {
         self.torrent_get(TORRENT_DETAIL_FIELDS, Some(ids)).await
     }
 
-    /// Samo `peers` lista za date torrente: id → peers
-    pub async fn get_torrents_peers(
+    /// Jedno polje-niz (npr. "peers", "files", "fileStats") za date torrente: id → niz
+    pub async fn get_torrents_array_field(
         &mut self,
         ids: &[i32],
+        field: &str,
     ) -> anyhow::Result<HashMap<i32, Vec<serde_json::Value>>> {
         let mut result = HashMap::new();
         if ids.is_empty() {
             return Ok(result);
         }
         let response = self
-            .make_request("torrent-get", serde_json::json!({ "fields": ["id", "peers"], "ids": ids }))
+            .make_request("torrent-get", serde_json::json!({ "fields": ["id", field], "ids": ids }))
             .await?;
         if let Some(torrents) = response
             .arguments
@@ -762,11 +763,11 @@ impl TransmissionClient {
             .and_then(|t| t.as_array())
         {
             for t in torrents {
-                if let (Some(id), Some(peers)) = (
+                if let (Some(id), Some(values)) = (
                     t.get("id").and_then(|v| v.as_i64()),
-                    t.get("peers").and_then(|v| v.as_array()),
+                    t.get(field).and_then(|v| v.as_array()),
                 ) {
-                    result.insert(id as i32, peers.clone());
+                    result.insert(id as i32, values.clone());
                 }
             }
         }

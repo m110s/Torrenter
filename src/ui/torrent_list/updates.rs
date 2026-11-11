@@ -125,6 +125,9 @@ use std::collections::HashMap;
 lazy_static::lazy_static! {
     static ref REFRESH_TRIGGER: Mutex<Option<tokio::sync::mpsc::UnboundedSender<()>>> = Mutex::new(None);
 
+    // Veličine fajlova po torrentu (ne menjaju se) — za wanted statistiku bez teškog fetch-a
+    static ref FILE_LENGTHS_CACHE: Mutex<HashMap<i32, Vec<i64>>> = Mutex::new(HashMap::new());
+
     // Poruka greške ako daemon nije mogao da se pokrene
     static ref DAEMON_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
@@ -442,10 +445,59 @@ async fn fetch_torrents_and_stats_async(
         .filter(|t| t.peers_connected > 0 && Some(t.id) != selected)
         .map(|t| t.id)
         .collect();
-    if let Ok(mut peers) = client.get_torrents_peers(&peer_ids).await {
+    if let Ok(mut peers) = client.get_torrents_array_field(&peer_ids, "peers").await {
         for t in torrents.iter_mut() {
             if let Some(p) = peers.remove(&t.id) {
                 t.peers = Some(p);
+            }
+        }
+    }
+
+    // 4. Wanted statistika za torrente sa preskočenim fajlovima (✴️).
+    //    `sizeWhenDone` tu NE pomaže: kad torrent ima sve delove, Transmission vraća punu
+    //    veličinu. Treba zbir veličina wanted fajlova:
+    //    - veličine fajlova se ne menjaju → dohvate se JEDNOM po torrentu i keširaju
+    //    - napredak po fajlu (`fileStats`: samo brojevi, bez imena) svaki ciklus
+    let partial_ids: Vec<i32> = torrents
+        .iter()
+        .filter(|t| t.files.is_none())
+        .filter(|t| t.wanted.as_ref().is_some_and(|w| w.iter().any(|&x| x == 0)))
+        .map(|t| t.id)
+        .collect();
+    if !partial_ids.is_empty() {
+        let missing: Vec<i32> = {
+            let cache = FILE_LENGTHS_CACHE.lock().unwrap();
+            partial_ids.iter().copied().filter(|id| !cache.contains_key(id)).collect()
+        };
+        if let Ok(files) = client.get_torrents_array_field(&missing, "files").await {
+            let mut cache = FILE_LENGTHS_CACHE.lock().unwrap();
+            for (id, list) in files {
+                let lengths = list
+                    .iter()
+                    .map(|f| f.get("length").and_then(|l| l.as_i64()).unwrap_or(0))
+                    .collect();
+                cache.insert(id, lengths);
+            }
+        }
+
+        if let Ok(mut stats) = client.get_torrents_array_field(&partial_ids, "fileStats").await {
+            let cache = FILE_LENGTHS_CACHE.lock().unwrap();
+            for t in torrents.iter_mut() {
+                let (Some(file_stats), Some(lengths)) = (stats.remove(&t.id), cache.get(&t.id)) else {
+                    continue;
+                };
+                // Sintetička files lista (bez imena) — dovoljna za calculate_wanted_files_stats
+                let files: Vec<serde_json::Value> = lengths
+                    .iter()
+                    .zip(file_stats.iter())
+                    .map(|(len, fs)| {
+                        serde_json::json!({
+                            "length": len,
+                            "bytesCompleted": fs.get("bytesCompleted").and_then(|b| b.as_i64()).unwrap_or(0),
+                        })
+                    })
+                    .collect();
+                t.files = Some(files);
             }
         }
     }
