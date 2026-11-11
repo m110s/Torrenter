@@ -74,7 +74,7 @@ pub fn create_header_bar(
 
     // Filter toggle button - pack second (biće između Search i Sort)
     let filter_button = gtk::ToggleButton::builder()
-        .icon_name("funnel-symbolic")
+        .icon_name("nautilus-search-filters-symbolic")
         .tooltip_text("Filter torrents")
         .build();
 
@@ -395,7 +395,7 @@ pub fn create_collapsed_header_bar(
 
     // Filter toggle button (pack_end #3 - između Search i Sort)
     let filter_button = gtk::ToggleButton::builder()
-        .icon_name("funnel-symbolic")
+        .icon_name("nautilus-search-filters-symbolic")
         .tooltip_text("Filter torrents")
         .build();
 

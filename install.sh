@@ -89,9 +89,10 @@ chmod +x "$INSTALL_DIR/$APP_NAME"
 # Install icons
 echo -e "${BLUE}🎨 Installing icons...${NC}"
 
-# Install custom symbolic icons (funnel za filter dugme) u standardni hicolor folder
-if [ -f "icons/hicolor/scalable/actions/funnel-symbolic.svg" ]; then
-    cp "icons/hicolor/scalable/actions/funnel-symbolic.svg" "$ICON_DIR/scalable/actions/funnel-symbolic.svg"
+# Install custom symbolic icons (filter dugme) u standardni hicolor folder
+if [ -f "icons/hicolor/scalable/actions/nautilus-search-filters-symbolic.svg" ]; then
+    mkdir -p "$ICON_DIR/scalable/actions"
+    cp "icons/hicolor/scalable/actions/nautilus-search-filters-symbolic.svg" "$ICON_DIR/scalable/actions/nautilus-search-filters-symbolic.svg"
 fi
 
 # Look for icon in the project directory first
