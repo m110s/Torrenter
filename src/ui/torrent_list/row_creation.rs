@@ -3,7 +3,7 @@ use libadwaita::prelude::*;
 
 use crate::transmission::TorrentInfo;
 use crate::ui::dialogs::remove_torrent::show_remove_dialog;
-use crate::ui::dialogs::torrent_properties::show_torrent_properties;
+use crate::ui::dialogs::torrent_properties::open_torrent_properties;
 use crate::utils::format_speed;
 use crate::{get_transmission_client, update_client_session_id};
 
@@ -453,7 +453,7 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
                     // If starting a torrent with pending label, handle properly
                     if action == "torrent-start" && has_auto_resume_label {
                         // 1. Dobij sve torrente
-                        let all_torrents = match client.get_torrents_with_details().await {
+                        let all_torrents = match client.get_torrents_light().await {
                             Ok(t) => t,
                             Err(e) => {
                                 eprintln!("Failed to get torrents: {}", e);
@@ -554,7 +554,7 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
             };
 
             // Dobij trenutnu listu torrenta
-            let torrents = match client.get_torrents_with_details().await {
+            let torrents = match client.get_torrents_light().await {
                 Ok(t) => t,
                 Err(e) => {
                     eprintln!("Failed to get torrents: {}", e);
@@ -581,7 +581,7 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
             match get_transmission_client(&transmission_url) {
                 Ok(mut client) => {
                     // 1. Dobij sve torrente da bi brojali pending i ažurirali targetove
-                    let all_torrents = match client.get_torrents_with_details().await {
+                    let all_torrents = match client.get_torrents_light().await {
                         Ok(t) => t,
                         Err(e) => {
                             eprintln!("Failed to get torrents: {}", e);
@@ -739,8 +739,7 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
                         if let Some(torrent_info) =
                             super::types::get_cached_torrent_info(torrent_id_for_click)
                         {
-                            let transmission_url = crate::config::transmission_url();
-                            show_torrent_properties(&window, &torrent_info, &transmission_url);
+                            open_torrent_properties(&window, torrent_info.id);
                         }
                     }
                 }
@@ -810,8 +809,7 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
                 .and_downcast::<libadwaita::ApplicationWindow>()
             {
                 if let Some(torrent_info) = super::types::get_cached_torrent_info(torrent_id_for_double) {
-                    let transmission_url = crate::config::transmission_url();
-                    show_torrent_properties(&window, &torrent_info, &transmission_url);
+                    open_torrent_properties(&window, torrent_info.id);
                 }
             }
         }

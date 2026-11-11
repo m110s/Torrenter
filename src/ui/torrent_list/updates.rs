@@ -419,11 +419,36 @@ async fn fetch_torrents_and_stats_async(
 ) -> Result<(Vec<TorrentInfo>, Option<crate::transmission::SessionStats>), String> {
     let mut client = get_transmission_client(url).map_err(|e| e.to_string())?;
 
-    // Get all torrent details in a SINGLE batch request (optimized)
-    let torrents = client
-        .get_torrents_with_details()
-        .await
-        .map_err(|e| e.to_string())?;
+    // 1. Laka polja za sve torrente (~25 KB umesto ~1.2 MB sa peers/trackers/files)
+    let mut torrents = client.get_torrents_light().await.map_err(|e| e.to_string())?;
+
+    // 2. Sva polja samo za selektovani torrent (sidebar "Selected Torrent", piece map)
+    let selected = super::types::get_selected_torrent_id()
+        .filter(|id| torrents.iter().any(|t| t.id == *id));
+    if let Some(sel) = selected {
+        if let Ok(details) = client.get_torrents_details_by_ids(&[sel]).await {
+            if let Some(detail) = details.into_iter().next() {
+                if let Some(t) = torrents.iter_mut().find(|t| t.id == sel) {
+                    *t = detail;
+                }
+            }
+        }
+    }
+
+    // 3. Peers lista samo za torrente koji imaju povezane peer-ove
+    //    (podnaslov ∙seeders ∙leechers i tooltip u listi)
+    let peer_ids: Vec<i32> = torrents
+        .iter()
+        .filter(|t| t.peers_connected > 0 && Some(t.id) != selected)
+        .map(|t| t.id)
+        .collect();
+    if let Ok(mut peers) = client.get_torrents_peers(&peer_ids).await {
+        for t in torrents.iter_mut() {
+            if let Some(p) = peers.remove(&t.id) {
+                t.peers = Some(p);
+            }
+        }
+    }
 
     // Get session stats for sidebar
     let session_stats = client.get_session_stats().await.ok();

@@ -3,6 +3,17 @@ use super::types::WantedFilesStats;
 
 // GLAVNA FUNKCIJA: Izračunaj wanted files statistike
 pub fn calculate_wanted_files_stats(torrent: &TorrentInfo) -> WantedFilesStats {
+    // Primarno: Transmission-ova polja (dostupna i u lakom fetch-u, bez files liste).
+    // sizeWhenDone = bajtovi wanted delova, percentDone je već relativan na wanted deo.
+    if torrent.size_when_done > 0 {
+        return WantedFilesStats {
+            wanted_total_size: torrent.size_when_done,
+            wanted_downloaded: (torrent.size_when_done - torrent.left_until_done).max(0),
+            wanted_progress: torrent.percent_done,
+        };
+    }
+
+    // Fallback: zbir po files listi (stari podaci / torrent bez sizeWhenDone)
     if let Some(files) = &torrent.files {
         if let Some(wanted_array) = &torrent.wanted {
             let mut total_size = 0i64;
@@ -48,14 +59,11 @@ pub fn calculate_wanted_files_stats(torrent: &TorrentInfo) -> WantedFilesStats {
 
 // HELPER: Treba li prikazati wanted size umesto total size?
 pub fn should_show_wanted_size(torrent: &TorrentInfo) -> bool {
-    if let Some(_files) = &torrent.files {
-        if let Some(wanted_array) = &torrent.wanted {
-            let all_wanted = wanted_array.iter().all(|&wanted| wanted != 0);
-            let has_unwanted = !all_wanted;
-            return has_unwanted;
-        }
+    // `wanted` (0/1 po fajlu) stiže i u lakom fetch-u — files lista nije potrebna
+    if let Some(wanted_array) = &torrent.wanted {
+        return wanted_array.iter().any(|&wanted| wanted == 0);
     }
-    
+
     false
 }
 

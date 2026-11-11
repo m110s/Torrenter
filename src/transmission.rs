@@ -43,6 +43,16 @@ pub struct TorrentInfo {
     pub uploaded_ever: i64,
     pub peers: Option<Vec<serde_json::Value>>,
 
+    // Broj povezanih peer-ova (laki fetch — odlučuje da li treba dohvatiti `peers` listu)
+    #[serde(rename = "peersConnected", default)]
+    pub peers_connected: i64,
+
+    // Wanted statistika bez files liste: bajtovi samo wanted delova / koliko je ostalo
+    #[serde(rename = "sizeWhenDone", default)]
+    pub size_when_done: i64,
+    #[serde(rename = "leftUntilDone", default)]
+    pub left_until_done: i64,
+
     // DODANO: hash string za magnet linkove
     #[serde(rename = "hashString")]
     pub hash_string: Option<String>,
@@ -180,6 +190,99 @@ pub struct SessionSettings {
     #[serde(rename = "download-queue-size")]
     pub download_queue_size: u32,
 }
+
+/// Sva polja (lista + sidebar + Properties) — samo za pojedinačne torrente
+const TORRENT_DETAIL_FIELDS: &[&str] = &[
+    "id",
+    "name",
+    "status",
+    "percentDone",
+    "rateDownload",
+    "rateUpload",
+    "totalSize",
+    "downloadedEver",
+    "uploadedEver",
+    "hashString",
+    "peers",
+    "peersConnected",
+    "peersGettingFromUs",
+    "peersSendingToUs",
+    "trackers",
+    "trackerStats",
+    "files",
+    "fileStats",
+    "wanted",
+    "priorities",
+    "eta",
+    "uploadRatio",
+    "seedRatioLimit",
+    "seedRatioMode",
+    "dateCreated",
+    "addedDate",
+    "startDate",
+    "activityDate",
+    "doneDate",
+    "secondsDownloading",
+    "secondsSeeding",
+    "downloadedEverSession",
+    "uploadedEverSession",
+    "downloadDir",
+    "comment",
+    "creator",
+    "bandwidthPriority",
+    "downloadLimit",
+    "uploadLimit",
+    "downloadLimited",
+    "uploadLimited",
+    "error",
+    "errorString",
+    "labels",
+    "sizeWhenDone",
+    "leftUntilDone",
+];
+
+/// Polja za listu torrenta (bez teških nizova: peers, trackers, files, …)
+const TORRENT_LIGHT_FIELDS: &[&str] = &[
+    "id",
+    "name",
+    "status",
+    "percentDone",
+    "rateDownload",
+    "rateUpload",
+    "totalSize",
+    "downloadedEver",
+    "uploadedEver",
+    "hashString",
+    "peersConnected",
+    "peersGettingFromUs",
+    "peersSendingToUs",
+    "eta",
+    "uploadRatio",
+    "seedRatioLimit",
+    "seedRatioMode",
+    "dateCreated",
+    "addedDate",
+    "startDate",
+    "activityDate",
+    "doneDate",
+    "secondsDownloading",
+    "secondsSeeding",
+    "downloadedEverSession",
+    "uploadedEverSession",
+    "downloadDir",
+    "bandwidthPriority",
+    "downloadLimit",
+    "uploadLimit",
+    "downloadLimited",
+    "uploadLimited",
+    "error",
+    "errorString",
+    "labels",
+    "sizeWhenDone",
+    "leftUntilDone",
+    // Mali niz 0/1 po fajlu — da li torrent ima preskočene fajlove (✴️ oznaka)
+    "wanted",
+];
 
 impl TransmissionClient {
     pub fn new(url: &str) -> anyhow::Result<Self> {
@@ -603,86 +706,71 @@ impl TransmissionClient {
         }
     }
 
-    // OPTIMIZED: Get ALL torrents with ALL details in a SINGLE request
-    // This replaces the N+1 query pattern (get_torrents + N x get_torrent_details)
-    pub async fn get_torrents_with_details(&mut self) -> anyhow::Result<Vec<TorrentInfo>> {
-        let mut arguments = HashMap::new();
-        // Request ALL fields needed for both list view and details in one go
-        arguments.insert(
-            "fields",
-            serde_json::json!([
-                // Basic info
-                "id",
-                "name",
-                "status",
-                "percentDone",
-                "rateDownload",
-                "rateUpload",
-                "totalSize",
-                "downloadedEver",
-                "uploadedEver",
-                "hashString",
-                // Peers
-                "peers",
-                "peersConnected",
-                "peersGettingFromUs",
-                "peersSendingToUs",
-                // Trackers
-                "trackers",
-                "trackerStats",
-                // Files (needed for wanted calculation)
-                "files",
-                "fileStats",
-                "wanted",
-                "priorities",
-                // ETA and ratios
-                "eta",
-                "uploadRatio",
-                "seedRatioLimit",
-                "seedRatioMode",
-                // Timeline
-                "dateCreated",
-                "addedDate",
-                "startDate",
-                "activityDate",
-                "doneDate",
-                "secondsDownloading",
-                "secondsSeeding",
-                // Session data
-                "downloadedEverSession",
-                "uploadedEverSession",
-                // Additional
-                "downloadDir",
-                "comment",
-                "creator",
-                "bandwidthPriority",
-                // Per-torrent speed limits
-                "downloadLimit",
-                "uploadLimit",
-                "downloadLimited",
-                "uploadLimited",
-                // Error handling
-                "error",
-                "errorString",
-                // Auto-resume labels
-                "labels"
-            ]),
-        );
-
-        let response = self
-            .make_request("torrent-get", serde_json::to_value(arguments)?)
-            .await?;
-
-        if let Some(args) = response.arguments {
-            if let Some(torrents) = args.get("torrents") {
-                let torrent_list: Vec<TorrentInfo> = serde_json::from_value(torrents.clone())?;
-                Ok(torrent_list)
-            } else {
-                Ok(vec![])
-            }
-        } else {
-            Ok(vec![])
+    /// torrent-get sa datim poljima; `ids = None` → svi torrenti
+    async fn torrent_get(
+        &mut self,
+        fields: &[&str],
+        ids: Option<&[i32]>,
+    ) -> anyhow::Result<Vec<TorrentInfo>> {
+        let mut arguments = serde_json::json!({ "fields": fields });
+        if let Some(ids) = ids {
+            arguments["ids"] = serde_json::json!(ids);
         }
+
+        let response = self.make_request("torrent-get", arguments).await?;
+
+        match response.arguments.as_ref().and_then(|a| a.get("torrents")) {
+            Some(torrents) => Ok(serde_json::from_value(torrents.clone())?),
+            None => Ok(vec![]),
+        }
+    }
+
+    /// SVA polja za SVE torrente (~1.2 MB za 68 torrenta) — ne koristiti u periodičnom refresh-u
+    pub async fn get_torrents_with_details(&mut self) -> anyhow::Result<Vec<TorrentInfo>> {
+        self.torrent_get(TORRENT_DETAIL_FIELDS, None).await
+    }
+
+    /// Laka polja za SVE torrente (bez peers/trackers/files/…) — za periodični refresh liste
+    pub async fn get_torrents_light(&mut self) -> anyhow::Result<Vec<TorrentInfo>> {
+        self.torrent_get(TORRENT_LIGHT_FIELDS, None).await
+    }
+
+    /// Sva polja samo za date torrente (selektovani torrent, Properties)
+    pub async fn get_torrents_details_by_ids(&mut self, ids: &[i32]) -> anyhow::Result<Vec<TorrentInfo>> {
+        if ids.is_empty() {
+            return Ok(vec![]);
+        }
+        self.torrent_get(TORRENT_DETAIL_FIELDS, Some(ids)).await
+    }
+
+    /// Samo `peers` lista za date torrente: id → peers
+    pub async fn get_torrents_peers(
+        &mut self,
+        ids: &[i32],
+    ) -> anyhow::Result<HashMap<i32, Vec<serde_json::Value>>> {
+        let mut result = HashMap::new();
+        if ids.is_empty() {
+            return Ok(result);
+        }
+        let response = self
+            .make_request("torrent-get", serde_json::json!({ "fields": ["id", "peers"], "ids": ids }))
+            .await?;
+        if let Some(torrents) = response
+            .arguments
+            .as_ref()
+            .and_then(|a| a.get("torrents"))
+            .and_then(|t| t.as_array())
+        {
+            for t in torrents {
+                if let (Some(id), Some(peers)) = (
+                    t.get("id").and_then(|v| v.as_i64()),
+                    t.get("peers").and_then(|v| v.as_array()),
+                ) {
+                    result.insert(id as i32, peers.clone());
+                }
+            }
+        }
+        Ok(result)
     }
 
     pub async fn add_magnet(

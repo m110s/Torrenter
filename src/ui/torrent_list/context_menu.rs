@@ -2,7 +2,7 @@ use gtk::prelude::*;
 
 use crate::transmission::TorrentInfo;
 use crate::ui::dialogs::remove_torrent::show_remove_dialog;
-use crate::ui::dialogs::torrent_properties::show_torrent_properties;
+use crate::ui::dialogs::torrent_properties::open_torrent_properties;
 use crate::{get_transmission_client, update_client_session_id};
 
 use super::types::CONTEXT_MENU_OPEN;
@@ -140,7 +140,7 @@ pub fn show_torrent_context_menu(
                     // If starting a torrent with pending label, handle it properly
                     if has_auto_resume_label {
                         // 1. Dobij sve torrente
-                        let all_torrents = match client.get_torrents_with_details().await {
+                        let all_torrents = match client.get_torrents_light().await {
                             Ok(t) => t,
                             Err(e) => {
                                 eprintln!("Failed to get torrents: {}", e);
@@ -259,7 +259,7 @@ pub fn show_torrent_context_menu(
             };
 
             // Dobij trenutnu listu torrenta
-            let torrents = match client.get_torrents_with_details().await {
+            let torrents = match client.get_torrents_light().await {
                 Ok(t) => t,
                 Err(e) => {
                     eprintln!("Failed to get torrents: {}", e);
@@ -286,7 +286,7 @@ pub fn show_torrent_context_menu(
             match get_transmission_client(&transmission_url) {
                 Ok(mut client) => {
                     // 1. Dobij sve torrente da bi brojali pending i ažurirali targetove
-                    let all_torrents = match client.get_torrents_with_details().await {
+                    let all_torrents = match client.get_torrents_light().await {
                         Ok(t) => t,
                         Err(e) => {
                             eprintln!("Failed to get torrents: {}", e);
@@ -568,8 +568,7 @@ pub fn show_torrent_context_menu(
             .and_downcast::<libadwaita::ApplicationWindow>()
         {
             if let Some(torrent_info) = super::types::get_cached_torrent_info(torrent_id_for_props) {
-                let transmission_url = crate::config::transmission_url();
-                show_torrent_properties(&window, &torrent_info, &transmission_url);
+                open_torrent_properties(&window, torrent_info.id);
             }
         }
     });

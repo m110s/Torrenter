@@ -17,6 +17,57 @@ use super::{
     helpers::truncate_name,
 };
 
+// true dok se detalji za Properties preuzimaju (sprečava dupli dijalog na višestruki Enter)
+static PROPERTIES_LOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Otvori Properties za torrent: prvo preuzme SVEŽE detalje (files, peers, trackers…) samo za
+/// taj torrent (~10 ms), pa otvori dijalog. Lista torrenta više ne drži ta teška polja za sve
+/// torrente. Ako preuzimanje ne uspe, koristi podatke iz keša liste.
+pub fn open_torrent_properties(window: &libadwaita::ApplicationWindow, torrent_id: i32) {
+    use std::sync::atomic::Ordering;
+
+    if crate::ui::torrent_list::types::is_properties_open()
+        || PROPERTIES_LOADING.swap(true, Ordering::SeqCst)
+    {
+        return;
+    }
+
+    let url = crate::config::transmission_url();
+    let (tx, rx) = tokio::sync::oneshot::channel::<Option<TorrentInfo>>();
+    crate::TOKIO_RUNTIME.spawn({
+        let url = url.clone();
+        async move {
+            let fetch = async {
+                let mut client = get_transmission_client(&url).ok()?;
+                let details = client.get_torrents_details_by_ids(&[torrent_id]).await.ok()?;
+                if let Some(sid) = &client.session_id {
+                    update_client_session_id(&url, sid.clone());
+                }
+                details.into_iter().next()
+            };
+            let result = tokio::time::timeout(std::time::Duration::from_secs(5), fetch)
+                .await
+                .ok()
+                .flatten();
+            let _ = tx.send(result);
+        }
+    });
+
+    let window = window.clone();
+    gtk::glib::spawn_future_local(async move {
+        let fresh = rx.await.ok().flatten();
+        PROPERTIES_LOADING.store(false, Ordering::SeqCst);
+
+        let torrent = fresh.or_else(|| {
+            eprintln!("⚠️ Properties: fresh details unavailable, using cached data");
+            crate::ui::torrent_list::types::get_cached_torrent_info(torrent_id)
+        });
+        if let Some(torrent) = torrent {
+            show_torrent_properties(&window, &torrent, &url);
+        }
+    });
+}
+
 pub fn show_torrent_properties(
     window: &libadwaita::ApplicationWindow,
     torrent: &TorrentInfo,

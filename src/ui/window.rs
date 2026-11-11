@@ -531,12 +531,11 @@ fn setup_torrent_list_key_navigation(
             }
 
             gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter => {
-                use crate::ui::dialogs::torrent_properties::show_torrent_properties;
+                use crate::ui::dialogs::torrent_properties::open_torrent_properties;
 
                 if let Some(id) = get_selected_torrent_id() {
                     if let Some(torrent_info) = crate::ui::torrent_list::types::get_cached_torrent_info(id) {
-                        let transmission_url = crate::config::transmission_url();
-                        show_torrent_properties(&window_nav, &torrent_info, &transmission_url);
+                        open_torrent_properties(&window_nav, torrent_info.id);
                     }
                 }
 
