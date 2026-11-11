@@ -84,6 +84,19 @@ pub fn build_ui(app: &libadwaita::Application) {
     main_toolbar_view.add_top_bar(&filter_revealer);
     main_toolbar_view.add_top_bar(&sort_revealer);
 
+    // Banner kad veza sa Transmission-om nije aktivna (daemon pao / ne odgovara)
+    let connection_banner = libadwaita::Banner::builder()
+        .title("Not connected to Transmission")
+        .button_label("Reconnect")
+        .revealed(false)
+        .build();
+    connection_banner.connect_button_clicked({
+        let window = window.clone();
+        move |_| perform_reconnect(&window)
+    });
+    main_toolbar_view.add_top_bar(&connection_banner);
+    super::torrent_list::register_connection_banner(connection_banner.clone());
+
     // Create status bar labels
     let dl_speed_label = Rc::new(RefCell::new(gtk::Label::new(Some("↓ 0"))));
     let ul_speed_label = Rc::new(RefCell::new(gtk::Label::new(Some("↑ 0"))));
@@ -145,6 +158,7 @@ pub fn build_ui(app: &libadwaita::Application) {
         let filter_revealer = filter_revealer.clone();
         let header_bar_normal = header_bar_normal.clone();
         let header_bar_collapsed = header_bar_collapsed.clone();
+        let connection_banner = connection_banner.clone();
 
         move |split_view, _| {
             let is_collapsed = split_view.is_collapsed();
@@ -156,24 +170,28 @@ pub fn build_ui(app: &libadwaita::Application) {
                 main_toolbar_view.remove(&search_bar);
                 main_toolbar_view.remove(&filter_revealer);
                 main_toolbar_view.remove(&sort_revealer);
+                main_toolbar_view.remove(&connection_banner);
 
                 // Add collapsed header (already created at startup)
                 main_toolbar_view.add_top_bar(&header_bar_collapsed);
                 main_toolbar_view.add_top_bar(&search_bar);
                 main_toolbar_view.add_top_bar(&filter_revealer);
                 main_toolbar_view.add_top_bar(&sort_revealer);
+                main_toolbar_view.add_top_bar(&connection_banner);
             } else {
                 // Remove collapsed header, add normal header
                 main_toolbar_view.remove(&header_bar_collapsed);
                 main_toolbar_view.remove(&search_bar);
                 main_toolbar_view.remove(&filter_revealer);
                 main_toolbar_view.remove(&sort_revealer);
+                main_toolbar_view.remove(&connection_banner);
 
                 // Add normal header
                 main_toolbar_view.add_top_bar(&header_bar_normal);
                 main_toolbar_view.add_top_bar(&search_bar);
                 main_toolbar_view.add_top_bar(&filter_revealer);
                 main_toolbar_view.add_top_bar(&sort_revealer);
+                main_toolbar_view.add_top_bar(&connection_banner);
             }
         }
     });

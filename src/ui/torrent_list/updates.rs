@@ -30,6 +30,26 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
+thread_local! {
+    static CONNECTION_BANNER: RefCell<Option<libadwaita::Banner>> = const { RefCell::new(None) };
+}
+
+/// Registruj banner "Not connected to Transmission" (iz window.rs)
+pub fn register_connection_banner(banner: libadwaita::Banner) {
+    CONNECTION_BANNER.with(|b| *b.borrow_mut() = Some(banner));
+}
+
+fn set_connection_banner(revealed: bool) {
+    CONNECTION_BANNER.with(|b| {
+        if let Some(banner) = b.borrow().as_ref() {
+            if banner.is_revealed() != revealed {
+                println!("{}", if revealed { "⚠️ Connection lost — showing banner" } else { "✅ Connection restored — hiding banner" });
+                banner.set_revealed(revealed);
+            }
+        }
+    });
+}
+
 /// Registruj placeholder stack torrent liste (iz window.rs)
 pub fn register_list_placeholder(
     stack: gtk::Stack,
@@ -231,7 +251,17 @@ pub async fn update_torrent_list(
     // Spawn async task on global runtime - does NOT block GTK main thread
     let url_clone = url.clone();
     TOKIO_RUNTIME.spawn(async move {
-        let result = fetch_torrents_and_stats_async(&url_clone).await;
+        // Timeout: fetch-ovi idu jedan za drugim, pa daemon koji visi ne sme da zaustavi
+        // sve buduće refresh-ove
+        let result = match tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            fetch_torrents_and_stats_async(&url_clone),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => Err("Transmission did not respond within 10 s".to_string()),
+        };
         let _ = tx.send(result);
     });
 
@@ -251,6 +281,7 @@ pub async fn update_torrent_list(
             // Povezani smo — prazna lista sada stvarno znači "No torrents"
             DAEMON_STATE.store(DAEMON_READY, Ordering::SeqCst);
             set_list_placeholder("empty", None);
+            set_connection_banner(false);
 
             // === PENDING LOGIC ===
             // Check if we should start any pending torrents
@@ -361,6 +392,11 @@ pub async fn update_torrent_list(
             if DAEMON_STATE.load(Ordering::SeqCst) == DAEMON_FAILED {
                 let msg = DAEMON_ERROR.lock().ok().and_then(|m| m.clone());
                 set_list_placeholder("error", msg.as_deref());
+            }
+            // Banner tek kad daemon ne startuje (ne tokom pokretanja) — lista može da prikazuje
+            // zastarele podatke, korisnik mora da zna da veza ne radi
+            if DAEMON_STATE.load(Ordering::SeqCst) != DAEMON_STARTING {
+                set_connection_banner(true);
             }
             // Update status bar with error state
             dl_speed_label.borrow().set_text("↓ 0");
