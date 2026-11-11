@@ -15,7 +15,6 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-const RPC_URL: &str = "http://localhost:9091/transmission/rpc";
 const READY_TIMEOUT: Duration = Duration::from_secs(10);
 // Transmission pri gašenju čeka "stopped" announce ka trackerima (do ~15-20s kod mrtvih trackera)
 const STALE_EXIT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -31,6 +30,24 @@ pub static WAITING_FOR_OLD_DAEMON: std::sync::atomic::AtomicBool =
 
 /// Sprečava da startup i Reconnect istovremeno pokreću daemon.
 static ENSURE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Adresa iz config-a (Preferences → Transmission URL)
+fn rpc_url_string() -> String {
+    crate::config::transmission_url()
+}
+
+/// Lokalni daemon pokrećemo samo ako adresa pokazuje na ovaj računar
+fn is_local_url(url: &str) -> bool {
+    let host = url
+        .split("://")
+        .nth(1)
+        .unwrap_or(url)
+        .split(['/', ':'])
+        .next()
+        .unwrap_or("");
+    // "[" = IPv6 adresa tipa [::1]:9091
+    matches!(host, "localhost" | "127.0.0.1" | "[")
+}
 
 fn pid_file() -> Option<PathBuf> {
     dirs::cache_dir().map(|d| d.join("torrenter").join("daemon.pid"))
@@ -126,8 +143,9 @@ fn http_client() -> reqwest::blocking::Client {
 /// Proveri da li daemon odgovara na RPC. Usput sačuva session ID iz 409 odgovora
 /// u globalni klijent — prvi pravi zahtev onda ne mora da prolazi kroz 409 krug.
 fn probe_rpc(http: &reqwest::blocking::Client) -> bool {
+    let rpc_url = rpc_url_string();
     let result = http
-        .post(RPC_URL)
+        .post(&rpc_url)
         .json(&serde_json::json!({ "method": "session-get", "arguments": {}, "tag": 1 }))
         .send();
 
@@ -140,8 +158,8 @@ fn probe_rpc(http: &reqwest::blocking::Client) -> bool {
                     .get("X-Transmission-Session-Id")
                     .and_then(|v| v.to_str().ok())
                 {
-                    if crate::get_transmission_client(RPC_URL).is_ok() {
-                        crate::update_client_session_id(RPC_URL, sid.to_string());
+                    if crate::get_transmission_client(&rpc_url).is_ok() {
+                        crate::update_client_session_id(&rpc_url, sid.to_string());
                     }
                 }
             }
@@ -179,6 +197,12 @@ pub fn ensure_daemon_running() -> anyhow::Result<()> {
         }
         println!("✅ Transmission daemon is responding ({} ms)", started.elapsed().as_millis());
         return Ok(());
+    }
+
+    // Udaljeni Transmission (druga mašina) — ne pokrećemo lokalni daemon
+    let url = rpc_url_string();
+    if !is_local_url(&url) {
+        return Err(anyhow::anyhow!("Transmission at {} is not reachable", url));
     }
 
     // 2. Daemon iz prethodnog pokretanja se još gasi? Sačekaj ga

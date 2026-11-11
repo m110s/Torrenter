@@ -118,6 +118,14 @@ pub fn full_rebuild_torrent_list(
     sort_criteria: &SortCriteria,
     sort_direction: &SortDirection,
 ) {
+    // Sačuvaj scroll poziciju — rebuild (npr. Stop/Start premešta torrent u drugu sekciju)
+    // ne sme da vrati listu na vrh
+    let vadjustment = torrent_list
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .and_downcast::<gtk::ScrolledWindow>()
+        .map(|sw| sw.vadjustment());
+    let saved_scroll = vadjustment.as_ref().map(|adj| adj.value());
+
     // Clear existing torrents
     while let Some(child) = torrent_list.first_child() {
         torrent_list.remove(&child);
@@ -248,6 +256,15 @@ pub fn full_rebuild_torrent_list(
     }
     if !other.is_empty() {
         add_torrent_section(torrent_list, "Other", other, widget_cache);
+    }
+
+    // Vrati scroll poziciju. Odmah + posle layout-a (idle), jer se gornja granica
+    // adjustment-a ažurira tek kad GTK ponovo rasporedi nove redove.
+    if let (Some(adj), Some(value)) = (vadjustment, saved_scroll) {
+        adj.set_value(value);
+        gtk::glib::idle_add_local_once(move || {
+            adj.set_value(value);
+        });
     }
 
     // Provjeri completion notifications na kraju rebuild-a

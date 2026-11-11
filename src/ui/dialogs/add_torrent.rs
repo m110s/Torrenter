@@ -209,7 +209,7 @@ pub fn show_add_dialog_with_initial(
 
             if !url_text.is_empty() || file_path.is_some() {
                 // Run transmission operation on GTK main thread using spawn_future_local
-                let transmission_url = "http://localhost:9091/transmission/rpc".to_string();
+                let transmission_url = crate::config::transmission_url();
 
                 if let Some(path) = file_path {
                     // Read file and add via transmission

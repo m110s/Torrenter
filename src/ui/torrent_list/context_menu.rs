@@ -132,7 +132,7 @@ pub fn show_torrent_context_menu(
             *menu_open = false;
         }
 
-        let transmission_url = "http://localhost:9091/transmission/rpc".to_string();
+        let transmission_url = crate::config::transmission_url();
 
         crate::TOKIO_RUNTIME.spawn(async move {
             match get_transmission_client(&transmission_url) {
@@ -218,7 +218,7 @@ pub fn show_torrent_context_menu(
             *menu_open = false;
         }
 
-        let transmission_url = "http://localhost:9091/transmission/rpc".to_string();
+        let transmission_url = crate::config::transmission_url();
 
         gtk::glib::spawn_future_local(async move {
             match get_transmission_client(&transmission_url) {
@@ -245,7 +245,7 @@ pub fn show_torrent_context_menu(
             *menu_open = false;
         }
 
-        let transmission_url = "http://localhost:9091/transmission/rpc".to_string();
+        let transmission_url = crate::config::transmission_url();
 
         // Use TOKIO_RUNTIME instead of glib spawn
         crate::TOKIO_RUNTIME.spawn(async move {
@@ -361,7 +361,7 @@ pub fn show_torrent_context_menu(
         }
 
         // ISPRAVKA: Koristi set_torrent_priority metodu
-        let transmission_url = "http://localhost:9091/transmission/rpc".to_string();
+        let transmission_url = crate::config::transmission_url();
         std::thread::spawn(move || {
             let rt = tokio::runtime::Runtime::new().unwrap();
             rt.block_on(async {
@@ -396,7 +396,7 @@ pub fn show_torrent_context_menu(
             *menu_open = false;
         }
 
-        let transmission_url = "http://localhost:9091/transmission/rpc".to_string();
+        let transmission_url = crate::config::transmission_url();
         std::thread::spawn(move || {
             let rt = tokio::runtime::Runtime::new().unwrap();
             rt.block_on(async {
@@ -431,7 +431,7 @@ pub fn show_torrent_context_menu(
             *menu_open = false;
         }
 
-        let transmission_url = "http://localhost:9091/transmission/rpc".to_string();
+        let transmission_url = crate::config::transmission_url();
         std::thread::spawn(move || {
             let rt = tokio::runtime::Runtime::new().unwrap();
             rt.block_on(async {
@@ -506,7 +506,7 @@ pub fn show_torrent_context_menu(
         crate::ui::piece_map_panel::show_piece_map_panel();
         crate::ui::piece_map_panel::update_piece_map_from_cache();
         crate::ui::piece_map_panel::fetch_pieces_now(
-            "http://localhost:9091/transmission/rpc".to_string(),
+            crate::config::transmission_url(),
         );
 
         // Osveži listu da se odrazi selekcija
@@ -520,7 +520,7 @@ pub fn show_torrent_context_menu(
         if let Ok(mut menu_open) = CONTEXT_MENU_OPEN.lock() {
             *menu_open = false;
         }
-        copy_magnet_link(torrent_id, "http://localhost:9091/transmission/rpc");
+        copy_magnet_link(torrent_id, &crate::config::transmission_url());
     });
     action_group.add_action(&copy_magnet_action);
 
@@ -530,7 +530,7 @@ pub fn show_torrent_context_menu(
         if let Ok(mut menu_open) = CONTEXT_MENU_OPEN.lock() {
             *menu_open = false;
         }
-        let transmission_url = "http://localhost:9091/transmission/rpc".to_string();
+        let transmission_url = crate::config::transmission_url();
         std::thread::spawn(move || {
             let rt = tokio::runtime::Runtime::new().unwrap();
             rt.block_on(async {
@@ -568,8 +568,8 @@ pub fn show_torrent_context_menu(
             .and_downcast::<libadwaita::ApplicationWindow>()
         {
             if let Some(torrent_info) = super::types::get_cached_torrent_info(torrent_id_for_props) {
-                let transmission_url = "http://localhost:9091/transmission/rpc";
-                show_torrent_properties(&window, &torrent_info, transmission_url);
+                let transmission_url = crate::config::transmission_url();
+                show_torrent_properties(&window, &torrent_info, &transmission_url);
             }
         }
     });

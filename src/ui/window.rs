@@ -19,6 +19,9 @@ pub fn build_ui(app: &libadwaita::Application) {
         AppConfig::load().unwrap_or_else(|_| AppConfig::default()),
     ));
 
+    // Jedna adresa Transmission RPC-a za celu aplikaciju
+    crate::config::set_transmission_url(&config.borrow().transmission_url);
+
     // Inicijalizuj globalni flag za single/double klik iz config-a
     super::torrent_list::types::set_single_click_open(config.borrow().single_click_open);
 
@@ -120,7 +123,12 @@ pub fn build_ui(app: &libadwaita::Application) {
     // Piece map panel wraps cijeli split_view — dim pokriva i sidebar i main
     piece_map_sv.set_content(Some(&split_view));
 
-    window.set_content(Some(&piece_map_sv));
+    // Toast overlay oko celog sadržaja — za kratke poruke (Reconnect i sl.)
+    let toast_overlay = libadwaita::ToastOverlay::new();
+    toast_overlay.set_child(Some(&piece_map_sv));
+    TOAST_OVERLAY.with(|t| *t.borrow_mut() = Some(toast_overlay.clone()));
+
+    window.set_content(Some(&toast_overlay));
 
     // Breakpoint za responsive kolaps sidebar-a kada je prozor uži od 700px
     let breakpoint = libadwaita::Breakpoint::new(
@@ -286,21 +294,28 @@ fn setup_actions(window: &libadwaita::ApplicationWindow, config: Rc<RefCell<AppC
     app.add_action(&reconnect_action);
 }
 
-// Show toast message
-pub fn show_toast(window: &libadwaita::ApplicationWindow, message: &str) {
-    // Try to find ToastOverlay in the widget hierarchy
-    if let Some(_content) = window.content() {
-        // Create toast
-        let toast = libadwaita::Toast::new(message);
-        toast.set_timeout(3);
+thread_local! {
+    static TOAST_OVERLAY: RefCell<Option<libadwaita::ToastOverlay>> = const { RefCell::new(None) };
+}
 
-        // Try to add toast to a ToastOverlay if available
-        // For now, just print to console as fallback
-        println!("🔔 {}", message);
+/// Prikaži toast poruku na dnu prozora (samo sa GTK main threada)
+pub fn show_toast(_window: &libadwaita::ApplicationWindow, message: &str) {
+    show_app_toast(message);
+}
 
-        // Alternative: Show as notification in header or status bar
-        // This is a simple implementation - you can enhance it
-    }
+/// Prikaži toast bez reference na prozor (samo sa GTK main threada).
+/// Iz pozadinskog threada: `gtk::glib::MainContext::default().invoke(move || show_app_toast(&msg))`
+pub fn show_app_toast(message: &str) {
+    println!("🔔 {}", message);
+    TOAST_OVERLAY.with(|t| {
+        if let Some(overlay) = t.borrow().as_ref() {
+            let toast = libadwaita::Toast::new(message);
+            toast.set_timeout(3);
+            // Nova poruka odmah zamenjuje prethodnu (npr. "Reconnecting…" → "Connected")
+            toast.set_priority(libadwaita::ToastPriority::High);
+            overlay.add_toast(toast);
+        }
+    });
 }
 
 // Perform reconnect to transmission daemon.
@@ -320,10 +335,11 @@ fn perform_reconnect(window: &libadwaita::ApplicationWindow) {
             crate::utils::daemon::restart_daemon()
         };
 
-        match &result {
-            Ok(_) => println!("✅ Reconnect successful"),
-            Err(e) => println!("❌ Reconnect failed: {}", e),
-        }
+        let message = match &result {
+            Ok(_) => "Connected to Transmission".to_string(),
+            Err(e) => format!("Reconnect failed: {}", e),
+        };
+        gtk::glib::MainContext::default().invoke(move || show_app_toast(&message));
         super::torrent_list::mark_daemon_result(&result);
     });
 }
@@ -489,8 +505,8 @@ fn setup_torrent_list_key_navigation(
 
                 if let Some(id) = get_selected_torrent_id() {
                     if let Some(torrent_info) = crate::ui::torrent_list::types::get_cached_torrent_info(id) {
-                        let transmission_url = "http://localhost:9091/transmission/rpc";
-                        show_torrent_properties(&window_nav, &torrent_info, transmission_url);
+                        let transmission_url = crate::config::transmission_url();
+                        show_torrent_properties(&window_nav, &torrent_info, &transmission_url);
                     }
                 }
 
@@ -506,7 +522,7 @@ fn setup_torrent_list_key_navigation(
 }
 
 /// Skroluje ScrolledWindow da torrent red bude vidljiv
-fn scroll_torrent_into_view(group: &gtk::Box, torrent_list: &gtk::ListBox) {
+pub(crate) fn scroll_torrent_into_view(group: &gtk::Box, torrent_list: &gtk::ListBox) {
     // group → ListBoxRow → pozicija u ListBox-u
     if let Some(row) = group.ancestor(gtk::ListBoxRow::static_type()) {
         let origin = gtk::graphene::Point::new(0.0, 0.0);

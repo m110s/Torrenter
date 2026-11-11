@@ -48,6 +48,28 @@ fn default_sort_direction() -> String {
     "asc".to_string()
 }
 
+pub const DEFAULT_TRANSMISSION_URL: &str = "http://localhost:9091/transmission/rpc";
+
+// Trenutna adresa Transmission RPC-a — jedno mesto za celu aplikaciju.
+// Postavlja se iz config-a pri startu i kad se promeni u Preferences.
+static TRANSMISSION_URL: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+/// Adresa Transmission RPC-a (iz config-a; default localhost:9091)
+pub fn transmission_url() -> String {
+    let url = TRANSMISSION_URL.read().map(|u| u.clone()).unwrap_or_default();
+    if url.trim().is_empty() {
+        DEFAULT_TRANSMISSION_URL.to_string()
+    } else {
+        url
+    }
+}
+
+pub fn set_transmission_url(url: &str) {
+    if let Ok(mut u) = TRANSMISSION_URL.write() {
+        *u = url.trim().to_string();
+    }
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -58,7 +80,7 @@ impl Default for AppConfig {
             window_width: 920,
             window_height: 700,
             theme: "auto".to_string(), // Default na Auto (prati sistem)
-            transmission_url: "http://localhost:9091/transmission/rpc".to_string(),
+            transmission_url: DEFAULT_TRANSMISSION_URL.to_string(),
             dht_enabled: true, // Enabled by default
             pex_enabled: true, // Enabled by default
             download_dir: dirs::download_dir().unwrap_or_else(|| PathBuf::from("./downloads")),
@@ -91,7 +113,7 @@ impl AppConfig {
                                     obj.insert(
                                         "transmission_url".to_string(),
                                         serde_json::Value::String(
-                                            "http://localhost:9091/transmission/rpc".to_string(),
+                                            DEFAULT_TRANSMISSION_URL.to_string(),
                                         ),
                                     );
                                 }

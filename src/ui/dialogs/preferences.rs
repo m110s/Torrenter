@@ -269,6 +269,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     let config_clone = config.clone();
     url_entry.connect_changed(move |entry| {
         config_clone.borrow_mut().transmission_url = entry.text().to_string();
+        crate::config::set_transmission_url(&entry.text());
     });
 
     connection_group.add(&url_entry);
@@ -796,7 +797,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
         };
         println!("Encryption mode: {}", mode);
 
-        let transmission_url = "http://localhost:9091/transmission/rpc".to_string();
+        let transmission_url = crate::config::transmission_url();
         let mode_str = mode.to_string();
         std::thread::spawn(move || {
             if let Ok(rt) = tokio::runtime::Runtime::new() {
@@ -834,7 +835,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
         if let Ok(port) = port_text.parse::<u16>() {
             println!("Port changed to: {}", port);
 
-            let transmission_url = "http://localhost:9091/transmission/rpc".to_string();
+            let transmission_url = crate::config::transmission_url();
             std::thread::spawn(move || {
                 if let Ok(rt) = tokio::runtime::Runtime::new() {
                     rt.block_on(async {
@@ -864,7 +865,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
         let enabled = switch.is_active();
         println!("Random port: {}", enabled);
 
-        let transmission_url = "http://localhost:9091/transmission/rpc".to_string();
+        let transmission_url = crate::config::transmission_url();
         std::thread::spawn(move || {
             if let Ok(rt) = tokio::runtime::Runtime::new() {
                 rt.block_on(async {
@@ -893,7 +894,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
         let enabled = switch.is_active();
         println!("Port forwarding: {}", enabled);
 
-        let transmission_url = "http://localhost:9091/transmission/rpc".to_string();
+        let transmission_url = crate::config::transmission_url();
         std::thread::spawn(move || {
             if let Ok(rt) = tokio::runtime::Runtime::new() {
                 rt.block_on(async {
@@ -932,7 +933,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
         if let Ok(value) = text.parse::<u32>() {
             println!("Max peers per torrent: {}", value);
 
-            let transmission_url = "http://localhost:9091/transmission/rpc".to_string();
+            let transmission_url = crate::config::transmission_url();
             std::thread::spawn(move || {
                 if let Ok(rt) = tokio::runtime::Runtime::new() {
                     rt.block_on(async {
@@ -962,7 +963,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
         if let Ok(value) = text.parse::<u32>() {
             println!("Max peers overall: {}", value);
 
-            let transmission_url = "http://localhost:9091/transmission/rpc".to_string();
+            let transmission_url = crate::config::transmission_url();
             std::thread::spawn(move || {
                 if let Ok(rt) = tokio::runtime::Runtime::new() {
                     rt.block_on(async {

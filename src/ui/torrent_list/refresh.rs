@@ -566,3 +566,94 @@ fn clear_completion_notification_flag(torrent_id: i32) {
         completed.remove(&torrent_id);
     }
 }
+
+/// Brisanje bez full rebuild-a: ako su iz liste samo NESTALI torrenti (obrisani ili sakriveni
+/// filterom/pretragom), ukloni samo njihove redove. Scroll pozicija ostaje ista.
+/// Ako je obrisan selektovani torrent, selekcija prelazi na sledeći u listi (ili prethodni
+/// ako je obrisan poslednji).
+/// Vraća true ako je nešto uklonjeno.
+pub fn remove_vanished_rows(
+    torrents: &[TorrentInfo],
+    widget_cache: &TorrentWidgetCache,
+    torrent_list: &gtk::ListBox,
+) -> bool {
+    let current_ids: HashSet<i32> = torrents.iter().map(|t| t.id).collect();
+
+    let removed: Vec<i32> = {
+        let cache = widget_cache.borrow();
+        // Novi torrenti → ovo nije čisto brisanje, ostavi full rebuild-u
+        if current_ids.iter().any(|id| !cache.contains_key(id)) {
+            return false;
+        }
+        cache.keys().filter(|id| !current_ids.contains(id)).copied().collect()
+    };
+    if removed.is_empty() {
+        return false;
+    }
+
+    // Sledeći/prethodni torrent iz vidljivog redosleda (pre uklanjanja)
+    let selected = super::types::get_selected_torrent_id();
+    let new_selection = selected.filter(|id| removed.contains(id)).and_then(|sel| {
+        let order = super::types::VISIBLE_TORRENT_ORDER.lock().ok()?.clone();
+        let pos = order.iter().position(|&id| id == sel)?;
+        let alive = |id: &&i32| current_ids.contains(*id);
+        order[pos + 1..]
+            .iter()
+            .find(alive)
+            .or_else(|| order[..pos].iter().rev().find(alive))
+            .copied()
+    });
+
+    // Ukloni redove obrisanih torrenta
+    {
+        let mut cache = widget_cache.borrow_mut();
+        for id in &removed {
+            if let Some(refs) = cache.remove(id) {
+                if let Some(row) = refs.group.parent() {
+                    torrent_list.remove(&row);
+                }
+            }
+        }
+    }
+
+    // Ukloni naslove sekcija koje su ostale prazne
+    let mut child = torrent_list.first_child();
+    while let Some(row) = child {
+        let next = row.next_sibling();
+        if row.has_css_class("section-header") {
+            let next_is_header_or_end = next
+                .as_ref()
+                .map(|n| n.has_css_class("section-header"))
+                .unwrap_or(true);
+            if next_is_header_or_end {
+                torrent_list.remove(&row);
+            }
+        }
+        child = next;
+    }
+
+    // Ažuriraj redosled za ↑/↓ navigaciju
+    if let Ok(mut order) = super::types::VISIBLE_TORRENT_ORDER.lock() {
+        order.retain(|id| !removed.contains(id));
+    }
+
+    // Prebaci selekciju na susedni torrent
+    if selected.is_some_and(|id| removed.contains(&id)) {
+        match new_selection {
+            Some(new_id) => {
+                super::types::set_selected_torrent_id(new_id);
+                if let Some(refs) = widget_cache.borrow().get(&new_id) {
+                    refs.group.add_css_class("selected");
+                    refs.group.add_css_class("accent");
+                    crate::ui::window::scroll_torrent_into_view(&refs.group, torrent_list);
+                }
+            }
+            None => super::types::clear_selected_torrent_id(),
+        }
+        // Sidebar "Selected Torrent" prikazuje novi izbor
+        super::updates::trigger_sidebar_refresh();
+    }
+
+    println!("🗑️ Removed {} row(s) without full rebuild", removed.len());
+    true
+}

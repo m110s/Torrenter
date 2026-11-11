@@ -28,20 +28,36 @@ impl ClipboardMonitor {
         let window = self.window.clone();
         let notification_revealer = self.notification_revealer.clone();
 
-        // Proveri clipboard svakih 1 sekunde
-        gtk::glib::timeout_add_seconds_local(1, move || {
-            let clipboard = window.clipboard();
+        // Bez polling-a: proveri clipboard kad se njegov sadržaj promeni i kad prozor
+        // dobije fokus (na Wayland-u aplikacija ionako vidi clipboard samo dok je u fokusu)
+        let check = move |window: &libadwaita::ApplicationWindow| {
             let notification_revealer = notification_revealer.clone();
+            window
+                .clipboard()
+                .read_text_async(None::<&gtk::gio::Cancellable>, move |result| {
+                    if let Ok(Some(text)) = result {
+                        check_for_magnet_link(&text, &notification_revealer);
+                    }
+                });
+        };
 
-            // Asinhrono čitanje clipboard-a
-            clipboard.read_text_async(None::<&gtk::gio::Cancellable>, move |result| {
-                if let Ok(Some(text)) = result {
-                    check_for_magnet_link(&text, &notification_revealer);
-                }
-            });
-
-            gtk::glib::ControlFlow::Continue
+        window.clipboard().connect_changed({
+            let window = window.clone();
+            let check = check.clone();
+            move |_| check(&window)
         });
+
+        window.connect_is_active_notify({
+            let check = check.clone();
+            move |window| {
+                if window.is_active() {
+                    check(window);
+                }
+            }
+        });
+
+        // Početna provera (npr. magnet link kopiran pre pokretanja aplikacije)
+        check(&window);
     }
 
     pub fn get_revealer(&self) -> &gtk::Revealer {
@@ -288,7 +304,7 @@ fn extract_torrent_name(magnet_link: &str) -> String {
 }
 
 fn add_magnet_link(magnet_link: &str) {
-    let transmission_url = "http://localhost:9091/transmission/rpc".to_string();
+    let transmission_url = crate::config::transmission_url();
     let magnet_link = magnet_link.to_string();
 
     // Koristi spawn_future_local - sve na GTK main thread

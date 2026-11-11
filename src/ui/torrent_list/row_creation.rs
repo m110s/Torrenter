@@ -444,7 +444,7 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
             action, torrent_id
         );
 
-        let transmission_url = "http://localhost:9091/transmission/rpc".to_string();
+        let transmission_url = crate::config::transmission_url();
 
         // Koristi TOKIO_RUNTIME za async operacije
         crate::TOKIO_RUNTIME.spawn(async move {
@@ -540,7 +540,7 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
         // Stop event propagation to prevent context menu from opening
         gesture.set_state(gtk::EventSequenceState::Claimed);
 
-        let transmission_url = "http://localhost:9091/transmission/rpc".to_string();
+        let transmission_url = crate::config::transmission_url();
 
         // Use TOKIO_RUNTIME instead of glib spawn
         crate::TOKIO_RUNTIME.spawn(async move {
@@ -739,8 +739,8 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
                         if let Some(torrent_info) =
                             super::types::get_cached_torrent_info(torrent_id_for_click)
                         {
-                            let transmission_url = "http://localhost:9091/transmission/rpc";
-                            show_torrent_properties(&window, &torrent_info, transmission_url);
+                            let transmission_url = crate::config::transmission_url();
+                            show_torrent_properties(&window, &torrent_info, &transmission_url);
                         }
                     }
                 }
@@ -810,8 +810,8 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
                 .and_downcast::<libadwaita::ApplicationWindow>()
             {
                 if let Some(torrent_info) = super::types::get_cached_torrent_info(torrent_id_for_double) {
-                    let transmission_url = "http://localhost:9091/transmission/rpc";
-                    show_torrent_properties(&window, &torrent_info, transmission_url);
+                    let transmission_url = crate::config::transmission_url();
+                    show_torrent_properties(&window, &torrent_info, &transmission_url);
                 }
             }
         }

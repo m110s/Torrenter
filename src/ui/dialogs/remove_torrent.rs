@@ -38,7 +38,7 @@ pub fn show_remove_dialog(
 
             // Run removal on GTK main thread using spawn_future_local
             gtk::glib::spawn_future_local(async move {
-                let transmission_url = "http://localhost:9091/transmission/rpc".to_string();
+                let transmission_url = crate::config::transmission_url();
                 if let Ok(mut client) = get_transmission_client(&transmission_url) {
                     let _ = client.remove_torrent(torrent_id, delete_data).await;
                     if let Some(session_id) = &client.session_id {

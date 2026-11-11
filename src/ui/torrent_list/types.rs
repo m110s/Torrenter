@@ -107,6 +107,10 @@ pub fn set_selected_torrent_id(id: i32) {
     SELECTED_TORRENT_ID.store(id, Ordering::SeqCst);
 }
 
+pub fn clear_selected_torrent_id() {
+    SELECTED_TORRENT_ID.store(-1, Ordering::SeqCst);
+}
+
 pub fn get_cached_torrent_info(id: i32) -> Option<crate::transmission::TorrentInfo> {
     TORRENT_INFO_CACHE.lock().ok()?.get(&id).cloned()
 }

@@ -16,8 +16,6 @@ use crate::{get_transmission_client, update_client_session_id, TOKIO_RUNTIME};
 
 use super::types::*;
 
-// Flag to prevent overlapping fetches
-static FETCH_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 static FIRST_LIST_LOGGED: AtomicBool = AtomicBool::new(false);
 
 // Stanje daemona tokom starta (postavlja ga startup thread)
@@ -71,6 +69,20 @@ fn set_list_placeholder(name: &str, error: Option<&str>) {
 pub fn mark_daemon_starting() {
     DAEMON_STATE.store(DAEMON_STARTING, Ordering::SeqCst);
     set_list_placeholder("loading", None);
+    start_loading_description_watch();
+}
+
+/// Dok se daemon pokreće, osvežava poruku ispod spinnera (npr. "Previous session is
+/// still closing…"). Tajmer se sam gasi čim start završi.
+fn start_loading_description_watch() {
+    gtk::glib::timeout_add_local(std::time::Duration::from_millis(250), || {
+        update_loading_description();
+        if DAEMON_STATE.load(Ordering::SeqCst) == DAEMON_STARTING {
+            gtk::glib::ControlFlow::Continue
+        } else {
+            gtk::glib::ControlFlow::Break
+        }
+    });
 }
 
 pub fn mark_daemon_result(result: &anyhow::Result<()>) {
@@ -87,12 +99,11 @@ pub fn mark_daemon_result(result: &anyhow::Result<()>) {
 }
 
 // Thread-safe channel for triggering immediate refresh
-use std::sync::mpsc::{channel, Sender};
 use std::sync::Mutex;
 use std::collections::HashMap;
 
 lazy_static::lazy_static! {
-    static ref REFRESH_TRIGGER: Mutex<Option<Sender<()>>> = Mutex::new(None);
+    static ref REFRESH_TRIGGER: Mutex<Option<tokio::sync::mpsc::UnboundedSender<()>>> = Mutex::new(None);
 
     // Poruka greške ako daemon nije mogao da se pokrene
     static ref DAEMON_ERROR: Mutex<Option<String>> = Mutex::new(None);
@@ -147,129 +158,49 @@ pub fn start_torrent_updates(
 
     let widget_cache: TorrentWidgetCache = Rc::new(RefCell::new(std::collections::HashMap::new()));
 
-    // Create channel for immediate refresh triggers
-    let (refresh_sender, refresh_receiver) = channel::<()>();
+    // Kanal za refresh okidače. Jedan consumer na GTK threadu izvršava fetch-ove
+    // jedan za drugim — nema 50ms polling-a (GTK se budi samo kad stigne okidač),
+    // nema preklapanja fetch-ova, a okidač poslat tokom fetch-a se ne gubi.
+    let (refresh_sender, mut refresh_receiver) = tokio::sync::mpsc::unbounded_channel::<()>();
     if let Ok(mut trigger) = REFRESH_TRIGGER.lock() {
         *trigger = Some(refresh_sender);
     }
 
-    // Fast check for immediate refresh triggers (every 50ms)
-    let torrent_list_fast = torrent_list.clone();
-    let config_fast = config.clone();
-    let dl_speed_label_fast = dl_speed_label.clone();
-    let ul_speed_label_fast = ul_speed_label.clone();
-    let count_label_fast = count_label.clone();
-    let search_entry_fast = search_entry.clone();
-    let widget_cache_fast = widget_cache.clone();
-    let sidebar_widgets_fast = sidebar_widgets.clone();
-
-    // Okidač se pamti dok fetch ne bude slobodan (ranije se gubio ako je fetch bio u toku)
-    let mut refresh_pending = false;
-    gtk::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
-        if DAEMON_STATE.load(Ordering::SeqCst) == DAEMON_STARTING {
-            update_loading_description();
-        }
-
-        // Check for immediate refresh signals (isprazni kanal — više okidača = jedan refresh)
-        while refresh_receiver.try_recv().is_ok() {
-            refresh_pending = true;
-        }
-        if refresh_pending {
-            // Wait while fetch is in progress, run as soon as it's free
-            if !FETCH_IN_PROGRESS.load(Ordering::SeqCst) {
-                refresh_pending = false;
-                let torrent_list = torrent_list_fast.clone();
-                let config = config_fast.clone();
-                let dl_speed_label = dl_speed_label_fast.clone();
-                let ul_speed_label = ul_speed_label_fast.clone();
-                let count_label = count_label_fast.clone();
-                let search_entry = search_entry_fast.clone();
-                let widget_cache = widget_cache_fast.clone();
-                let sidebar_widgets = sidebar_widgets_fast.clone();
-
-                gtk::glib::spawn_future_local(async move {
-                    update_torrent_list(
-                        torrent_list,
-                        config,
-                        dl_speed_label,
-                        ul_speed_label,
-                        count_label,
-                        search_entry,
-                        widget_cache,
-                        sidebar_widgets,
-                    )
-                    .await;
-                });
-            }
-        }
-
-        gtk::glib::ControlFlow::Continue
-    });
-
-    // Simple 2-second polling for background sync
-    let torrent_list_clone = torrent_list.clone();
-    let config_clone = config.clone();
-    let dl_speed_label_clone = dl_speed_label.clone();
-    let ul_speed_label_clone = ul_speed_label.clone();
-    let count_label_clone = count_label.clone();
-    let search_entry_clone = search_entry.clone();
-    let widget_cache_clone = widget_cache.clone();
-    let sidebar_widgets_clone = sidebar_widgets.clone();
-
-    gtk::glib::timeout_add_local(std::time::Duration::from_secs(2), move || {
-        // Skip if previous fetch still in progress
-        if FETCH_IN_PROGRESS.load(Ordering::SeqCst) {
-            return gtk::glib::ControlFlow::Continue;
-        }
-
-        // Don't fetch if context menu is open
-        if let Ok(menu_open) = CONTEXT_MENU_OPEN.lock() {
-            if *menu_open {
-                return gtk::glib::ControlFlow::Continue;
-            }
-        }
-
-        let torrent_list = torrent_list_clone.clone();
-        let config = config_clone.clone();
-        let dl_speed_label = dl_speed_label_clone.clone();
-        let ul_speed_label = ul_speed_label_clone.clone();
-        let count_label = count_label_clone.clone();
-        let search_entry = search_entry_clone.clone();
-        let widget_cache = widget_cache_clone.clone();
-        let sidebar_widgets = sidebar_widgets_clone.clone();
-
-        gtk::glib::spawn_future_local(async move {
-            update_torrent_list(
-                torrent_list,
-                config,
-                dl_speed_label,
-                ul_speed_label,
-                count_label,
-                search_entry,
-                widget_cache,
-                sidebar_widgets,
-            )
-            .await;
-        });
-
-        gtk::glib::ControlFlow::Continue
-    });
-
-    // Initial update
     let widget_cache_for_return = widget_cache.clone();
     gtk::glib::spawn_future_local(async move {
-        update_torrent_list(
-            torrent_list,
-            config,
-            dl_speed_label,
-            ul_speed_label,
-            count_label,
-            search_entry,
-            widget_cache,
-            sidebar_widgets,
-        )
-        .await;
+        while refresh_receiver.recv().await.is_some() {
+            // Više okidača dok je prethodni fetch trajao = jedan refresh
+            while refresh_receiver.try_recv().is_ok() {}
+
+            update_torrent_list(
+                torrent_list.clone(),
+                config.clone(),
+                dl_speed_label.clone(),
+                ul_speed_label.clone(),
+                count_label.clone(),
+                search_entry.clone(),
+                widget_cache.clone(),
+                sidebar_widgets.clone(),
+            )
+            .await;
+        }
     });
+
+    // Simple 2-second polling for background sync — samo šalje okidač
+    gtk::glib::timeout_add_local(std::time::Duration::from_secs(2), move || {
+        // Don't fetch if context menu is open
+        let menu_open = CONTEXT_MENU_OPEN.lock().map(|m| *m).unwrap_or(false);
+        if !menu_open {
+            trigger_immediate_refresh();
+        }
+        gtk::glib::ControlFlow::Continue
+    });
+
+    // Poruka ispod spinnera dok se daemon pokreće
+    start_loading_description_watch();
+
+    // Initial update
+    trigger_immediate_refresh();
 
     widget_cache_for_return
 }
@@ -284,9 +215,6 @@ pub async fn update_torrent_list(
     widget_cache: TorrentWidgetCache,
     sidebar_widgets: Rc<RefCell<SidebarWidgets>>,
 ) {
-    // Mark fetch as in progress
-    FETCH_IN_PROGRESS.store(true, Ordering::SeqCst);
-
     let config_borrow = config.borrow();
     let url = config_borrow.transmission_url.clone();
 
@@ -309,9 +237,6 @@ pub async fn update_torrent_list(
 
     // Wait for result using async/await - GTK main loop stays responsive
     let result = rx.await;
-
-    // Mark fetch as complete
-    FETCH_IN_PROGRESS.store(false, Ordering::SeqCst);
 
     match result {
         Ok(Ok((torrents, session_stats))) => {
@@ -396,6 +321,10 @@ pub async fn update_torrent_list(
                     &sort_criteria,
                     &sort_direction,
                 );
+
+            // Obrisani torrenti: ukloni samo njihove redove (bez full rebuild-a koji
+            // vraća scroll na vrh), pa nastavi sa in-place refresh-om ostatka
+            super::refresh::remove_vanished_rows(&filtered_torrents, &widget_cache, &torrent_list);
 
             // Try in-place refresh first
             if !force_refresh
