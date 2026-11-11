@@ -492,14 +492,14 @@ fn create_sort_content(config: Rc<RefCell<AppConfig>>) -> gtk::Box {
         (c.sort_criteria.clone(), c.sort_direction.clone())
     };
 
-    // Sort By: dve grupe po 3 (kao stari 3x2 raspored). Međusobno se isključuju —
-    // izbor u jednoj poništava drugu (set_active van opsega = nijedan aktivan).
+    // Sort By: tri reda po 2 (kao stari 3x2 raspored, iste širine kao Direction).
+    // Redovi se međusobno isključuju — izbor u jednom poništava ostale
+    // (set_active van opsega = nijedan aktivan).
     let criteria_rows = [
         make_group(
             &[
                 ("name", "Name", "Sort by torrent name"),
                 ("progress", "Progress", "Sort by download progress (completed: by finished date)"),
-                ("size", "Size", "Sort by size (wanted files only)"),
             ],
             &current_criteria,
         ),
@@ -507,6 +507,12 @@ fn create_sort_content(config: Rc<RefCell<AppConfig>>) -> gtk::Box {
             &[
                 ("added_date", "Added Date", "Sort by date added"),
                 ("finished_date", "Finished Date", "Sort by date finished"),
+            ],
+            &current_criteria,
+        ),
+        make_group(
+            &[
+                ("size", "Size", "Sort by size (wanted files only)"),
                 ("upload_ratio", "Upload Ratio", "Sort by upload ratio"),
             ],
             &current_criteria,
@@ -552,12 +558,19 @@ fn create_sort_content(config: Rc<RefCell<AppConfig>>) -> gtk::Box {
     };
 
     for (i, row) in criteria_rows.iter().enumerate() {
-        let other = criteria_rows[1 - i].clone();
+        let others: Vec<libadwaita::ToggleGroup> = criteria_rows
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .map(|(_, g)| g.clone())
+            .collect();
         let config = config.clone();
         row.connect_active_name_notify(move |row| {
             // None = poništeno jer je izabrano nešto u drugom redu
             let Some(value) = row.active_name() else { return };
-            other.set_active(u32::MAX);
+            for other in &others {
+                other.set_active(u32::MAX);
+            }
             apply(&config, true, &value);
         });
     }
@@ -587,53 +600,130 @@ fn create_filter_content() -> gtk::Box {
     title_label.add_css_class("heading");
     main_box.append(&title_label);
 
-    // Isti widget kao sort panel. Jedan izbor; "All" = prazan filter (prikaži sve).
+    // Izgled kao AdwToggleGroup (CSS .multi-toggle-group), ali sa VIŠE izbora:
+    // statusi se pale/gase nezavisno i kombinuju; "All" = nijedan status (prikaži sve).
     // Status kodovi: Downloading 4, Queued 3 (+5 i Pending), Seeding 6, Stopped 0.
-    let filter_toggles: [(&str, &str, Option<u8>); 5] = [
-        ("all", "All", None),
-        ("downloading", "Downloading", Some(4)),
-        ("queued", "Queued", Some(3)),
-        ("seeding", "Seeding", Some(6)),
-        ("stopped", "Stopped", Some(0)),
-    ];
+    let current: std::collections::HashSet<u8> = crate::ui::torrent_list::types::FILTER_STATE
+        .lock()
+        .map(|f| f.clone())
+        .unwrap_or_default();
 
-    let group = libadwaita::ToggleGroup::builder()
-        .homogeneous(true)
-        .can_shrink(true)
-        .hexpand(true)
-        .margin_top(4)
-        .build();
-    for (name, label, _) in &filter_toggles {
-        group.add(libadwaita::Toggle::builder().name(*name).label(*label).build());
+    let group = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    group.add_css_class("multi-toggle-group");
+    group.set_hexpand(true);
+    group.set_margin_top(4);
+    let size_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+
+    let make_toggle = |label: &str| {
+        let button = gtk::ToggleButton::with_label(label);
+        button.set_hexpand(true);
+        button.set_focus_on_click(false);
+        if let Some(l) = button.child().and_downcast::<gtk::Label>() {
+            l.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        }
+        size_group.add_widget(&button);
+        button
+    };
+
+    let all_button = make_toggle("All");
+    let status_buttons: Vec<(gtk::ToggleButton, u8)> = [
+        ("Downloading", 4u8),
+        ("Queued", 3),
+        ("Seeding", 6),
+        ("Stopped", 0),
+    ]
+    .into_iter()
+    .map(|(label, code)| (make_toggle(label), code))
+    .collect();
+
+    all_button.set_active(current.is_empty());
+    for (button, code) in &status_buttons {
+        button.set_active(current.contains(code));
     }
 
-    // Početno stanje iz globalnog filtera (prazan → All)
-    let current = crate::ui::torrent_list::types::FILTER_STATE
-        .lock()
-        .ok()
-        .and_then(|f| f.iter().next().copied());
-    let initial = filter_toggles
-        .iter()
-        .find(|(_, _, code)| current.is_some() && *code == current)
-        .map(|(name, _, _)| *name)
-        .unwrap_or("all");
-    group.set_active_name(Some(initial));
+    // Separator između dva dugmeta — sakriven kad je neko od susednih uključeno (kao Adw)
+    let buttons: Vec<gtk::ToggleButton> = std::iter::once(all_button.clone())
+        .chain(status_buttons.iter().map(|(b, _)| b.clone()))
+        .collect();
+    let mut separators = Vec::new();
+    for (i, button) in buttons.iter().enumerate() {
+        if i > 0 {
+            let sep = gtk::Separator::new(gtk::Orientation::Vertical);
+            group.append(&sep);
+            separators.push(sep);
+        }
+        group.append(button);
+    }
+    let update_separators = {
+        let buttons = buttons.clone();
+        move || {
+            for (i, sep) in separators.iter().enumerate() {
+                let hide = buttons[i].is_active() || buttons[i + 1].is_active();
+                if hide {
+                    sep.add_css_class("sep-hidden");
+                } else {
+                    sep.remove_css_class("sep-hidden");
+                }
+            }
+        }
+    };
+    update_separators();
+    let update_separators = Rc::new(update_separators);
 
-    group.connect_active_name_notify(move |group| {
-        let Some(name) = group.active_name() else { return };
-        let code = filter_toggles
-            .iter()
-            .find(|(n, _, _)| *n == name.as_str())
-            .and_then(|(_, _, code)| *code);
-        let new_filter: std::collections::HashSet<u8> = code.into_iter().collect();
+    let updating = Rc::new(std::cell::Cell::new(false));
+    let apply_filter = {
+        let status_buttons = status_buttons.clone();
+        let all_button = all_button.clone();
+        let updating = updating.clone();
+        let update_separators = update_separators.clone();
+        move || {
+            let new_filter: std::collections::HashSet<u8> = status_buttons
+                .iter()
+                .filter(|(b, _)| b.is_active())
+                .map(|(_, code)| *code)
+                .collect();
+            // All je uključen tačno onda kad nijedan status nije
+            updating.set(true);
+            all_button.set_active(new_filter.is_empty());
+            updating.set(false);
+            update_separators();
 
-        // Ikona filtera u accent boji dok je filter aktivan
-        set_filter_indicator_active(!new_filter.is_empty());
-        crate::ui::torrent_list::set_filter_state(new_filter);
+            // Ikona filtera u accent boji dok je filter aktivan
+            set_filter_indicator_active(!new_filter.is_empty());
+            crate::ui::torrent_list::set_filter_state(new_filter);
 
-        // Odmah preslaži listu iz poslednjih podataka (bez čekanja na sledeći fetch)
-        crate::ui::torrent_list::apply_view_change();
-    });
+            // Odmah preslaži listu iz poslednjih podataka (bez čekanja na sledeći fetch)
+            crate::ui::torrent_list::apply_view_change();
+        }
+    };
+    let apply_filter = Rc::new(apply_filter);
+
+    {
+        let status_buttons = status_buttons.clone();
+        let updating = updating.clone();
+        let apply_filter = apply_filter.clone();
+        all_button.connect_toggled(move |_| {
+            if updating.get() {
+                return;
+            }
+            // Klik na All: ugasi sve statuse (All ostaje uključen, ne može da se ugasi sam)
+            updating.set(true);
+            for (b, _) in &status_buttons {
+                b.set_active(false);
+            }
+            updating.set(false);
+            apply_filter();
+        });
+    }
+    for (button, _) in &status_buttons {
+        let updating = updating.clone();
+        let apply_filter = apply_filter.clone();
+        button.connect_toggled(move |_| {
+            if !updating.get() {
+                apply_filter();
+            }
+        });
+    }
 
     let filter_group = libadwaita::PreferencesGroup::new();
     filter_group.add(&group);

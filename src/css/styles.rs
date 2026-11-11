@@ -347,6 +347,47 @@ stackswitcher button image {
     font-weight: bold;
 }
 
+/* Filter: izgled AdwToggleGroup-a, ali sa više izbora (ToggleButton-i) */
+.multi-toggle-group {
+    background: alpha(currentColor, 0.1);
+    border-radius: 9px;
+    padding: 3px;
+}
+
+.multi-toggle-group > button {
+    background: none;
+    box-shadow: none;
+    border-radius: 6px;
+    font-weight: bold;
+    min-height: 28px;
+    padding-left: 8px;
+    padding-right: 8px;
+    transition: background 200ms ease, box-shadow 200ms ease;
+}
+
+.multi-toggle-group > button:hover {
+    background-color: alpha(currentColor, 0.07);
+}
+
+.multi-toggle-group > button:active {
+    background-color: alpha(currentColor, 0.16);
+}
+
+.multi-toggle-group > button:checked {
+    background-color: var(--active-toggle-bg-color);
+    color: var(--active-toggle-fg-color);
+    box-shadow: 0 1px 3px 1px rgba(0, 0, 6, 0.07), 0 2px 6px 2px rgba(0, 0, 6, 0.03);
+}
+
+.multi-toggle-group > separator {
+    margin: 3px 1px;
+    transition: opacity 200ms ease;
+}
+
+.multi-toggle-group > separator.sep-hidden {
+    opacity: 0;
+}
+
 /* Sort panel stilovi - NOVO */
 .sort-panel {
     background-color: @card_bg_color;
