@@ -402,7 +402,13 @@ fn create_main_content(
     super::torrent_list::register_list_placeholder(placeholder.clone(), loading_page, error_page);
 
     torrent_list.set_placeholder(Some(&placeholder));
-    scrolled.set_child(Some(&torrent_list));
+    // Eksplicitni Viewport sa isključenim scroll-to-focus: kad se ukloni red sa fokusom
+    // (npr. dugme za brisanje), GTK prebaci fokus na listu i Viewport bi skrolovao na vrh.
+    // ↑/↓ navigacija ima svoj scroll_torrent_into_view.
+    let viewport = gtk::Viewport::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
+    viewport.set_scroll_to_focus(false);
+    viewport.set_child(Some(&torrent_list));
+    scrolled.set_child(Some(&viewport));
     main_box.append(&scrolled);
 
     // Start periodic updates using the torrent_list module

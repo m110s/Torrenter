@@ -604,16 +604,36 @@ pub fn remove_vanished_rows(
             .copied()
     });
 
+    // Sačuvaj scroll poziciju (vraća se posle uklanjanja)
+    let vadjustment = torrent_list
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .and_downcast::<gtk::ScrolledWindow>()
+        .map(|sw| sw.vadjustment());
+    let saved_scroll = vadjustment.as_ref().map(|adj| adj.value());
+
     // Ukloni redove obrisanih torrenta
     {
+        let root = torrent_list.root();
         let mut cache = widget_cache.borrow_mut();
         for id in &removed {
             if let Some(refs) = cache.remove(id) {
                 if let Some(row) = refs.group.parent() {
+                    // Ako je fokus u redu koji se uklanja (dugme za brisanje), skloni ga
+                    // pre uklanjanja — inače GTK prebaci fokus na celu listu
+                    if let Some(root) = root.as_ref() {
+                        if root.focus().is_some_and(|f| f.is_ancestor(&row)) {
+                            root.set_focus(None::<&gtk::Widget>);
+                        }
+                    }
                     torrent_list.remove(&row);
                 }
             }
         }
+    }
+
+    if let (Some(adj), Some(value)) = (vadjustment.clone(), saved_scroll) {
+        adj.set_value(value);
+        gtk::glib::idle_add_local_once(move || adj.set_value(value));
     }
 
     // Ukloni naslove sekcija koje su ostale prazne
