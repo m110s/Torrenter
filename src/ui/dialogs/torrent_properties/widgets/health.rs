@@ -209,8 +209,8 @@ fn make_row_pair(left: libadwaita::ActionRow, right: libadwaita::ActionRow) -> l
     container.set_homogeneous(true);
     container.set_margin_start(12);
     container.set_margin_end(12);
-    container.append(&left);
-    container.append(&right);
+    container.append(&crate::ui::inline_row_list(&left));
+    container.append(&crate::ui::inline_row_list(&right));
 
     let wrapper = libadwaita::ActionRow::new();
     wrapper.set_child(Some(&container));

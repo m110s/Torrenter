@@ -234,7 +234,7 @@ fn create_trackers_page_internal(torrent: &TorrentInfo, transmission_url: &str) 
         .spacing(12)
         .build();
 
-    main_container.append(&scroll_row);
+    main_container.append(&crate::ui::inline_row_list(&scroll_row));
     main_container.append(&scrolled_window);
     main_container.append(&button_container);
 

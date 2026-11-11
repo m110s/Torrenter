@@ -246,7 +246,7 @@ file_info_progress_bar.add_css_class("osd");
     }
 
     // NOVO: Dodaj widget-e u container sa prirodnim flex layoutom
-    summary_container.append(&file_info_row);
+    summary_container.append(&crate::ui::inline_row_list(&file_info_row));
     summary_container.append(&file_info_progress_bar);
 
     // VRATI NA PRIRODNI FLEX - 60/40 odnos

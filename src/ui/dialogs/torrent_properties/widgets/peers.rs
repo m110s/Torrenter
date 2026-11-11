@@ -198,7 +198,7 @@ fn create_peers_page_internal(
         .spacing(12)
         .build();
 
-    main_container.append(&scroll_row);
+    main_container.append(&crate::ui::inline_row_list(&scroll_row));
     main_container.append(&scrolled_window);
 
     details_group.add(&main_container);

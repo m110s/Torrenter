@@ -201,8 +201,8 @@ pub fn create_information_page_with_refs(
     status_icon.set_pixel_size(20);
     status_row.add_prefix(&status_icon);
 
-    location_status_container.append(&location_row);
-    location_status_container.append(&status_row);
+    location_status_container.append(&crate::ui::inline_row_list(&location_row));
+    location_status_container.append(&crate::ui::inline_row_list(&status_row));
 
     let location_status_main_row = libadwaita::ActionRow::new();
     location_status_main_row.set_child(Some(&location_status_container));
@@ -245,8 +245,8 @@ pub fn create_information_page_with_refs(
 
     // NE DODAJEMO CSS KLASE za progress bar jer nema bar-a
 
-    size_progress_container.append(&size_row);
-    size_progress_container.append(&progress_row);
+    size_progress_container.append(&crate::ui::inline_row_list(&size_row));
+    size_progress_container.append(&crate::ui::inline_row_list(&progress_row));
 
     let size_progress_main_row = libadwaita::ActionRow::new();
     size_progress_main_row.set_child(Some(&size_progress_container));
@@ -284,8 +284,8 @@ pub fn create_information_page_with_refs(
     ul_icon.add_css_class("status-icon-upload");
     upload_speed_row.add_prefix(&ul_icon);
 
-    speeds_container.append(&download_speed_row);
-    speeds_container.append(&upload_speed_row);
+    speeds_container.append(&crate::ui::inline_row_list(&download_speed_row));
+    speeds_container.append(&crate::ui::inline_row_list(&upload_speed_row));
 
     let speeds_main_row = libadwaita::ActionRow::new();
     speeds_main_row.set_child(Some(&speeds_container));
@@ -324,8 +324,8 @@ pub fn create_information_page_with_refs(
     total_dl_icon.add_css_class("status-icon");
     total_downloaded_row.add_prefix(&total_dl_icon);
 
-    downloaded_container.append(&session_downloaded_row);
-    downloaded_container.append(&total_downloaded_row);
+    downloaded_container.append(&crate::ui::inline_row_list(&session_downloaded_row));
+    downloaded_container.append(&crate::ui::inline_row_list(&total_downloaded_row));
 
     let downloaded_main_row = libadwaita::ActionRow::new();
     downloaded_main_row.set_child(Some(&downloaded_container));
@@ -357,8 +357,8 @@ pub fn create_information_page_with_refs(
     total_ul_icon.add_css_class("status-icon");
     total_uploaded_row.add_prefix(&total_ul_icon);
 
-    uploaded_container.append(&session_uploaded_row);
-    uploaded_container.append(&total_uploaded_row);
+    uploaded_container.append(&crate::ui::inline_row_list(&session_uploaded_row));
+    uploaded_container.append(&crate::ui::inline_row_list(&total_uploaded_row));
 
     let uploaded_main_row = libadwaita::ActionRow::new();
     uploaded_main_row.set_child(Some(&uploaded_container));
@@ -410,8 +410,8 @@ pub fn create_information_page_with_refs(
     ratio_icon.add_css_class("status-icon");
     ratio_row.add_prefix(&ratio_icon);
 
-    session_ratio_container.append(&session_time_row);
-    session_ratio_container.append(&ratio_row);
+    session_ratio_container.append(&crate::ui::inline_row_list(&session_time_row));
+    session_ratio_container.append(&crate::ui::inline_row_list(&ratio_row));
 
     let session_ratio_main_row = libadwaita::ActionRow::new();
     session_ratio_main_row.set_child(Some(&session_ratio_container));
@@ -467,8 +467,8 @@ pub fn create_information_page_with_refs(
     started_icon.add_css_class("status-icon");
     started_row.add_prefix(&started_icon);
 
-    added_started_container.append(&added_row);
-    added_started_container.append(&started_row);
+    added_started_container.append(&crate::ui::inline_row_list(&added_row));
+    added_started_container.append(&crate::ui::inline_row_list(&started_row));
 
     let added_started_main_row = libadwaita::ActionRow::new();
     added_started_main_row.set_child(Some(&added_started_container));
@@ -521,8 +521,8 @@ pub fn create_information_page_with_refs(
     active_icon.add_css_class("status-icon");
     active_time_row.add_prefix(&active_icon);
 
-    eta_active_container.append(&eta_row);
-    eta_active_container.append(&active_time_row);
+    eta_active_container.append(&crate::ui::inline_row_list(&eta_row));
+    eta_active_container.append(&crate::ui::inline_row_list(&active_time_row));
 
     let eta_active_main_row = libadwaita::ActionRow::new();
     eta_active_main_row.set_child(Some(&eta_active_container));

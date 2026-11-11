@@ -1,3 +1,4 @@
+use super::inline_row_list;
 // sidebar.rs - Sidebar component with header and info sections
 
 use gtk::prelude::*;
@@ -346,17 +347,6 @@ fn create_sidebar_content() -> (gtk::Box, SidebarWidgets) {
     };
 
     (content_box, widgets)
-}
-
-/// AdwActionRow sme da stoji samo u GtkListBox-u (inače libadwaita upozorava
-/// "AdwActionRow placed into GtkBox"). Za dva polja jedno pored drugog svaki red dobija
-/// sopstveni prozirni ListBox (CSS .inline-row-list — bez pozadine liste, bez selekcije).
-fn inline_row_list(row: &libadwaita::ActionRow) -> gtk::ListBox {
-    let list = gtk::ListBox::new();
-    list.set_selection_mode(gtk::SelectionMode::None);
-    list.add_css_class("inline-row-list");
-    list.append(row);
-    list
 }
 
 /// Creates Session Speed section with Download and Upload in one row
