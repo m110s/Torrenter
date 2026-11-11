@@ -154,7 +154,7 @@ fn probe_rpc(http: &reqwest::blocking::Client) -> bool {
 fn spawn_daemon() -> anyhow::Result<std::process::Child> {
     std::process::Command::new("transmission-daemon")
         .arg("--foreground")
-        .arg("--log-info")
+        .arg("--log-level=info")
         .spawn()
         .map_err(|e| anyhow::anyhow!("Failed to start transmission-daemon: {}", e))
 }

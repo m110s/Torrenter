@@ -106,7 +106,7 @@ pub fn build_ui(app: &libadwaita::Application) {
 
     // Wrap main area in NavigationPage (bez title-a jer sidebar ima svoj title)
     let main_page = libadwaita::NavigationPage::builder()
-        .title("")
+        .title("Torrents")
         .child(&main_toolbar_view)
         .build();
 
