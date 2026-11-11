@@ -478,7 +478,11 @@ fn create_sort_content(config: Rc<RefCell<AppConfig>>) -> gtk::Box {
                     .build(),
             );
         }
-        group.set_active_name(Some(active));
+        if group.toggle_by_name(active).is_some() {
+            group.set_active_name(Some(active));
+        } else {
+            group.set_active(u32::MAX); // izbor je u drugom redu
+        }
         group
     };
 
@@ -487,17 +491,26 @@ fn create_sort_content(config: Rc<RefCell<AppConfig>>) -> gtk::Box {
         (c.sort_criteria.clone(), c.sort_direction.clone())
     };
 
-    let criteria_group = make_group(
-        &[
-            ("name", "Name", "Sort by torrent name"),
-            ("progress", "Progress", "Sort by download progress (completed: by finished date)"),
-            ("added_date", "Added", "Sort by date added"),
-            ("finished_date", "Finished", "Sort by date finished"),
-            ("size", "Size", "Sort by size (wanted files only)"),
-            ("upload_ratio", "Ratio", "Sort by upload ratio"),
-        ],
-        &current_criteria,
-    );
+    // Sort By: dve grupe po 3 (kao stari 3x2 raspored). Međusobno se isključuju —
+    // izbor u jednoj poništava drugu (set_active van opsega = nijedan aktivan).
+    let criteria_rows = [
+        make_group(
+            &[
+                ("name", "Name", "Sort by torrent name"),
+                ("progress", "Progress", "Sort by download progress (completed: by finished date)"),
+                ("size", "Size", "Sort by size (wanted files only)"),
+            ],
+            &current_criteria,
+        ),
+        make_group(
+            &[
+                ("added_date", "Added Date", "Sort by date added"),
+                ("finished_date", "Finished Date", "Sort by date finished"),
+                ("upload_ratio", "Upload Ratio", "Sort by upload ratio"),
+            ],
+            &current_criteria,
+        ),
+    ];
     let direction_group = make_group(
         &[
             ("asc", "↑ Ascending", "A → Z, Low → High, Oldest first"),
@@ -506,33 +519,53 @@ fn create_sort_content(config: Rc<RefCell<AppConfig>>) -> gtk::Box {
         &current_direction,
     );
 
-    for (title, group, is_criteria) in [
-        ("Sort By", &criteria_group, true),
-        ("Direction", &direction_group, false),
-    ] {
-        let section = libadwaita::PreferencesGroup::new();
-        section.set_title(title);
-        section.add(group);
-        main_box.append(&section);
+    let criteria_section = libadwaita::PreferencesGroup::new();
+    criteria_section.set_title("Sort By");
+    let criteria_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    for row in &criteria_rows {
+        criteria_box.append(row);
+    }
+    criteria_section.add(&criteria_box);
+    main_box.append(&criteria_section);
 
+    let direction_section = libadwaita::PreferencesGroup::new();
+    direction_section.set_title("Direction");
+    direction_section.add(&direction_group);
+    main_box.append(&direction_section);
+
+    let apply = move |config: &Rc<RefCell<AppConfig>>, is_criteria: bool, value: &str| {
+        {
+            let mut c = config.borrow_mut();
+            let field = if is_criteria { &mut c.sort_criteria } else { &mut c.sort_direction };
+            if *field == value {
+                return;
+            }
+            *field = value.to_string();
+        }
+        println!("🔄 Sort {} → {}", if is_criteria { "criteria" } else { "direction" }, value);
+        if let Err(e) = config.borrow().save() {
+            println!("❌ Failed to save config: {}", e);
+        }
+        crate::ui::dialogs::torrent_properties::widgets::files::trigger_sort_refresh();
+    };
+
+    for (i, row) in criteria_rows.iter().enumerate() {
+        let other = criteria_rows[1 - i].clone();
         let config = config.clone();
-        group.connect_active_name_notify(move |group| {
-            let Some(value) = group.active_name() else { return };
-            {
-                let mut c = config.borrow_mut();
-                let field = if is_criteria { &mut c.sort_criteria } else { &mut c.sort_direction };
-                if *field == value.as_str() {
-                    return;
-                }
-                *field = value.to_string();
-            }
-            println!("🔄 Sort {} → {}", if is_criteria { "criteria" } else { "direction" }, value);
-            if let Err(e) = config.borrow().save() {
-                println!("❌ Failed to save config: {}", e);
-            }
-            crate::ui::dialogs::torrent_properties::widgets::files::trigger_sort_refresh();
+        row.connect_active_name_notify(move |row| {
+            // None = poništeno jer je izabrano nešto u drugom redu
+            let Some(value) = row.active_name() else { return };
+            other.set_active(u32::MAX);
+            apply(&config, true, &value);
         });
     }
+
+    let config = config.clone();
+    direction_group.connect_active_name_notify(move |group| {
+        if let Some(value) = group.active_name() {
+            apply(&config, false, &value);
+        }
+    });
 
     main_box
 }
