@@ -61,6 +61,8 @@ pub fn create_header_bar(
 ) {
     // Header Bar (main area - only search, filter and sort, no add button or menu)
     let header_bar = libadwaita::HeaderBar::new();
+    // Centralni naslov prazan — NavigationPage ima title samo da GTK ne upozorava
+    header_bar.set_show_title(false);
 
     // Sort toggle button - pack first (biće najdesnije od pack_end widgeta)
     let sort_button = gtk::ToggleButton::builder()
