@@ -389,6 +389,18 @@ stackswitcher button image {
     opacity: 0;
 }
 
+/* Sidebar: dva ActionRow-a jedan pored drugog, svaki u sopstvenom ListBox-u
+   (libadwaita zahteva ListBox kao roditelja) — lista bez sopstvene pozadine */
+.inline-row-list {
+    background: none;
+    color: inherit;
+}
+
+/* Adwaita daje "list > row { padding: 2px }" — ukloni da red izgleda kao ranije u GtkBox-u */
+.inline-row-list > row {
+    padding: 0;
+}
+
 /* Sort panel stilovi - NOVO */
 .sort-panel {
     background-color: @card_bg_color;

@@ -348,6 +348,17 @@ fn create_sidebar_content() -> (gtk::Box, SidebarWidgets) {
     (content_box, widgets)
 }
 
+/// AdwActionRow sme da stoji samo u GtkListBox-u (inače libadwaita upozorava
+/// "AdwActionRow placed into GtkBox"). Za dva polja jedno pored drugog svaki red dobija
+/// sopstveni prozirni ListBox (CSS .inline-row-list — bez pozadine liste, bez selekcije).
+fn inline_row_list(row: &libadwaita::ActionRow) -> gtk::ListBox {
+    let list = gtk::ListBox::new();
+    list.set_selection_mode(gtk::SelectionMode::None);
+    list.add_css_class("inline-row-list");
+    list.append(row);
+    list
+}
+
 /// Creates Session Speed section with Download and Upload in one row
 fn create_session_speed_section() -> (gtk::Widget, libadwaita::ActionRow, libadwaita::ActionRow) {
     let speed_group = libadwaita::PreferencesGroup::new();
@@ -379,8 +390,8 @@ fn create_session_speed_section() -> (gtk::Widget, libadwaita::ActionRow, libadw
     ul_icon.add_css_class("status-icon");
     upload_speed_row.add_prefix(&ul_icon);
 
-    speeds_container.append(&download_speed_row);
-    speeds_container.append(&upload_speed_row);
+    speeds_container.append(&inline_row_list(&download_speed_row));
+    speeds_container.append(&inline_row_list(&upload_speed_row));
 
     // Wrap u ActionRow
     let speeds_main_row = libadwaita::ActionRow::new();
@@ -425,8 +436,8 @@ fn create_session_statistics_section() -> (
     ul_icon.add_css_class("status-icon");
     uploaded_row.add_prefix(&ul_icon);
 
-    transfer_container.append(&downloaded_row);
-    transfer_container.append(&uploaded_row);
+    transfer_container.append(&inline_row_list(&downloaded_row));
+    transfer_container.append(&inline_row_list(&uploaded_row));
 
     let transfer_main_row = libadwaita::ActionRow::new();
     transfer_main_row.set_child(Some(&transfer_container));
@@ -456,8 +467,8 @@ fn create_session_statistics_section() -> (
     ratio_icon.add_css_class("status-icon");
     ratio_row.add_prefix(&ratio_icon);
 
-    activity_container.append(&active_row);
-    activity_container.append(&ratio_row);
+    activity_container.append(&inline_row_list(&active_row));
+    activity_container.append(&inline_row_list(&ratio_row));
 
     let activity_main_row = libadwaita::ActionRow::new();
     activity_main_row.set_child(Some(&activity_container));
@@ -534,8 +545,8 @@ fn create_torrent_statistics_section() -> (
     progress_icon.add_css_class("status-icon");
     progress_row.add_prefix(&progress_icon);
 
-    size_progress_container.append(&size_row);
-    size_progress_container.append(&progress_row);
+    size_progress_container.append(&inline_row_list(&size_row));
+    size_progress_container.append(&inline_row_list(&progress_row));
 
     let size_progress_main_row = libadwaita::ActionRow::new();
     size_progress_main_row.set_child(Some(&size_progress_container));
@@ -586,8 +597,8 @@ fn create_transfer_statistics_section() -> (
     ul_speed_icon.add_css_class("status-icon");
     upload_speed_row.add_prefix(&ul_speed_icon);
 
-    speed_container.append(&download_speed_row);
-    speed_container.append(&upload_speed_row);
+    speed_container.append(&inline_row_list(&download_speed_row));
+    speed_container.append(&inline_row_list(&upload_speed_row));
 
     let speed_main_row = libadwaita::ActionRow::new();
     speed_main_row.set_child(Some(&speed_container));
@@ -617,8 +628,8 @@ fn create_transfer_statistics_section() -> (
     session_ul_icon.add_css_class("status-icon");
     session_ul_row.add_prefix(&session_ul_icon);
 
-    session_container.append(&session_dl_row);
-    session_container.append(&session_ul_row);
+    session_container.append(&inline_row_list(&session_dl_row));
+    session_container.append(&inline_row_list(&session_ul_row));
 
     let session_main_row = libadwaita::ActionRow::new();
     session_main_row.set_child(Some(&session_container));
@@ -648,8 +659,8 @@ fn create_transfer_statistics_section() -> (
     total_ul_icon.add_css_class("status-icon");
     total_ul_row.add_prefix(&total_ul_icon);
 
-    total_container.append(&total_dl_row);
-    total_container.append(&total_ul_row);
+    total_container.append(&inline_row_list(&total_dl_row));
+    total_container.append(&inline_row_list(&total_ul_row));
 
     let total_main_row = libadwaita::ActionRow::new();
     total_main_row.set_child(Some(&total_container));
@@ -679,8 +690,8 @@ fn create_transfer_statistics_section() -> (
     time_icon.add_css_class("status-icon");
     time_row.add_prefix(&time_icon);
 
-    ratio_time_container.append(&ratio_row);
-    ratio_time_container.append(&time_row);
+    ratio_time_container.append(&inline_row_list(&ratio_row));
+    ratio_time_container.append(&inline_row_list(&time_row));
 
     let ratio_time_main_row = libadwaita::ActionRow::new();
     ratio_time_main_row.set_child(Some(&ratio_time_container));
@@ -731,8 +742,8 @@ fn create_torrent_speed_limits_section() -> (
     ul_icon.add_css_class("status-icon");
     ul_row.add_prefix(&ul_icon);
 
-    limits_container.append(&dl_row);
-    limits_container.append(&ul_row);
+    limits_container.append(&inline_row_list(&dl_row));
+    limits_container.append(&inline_row_list(&ul_row));
 
     let limits_main_row = libadwaita::ActionRow::new();
     limits_main_row.set_child(Some(&limits_container));
@@ -776,8 +787,8 @@ fn create_timeline_section() -> (
     started_icon.add_css_class("status-icon");
     started_row.add_prefix(&started_icon);
 
-    added_started_container.append(&added_row);
-    added_started_container.append(&started_row);
+    added_started_container.append(&inline_row_list(&added_row));
+    added_started_container.append(&inline_row_list(&started_row));
 
     let added_started_main_row = libadwaita::ActionRow::new();
     added_started_main_row.set_child(Some(&added_started_container));
@@ -807,8 +818,8 @@ fn create_timeline_section() -> (
     active_icon.add_css_class("status-icon");
     active_row.add_prefix(&active_icon);
 
-    eta_active_container.append(&eta_row);
-    eta_active_container.append(&active_row);
+    eta_active_container.append(&inline_row_list(&eta_row));
+    eta_active_container.append(&inline_row_list(&active_row));
 
     let eta_active_main_row = libadwaita::ActionRow::new();
     eta_active_main_row.set_child(Some(&eta_active_container));
