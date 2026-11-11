@@ -2,7 +2,7 @@ use gtk::prelude::*;
 use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use crate::config::AppConfig;
 use crate::transmission::TorrentInfo;
@@ -18,6 +18,73 @@ use super::types::*;
 
 // Flag to prevent overlapping fetches
 static FETCH_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+static FIRST_LIST_LOGGED: AtomicBool = AtomicBool::new(false);
+
+// Stanje daemona tokom starta (postavlja ga startup thread)
+const DAEMON_STARTING: u8 = 0;
+const DAEMON_READY: u8 = 1;
+const DAEMON_FAILED: u8 = 2;
+pub(crate) static DAEMON_STATE: AtomicU8 = AtomicU8::new(DAEMON_STARTING);
+
+// Placeholder liste: "loading" (spinner) → "empty" (No torrents) / "error"
+thread_local! {
+    static LIST_PLACEHOLDER: RefCell<Option<(gtk::Stack, libadwaita::StatusPage, libadwaita::StatusPage)>> =
+        const { RefCell::new(None) };
+}
+
+/// Registruj placeholder stack torrent liste (iz window.rs)
+pub fn register_list_placeholder(
+    stack: gtk::Stack,
+    loading_page: libadwaita::StatusPage,
+    error_page: libadwaita::StatusPage,
+) {
+    LIST_PLACEHOLDER.with(|p| *p.borrow_mut() = Some((stack, loading_page, error_page)));
+}
+
+/// Poruka ispod spinnera dok se čeka da se prethodni daemon ugasi
+fn update_loading_description() {
+    let waiting = crate::utils::daemon::WAITING_FOR_OLD_DAEMON.load(Ordering::SeqCst);
+    let text = waiting.then_some("Previous Transmission session is still closing…");
+    LIST_PLACEHOLDER.with(|p| {
+        if let Some((_, loading_page, _)) = p.borrow().as_ref() {
+            if loading_page.description().as_deref() != text {
+                loading_page.set_description(text);
+            }
+        }
+    });
+}
+
+fn set_list_placeholder(name: &str, error: Option<&str>) {
+    LIST_PLACEHOLDER.with(|p| {
+        if let Some((stack, _, error_page)) = p.borrow().as_ref() {
+            if let Some(err) = error {
+                error_page.set_description(Some(err));
+            }
+            if stack.visible_child_name().as_deref() != Some(name) {
+                stack.set_visible_child_name(name);
+            }
+        }
+    });
+}
+
+/// Pozvati pre Reconnect-a — lista ponovo prikazuje "Connecting…"
+pub fn mark_daemon_starting() {
+    DAEMON_STATE.store(DAEMON_STARTING, Ordering::SeqCst);
+    set_list_placeholder("loading", None);
+}
+
+pub fn mark_daemon_result(result: &anyhow::Result<()>) {
+    match result {
+        Ok(()) => DAEMON_STATE.store(DAEMON_READY, Ordering::SeqCst),
+        Err(e) => {
+            if let Ok(mut msg) = DAEMON_ERROR.lock() {
+                *msg = Some(e.to_string());
+            }
+            DAEMON_STATE.store(DAEMON_FAILED, Ordering::SeqCst);
+        }
+    }
+    trigger_immediate_refresh();
+}
 
 // Thread-safe channel for triggering immediate refresh
 use std::sync::mpsc::{channel, Sender};
@@ -26,6 +93,9 @@ use std::collections::HashMap;
 
 lazy_static::lazy_static! {
     static ref REFRESH_TRIGGER: Mutex<Option<Sender<()>>> = Mutex::new(None);
+
+    // Poruka greške ako daemon nije mogao da se pokrene
+    static ref DAEMON_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
     // Track initial downloaded_ever/uploaded_ever for each torrent when app starts
     // Key: torrent ID, Value: (initial_downloaded, initial_uploaded)
@@ -65,9 +135,14 @@ pub fn start_torrent_updates(
     search_entry: gtk::SearchEntry,
     sidebar_widgets: Rc<RefCell<SidebarWidgets>>,
 ) -> TorrentWidgetCache {
-    // Check if daemon is running — u OS threadu da ne blokira GTK
+    // Pokreni/proveri daemon u OS threadu (ne blokira GTK). Čim daemon odgovori na RPC,
+    // odmah okini refresh — ne čekaj sledeći 2s tick.
     std::thread::spawn(|| {
-        let _ = ensure_daemon_running();
+        let result = ensure_daemon_running();
+        if let Err(e) = &result {
+            eprintln!("❌ {}", e);
+        }
+        mark_daemon_result(&result);
     });
 
     let widget_cache: TorrentWidgetCache = Rc::new(RefCell::new(std::collections::HashMap::new()));
@@ -88,11 +163,21 @@ pub fn start_torrent_updates(
     let widget_cache_fast = widget_cache.clone();
     let sidebar_widgets_fast = sidebar_widgets.clone();
 
+    // Okidač se pamti dok fetch ne bude slobodan (ranije se gubio ako je fetch bio u toku)
+    let mut refresh_pending = false;
     gtk::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
-        // Check for immediate refresh signals
-        if refresh_receiver.try_recv().is_ok() {
-            // Skip if fetch is in progress
+        if DAEMON_STATE.load(Ordering::SeqCst) == DAEMON_STARTING {
+            update_loading_description();
+        }
+
+        // Check for immediate refresh signals (isprazni kanal — više okidača = jedan refresh)
+        while refresh_receiver.try_recv().is_ok() {
+            refresh_pending = true;
+        }
+        if refresh_pending {
+            // Wait while fetch is in progress, run as soon as it's free
             if !FETCH_IN_PROGRESS.load(Ordering::SeqCst) {
+                refresh_pending = false;
                 let torrent_list = torrent_list_fast.clone();
                 let config = config_fast.clone();
                 let dl_speed_label = dl_speed_label_fast.clone();
@@ -230,6 +315,18 @@ pub async fn update_torrent_list(
 
     match result {
         Ok(Ok((torrents, session_stats))) => {
+            if !FIRST_LIST_LOGGED.swap(true, Ordering::SeqCst) {
+                println!(
+                    "📋 First torrent list: {} torrents, {} ms after start",
+                    torrents.len(),
+                    crate::APP_LAUNCH.elapsed().as_millis()
+                );
+            }
+
+            // Povezani smo — prazna lista sada stvarno znači "No torrents"
+            DAEMON_STATE.store(DAEMON_READY, Ordering::SeqCst);
+            set_list_placeholder("empty", None);
+
             // === PENDING LOGIC ===
             // Check if we should start any pending torrents
             check_and_start_auto_resume(&url, &torrents, session_stats.as_ref()).await;
@@ -329,6 +426,12 @@ pub async fn update_torrent_list(
                 // (Only print once per session, not every 2 seconds)
             } else {
                 eprintln!("Error fetching torrents: {}", e);
+            }
+            // Dok se daemon još pokreće, placeholder ostaje "Connecting…";
+            // tek kad start stvarno ne uspe, prikaži grešku.
+            if DAEMON_STATE.load(Ordering::SeqCst) == DAEMON_FAILED {
+                let msg = DAEMON_ERROR.lock().ok().and_then(|m| m.clone());
+                set_list_placeholder("error", msg.as_deref());
             }
             // Update status bar with error state
             dl_speed_label.borrow().set_text("↓ 0");

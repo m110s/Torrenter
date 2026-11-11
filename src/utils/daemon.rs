@@ -1,105 +1,302 @@
-// Global variable to track if we started the daemon
-static mut DAEMON_STARTED_BY_US: bool = false;
+// Upravljanje transmission-daemon procesom.
+//
+// Start:
+//   1. Probaj RPC direktno — ako daemon već odgovara, koristi ga (bez pgrep-a).
+//   2. Ako je daemon iz PRETHODNOG pokretanja još u gašenju (pid fajl), sačekaj da izađe.
+//   3. Pokreni daemon i proveravaj RPC na svakih 50ms dok ne odgovori
+//      (umesto fiksnog sleep-a) — tipično ~200ms.
+//
+// Gašenje:
+//   - SIGTERM samo NAŠEM daemonu (po PID-u), nikad `pkill -f`.
+//   - Ne čekamo da daemon završi (resume fajlovi + tracker announce mogu trajati sekundama);
+//     PID ostaje u pid fajlu pa sledeći start sačeka da se stari daemon ugasi.
 
-pub fn ensure_daemon_running() -> anyhow::Result<()> {
-    println!("🔍 Checking if transmission-daemon is running...");
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
-    let output = std::process::Command::new("pgrep")
-        .arg("-f")
-        .arg("transmission-daemon")
-        .output();
+const RPC_URL: &str = "http://localhost:9091/transmission/rpc";
+const READY_TIMEOUT: Duration = Duration::from_secs(10);
+// Transmission pri gašenju čeka "stopped" announce ka trackerima (do ~15-20s kod mrtvih trackera)
+const STALE_EXIT_TIMEOUT: Duration = Duration::from_secs(30);
+const POLL_INTERVAL: Duration = Duration::from_millis(50);
+const MAX_SPAWN_ATTEMPTS: u32 = 5;
 
-    match output {
-        Ok(output) if output.status.success() && !output.stdout.is_empty() => {
-            println!("✅ Transmission daemon process found");
+/// PID daemona koji smo MI pokrenuli (u ovom ili prethodnom pokretanju aplikacije).
+static OWNED_DAEMON_PID: Mutex<Option<u32>> = Mutex::new(None);
 
-            // Proveri da li stvarno odgovara na RPC
-            if is_daemon_responsive() {
-                println!("✅ Daemon is responding");
-                Ok(())
-            } else {
-                println!("⚠️ Daemon process exists but not responding");
-                Err(anyhow::anyhow!(
-                    "Transmission daemon not responding. Try Reconnect to fix this issue."
-                ))
-            }
+/// true dok čekamo da se daemon iz prethodnog pokretanja ugasi (UI prikazuje poruku)
+pub static WAITING_FOR_OLD_DAEMON: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Sprečava da startup i Reconnect istovremeno pokreću daemon.
+static ENSURE_LOCK: Mutex<()> = Mutex::new(());
+
+fn pid_file() -> Option<PathBuf> {
+    dirs::cache_dir().map(|d| d.join("torrenter").join("daemon.pid"))
+}
+
+fn write_pid_file(pid: u32) {
+    if let Some(path) = pid_file() {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
         }
-        _ => {
-            println!("❌ Transmission daemon not running, starting it...");
-
-            let start_result = std::process::Command::new("transmission-daemon")
-                .arg("--foreground")
-                .arg("--log-info")
-                .spawn();
-
-            match start_result {
-                Ok(child) => {
-                    println!("🚀 Started transmission-daemon (PID: {})", child.id());
-                    unsafe {
-                        DAEMON_STARTED_BY_US = true;
-                    }
-
-                    std::thread::sleep(std::time::Duration::from_millis(1000));
-                    println!("✅ Transmission daemon started successfully");
-                    Ok(())
-                }
-                Err(e) => {
-                    let error_msg = format!("Failed to start transmission-daemon: {}", e);
-                    eprintln!("❌ {}", error_msg);
-                    Err(anyhow::anyhow!(error_msg))
-                }
-            }
+        if let Err(e) = std::fs::write(&path, pid.to_string()) {
+            eprintln!("⚠️ Could not write daemon pid file: {}", e);
         }
     }
 }
 
-fn is_daemon_responsive() -> bool {
-    let client = reqwest::blocking::Client::new();
-    let result = client
-        .post("http://localhost:9091/transmission/rpc")
-        .timeout(std::time::Duration::from_secs(2))
-        .json(&serde_json::json!({
-            "method": "session-get",
-            "arguments": {},
-            "tag": 1
-        }))
+fn read_pid_file() -> Option<u32> {
+    let path = pid_file()?;
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+fn remove_pid_file() {
+    if let Some(path) = pid_file() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Da li proces sa datim PID-om postoji, nije zombie i jeste transmission-daemon.
+fn is_daemon_process_alive(pid: u32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{}/stat", pid)) else {
+        return false;
+    };
+    // Format: "pid (comm) state ..." — comm može sadržati razmake, pa tražimo poslednju ')'
+    let (Some(open), Some(close)) = (stat.find('('), stat.rfind(')')) else {
+        return false;
+    };
+    let comm = &stat[open + 1..close];
+    let state = stat[close + 1..].trim_start().chars().next().unwrap_or('X');
+    // /proc comm je skraćen na 15 karaktera: "transmission-da"
+    comm.starts_with("transmission-d") && state != 'Z' && state != 'X'
+}
+
+/// Svi živi transmission-daemon procesi trenutnog korisnika.
+fn find_daemon_pids() -> Vec<u32> {
+    let uid = unsafe { libc::getuid() };
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|&pid| {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::metadata(format!("/proc/{}", pid))
+                .map(|m| m.uid() == uid)
+                .unwrap_or(false)
+                && is_daemon_process_alive(pid)
+        })
+        .collect()
+}
+
+fn wait_until_dead(pid: u32, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        // Ako je naš child — pokupi ga da ne ostane zombie (za tuđi proces vraća ECHILD, bezopasno)
+        unsafe {
+            libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), libc::WNOHANG);
+        }
+        if !is_daemon_process_alive(pid) {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    true
+}
+
+fn send_signal(pid: u32, signal: libc::c_int) {
+    unsafe {
+        libc::kill(pid as libc::pid_t, signal);
+    }
+}
+
+fn http_client() -> reqwest::blocking::Client {
+    reqwest::blocking::Client::builder()
+        .timeout(Duration::from_millis(500))
+        .build()
+        .unwrap_or_else(|_| reqwest::blocking::Client::new())
+}
+
+/// Proveri da li daemon odgovara na RPC. Usput sačuva session ID iz 409 odgovora
+/// u globalni klijent — prvi pravi zahtev onda ne mora da prolazi kroz 409 krug.
+fn probe_rpc(http: &reqwest::blocking::Client) -> bool {
+    let result = http
+        .post(RPC_URL)
+        .json(&serde_json::json!({ "method": "session-get", "arguments": {}, "tag": 1 }))
         .send();
 
     match result {
-        Ok(response) => response.status() == 409 || response.status().is_success(),
+        Ok(response) => {
+            let status = response.status();
+            if status == 409 {
+                if let Some(sid) = response
+                    .headers()
+                    .get("X-Transmission-Session-Id")
+                    .and_then(|v| v.to_str().ok())
+                {
+                    if crate::get_transmission_client(RPC_URL).is_ok() {
+                        crate::update_client_session_id(RPC_URL, sid.to_string());
+                    }
+                }
+            }
+            status == 409 || status.is_success()
+        }
         Err(_) => false,
     }
 }
 
-pub fn stop_daemon_if_started_by_us() {
-    let started_by_us = unsafe { DAEMON_STARTED_BY_US };
-    println!("🔍 Checking if we should stop daemon... DAEMON_STARTED_BY_US = {}", started_by_us);
+fn spawn_daemon() -> anyhow::Result<std::process::Child> {
+    std::process::Command::new("transmission-daemon")
+        .arg("--foreground")
+        .arg("--log-info")
+        .spawn()
+        .map_err(|e| anyhow::anyhow!("Failed to start transmission-daemon: {}", e))
+}
 
-    unsafe {
-        if DAEMON_STARTED_BY_US {
-            println!("🛑 Stopping transmission-daemon...");
+/// Blokirajuće — pozivati SAMO iz pozadinskog threada, nikad sa GTK main threada.
+/// Vraća Ok čim daemon odgovara na RPC.
+pub fn ensure_daemon_running() -> anyhow::Result<()> {
+    let _guard = ENSURE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let started = Instant::now();
+    let http = http_client();
 
-            let result = std::process::Command::new("pkill")
-                .arg("-f")
-                .arg("transmission-daemon")
-                .output();
-
-            match result {
-                Ok(output) => {
-                    if output.status.success() {
-                        println!("✅ Transmission daemon stopped");
-                    } else {
-                        println!("⚠️ pkill returned non-zero exit code");
-                    }
-                    // Give daemon time to cleanup
-                    std::thread::sleep(std::time::Duration::from_millis(500));
-                }
-                Err(e) => eprintln!("❌ Failed to stop daemon: {}", e),
+    // 1. Daemon već radi i odgovara?
+    if probe_rpc(&http) {
+        // Ako je to daemon koji smo mi pokrenuli ranije (npr. app je pala), preuzmi ga
+        if let Some(pid) = read_pid_file() {
+            if is_daemon_process_alive(pid) {
+                *OWNED_DAEMON_PID.lock().unwrap() = Some(pid);
+                println!("✅ Adopted transmission-daemon from previous run (PID: {})", pid);
+            } else {
+                remove_pid_file();
             }
-
-            DAEMON_STARTED_BY_US = false;
-        } else {
-            println!("ℹ️ Daemon was not started by us, leaving it running");
         }
+        println!("✅ Transmission daemon is responding ({} ms)", started.elapsed().as_millis());
+        return Ok(());
+    }
+
+    // 2. Daemon iz prethodnog pokretanja se još gasi? Sačekaj ga
+    //    (u suprotnom novi daemon ne može da zauzme port / čita nedovršene resume fajlove).
+    if let Some(pid) = read_pid_file() {
+        if is_daemon_process_alive(pid) {
+            println!("⏳ Waiting for previous transmission-daemon (PID: {}) to exit...", pid);
+            WAITING_FOR_OLD_DAEMON.store(true, std::sync::atomic::Ordering::SeqCst);
+            let waited = Instant::now();
+            if wait_until_dead(pid, STALE_EXIT_TIMEOUT) {
+                println!("✅ Previous daemon exited after {} ms", waited.elapsed().as_millis());
+            } else {
+                eprintln!("⚠️ Previous daemon still running after {:?}", STALE_EXIT_TIMEOUT);
+            }
+            WAITING_FOR_OLD_DAEMON.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        remove_pid_file();
+    }
+
+    // 3. Pokreni daemon i čekaj da odgovori na RPC
+    println!("🚀 Starting transmission-daemon...");
+    let deadline = Instant::now() + READY_TIMEOUT;
+    let mut attempts = 1;
+    let mut child = spawn_daemon()?;
+
+    loop {
+        if probe_rpc(&http) {
+            // Da li odgovara NAŠ daemon? (možda je neki drugi u međuvremenu zauzeo port)
+            match child.try_wait() {
+                Ok(None) => {
+                    let pid = child.id();
+                    *OWNED_DAEMON_PID.lock().unwrap() = Some(pid);
+                    write_pid_file(pid);
+                    println!(
+                        "✅ Transmission daemon ready (PID: {}) in {} ms",
+                        pid,
+                        started.elapsed().as_millis()
+                    );
+                }
+                _ => println!("✅ Another transmission-daemon is responding, using it"),
+            }
+            return Ok(());
+        }
+
+        // Naš daemon je izašao pre nego što je odgovorio (npr. port još zauzet) — probaj ponovo
+        if let Ok(Some(status)) = child.try_wait() {
+            if attempts >= MAX_SPAWN_ATTEMPTS || Instant::now() >= deadline {
+                return Err(anyhow::anyhow!(
+                    "transmission-daemon exited ({}) before accepting RPC requests",
+                    status
+                ));
+            }
+            eprintln!("⚠️ transmission-daemon exited early ({}), retrying...", status);
+            std::thread::sleep(Duration::from_millis(300));
+            attempts += 1;
+            child = spawn_daemon()?;
+            continue;
+        }
+
+        if Instant::now() >= deadline {
+            // Daemon živi ali ne odgovara — zapamti ga da bismo ga ugasili pri izlazu
+            let pid = child.id();
+            *OWNED_DAEMON_PID.lock().unwrap() = Some(pid);
+            write_pid_file(pid);
+            return Err(anyhow::anyhow!(
+                "Transmission daemon not responding. Try Reconnect to fix this issue."
+            ));
+        }
+
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+/// Da li daemon trenutno odgovara na RPC (blokirajuće, max ~500ms).
+pub fn is_daemon_responsive() -> bool {
+    probe_rpc(&http_client())
+}
+
+/// Reconnect: ugasi daemon koji ne odgovara (SIGTERM, pa SIGKILL tek ako ne izađe),
+/// zatim ga ponovo pokreni. Blokirajuće — pozivati iz pozadinskog threada.
+pub fn restart_daemon() -> anyhow::Result<()> {
+    let mut pids: Vec<u32> = Vec::new();
+    if let Some(pid) = OWNED_DAEMON_PID.lock().unwrap().take() {
+        pids.push(pid);
+    }
+    // Daemon koji nije naš a ne odgovara (blokira port) — po imenu procesa iz /proc,
+    // ne `pkill -f` (koji hvata svaki proces sa tim tekstom u komandnoj liniji)
+    for pid in find_daemon_pids() {
+        if !pids.contains(&pid) {
+            pids.push(pid);
+        }
+    }
+
+    for &pid in &pids {
+        println!("🛑 Stopping transmission-daemon (PID: {})...", pid);
+        send_signal(pid, libc::SIGTERM);
+    }
+    for &pid in &pids {
+        if !wait_until_dead(pid, Duration::from_secs(10)) {
+            eprintln!("⚠️ Daemon {} ignored SIGTERM, sending SIGKILL", pid);
+            send_signal(pid, libc::SIGKILL);
+            wait_until_dead(pid, Duration::from_secs(2));
+        }
+    }
+    remove_pid_file();
+
+    ensure_daemon_running()
+}
+
+/// Pozvati pri izlazu iz aplikacije. Šalje SIGTERM samo našem daemonu i NE čeka —
+/// daemon sam završava snimanje (pid fajl ostaje za sledeći start).
+pub fn stop_daemon_if_started_by_us() {
+    match OWNED_DAEMON_PID.lock().unwrap().take() {
+        Some(pid) if is_daemon_process_alive(pid) => {
+            println!("🛑 Sending SIGTERM to transmission-daemon (PID: {})", pid);
+            send_signal(pid, libc::SIGTERM);
+        }
+        Some(_) => remove_pid_file(),
+        None => println!("ℹ️ Daemon was not started by us, leaving it running"),
     }
 }

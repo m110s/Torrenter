@@ -210,6 +210,9 @@ pub fn build_ui(app: &libadwaita::Application) {
         let config = config.clone();
         let app_clone = app.clone();
         move |window| {
+            // Sakrij prozor odmah — korisnik ne vidi gašenje (kao Fragments)
+            window.set_visible(false);
+
             // Save window size on close
             let (width, height) = window.default_size();
             {
@@ -300,44 +303,28 @@ pub fn show_toast(window: &libadwaita::ApplicationWindow, message: &str) {
     }
 }
 
-// Perform reconnect to transmission daemon
+// Perform reconnect to transmission daemon.
+// Sve blokirajuće (RPC provera, gašenje, start) radi u pozadinskom threadu — GTK ne zamrzava.
 fn perform_reconnect(window: &libadwaita::ApplicationWindow) {
     println!("🔄 Starting reconnect process...");
-
-    // Prvo proveri da li daemon već radi i odgovara na RPC
-    match crate::utils::daemon::ensure_daemon_running() {
-        Ok(_) => {
-            println!("✅ Daemon is already working fine");
-            show_toast(window, "Transmission daemon is already connected");
-            return;
-        }
-        Err(_) => {
-            println!("⚠️ Daemon not responding, proceeding with reconnect...");
-        }
-    }
-
-    // Pokaži toast da je reconnect u toku
     show_toast(window, "Reconnecting to Transmission daemon...");
 
-    // Pokreni reconnect u background thread-u
+    super::torrent_list::mark_daemon_starting();
+
     std::thread::spawn(|| {
-        // Kill postojeći daemon
-        let _ = std::process::Command::new("pkill")
-            .arg("-9")
-            .arg("-f")
-            .arg("transmission-daemon")
-            .output();
+        let result = if crate::utils::daemon::is_daemon_responsive() {
+            println!("✅ Daemon is already working fine");
+            Ok(())
+        } else {
+            println!("⚠️ Daemon not responding, restarting it...");
+            crate::utils::daemon::restart_daemon()
+        };
 
-        // Kratko čekanje
-        std::thread::sleep(std::time::Duration::from_millis(1000));
-
-        // Pokreni novi daemon
-        let result = crate::utils::daemon::ensure_daemon_running();
-
-        match result {
+        match &result {
             Ok(_) => println!("✅ Reconnect successful"),
             Err(e) => println!("❌ Reconnect failed: {}", e),
         }
+        super::torrent_list::mark_daemon_result(&result);
     });
 }
 
@@ -372,12 +359,31 @@ fn create_main_content(
     torrent_list.set_selection_mode(gtk::SelectionMode::None);
     torrent_list.add_css_class("background");
 
-    // Add placeholder for empty state
-    let placeholder = libadwaita::StatusPage::builder()
+    // Placeholder: "loading" dok se daemon pokreće / prvi fetch ne stigne,
+    // "empty" tek kad znamo da stvarno nema torrenta, "error" ako daemon ne može da se pokrene.
+    let loading_page = libadwaita::StatusPage::builder()
+        .title("Connecting to Transmission…")
+        .build();
+    loading_page.set_paintable(Some(&libadwaita::SpinnerPaintable::new(Some(&loading_page))));
+
+    let empty_page = libadwaita::StatusPage::builder()
         .title("No torrents")
         .description("Add a torrent by clicking the '+' button")
         .icon_name("folder-download-symbolic")
         .build();
+
+    let error_page = libadwaita::StatusPage::builder()
+        .title("Cannot connect to Transmission")
+        .icon_name("network-offline-symbolic")
+        .build();
+
+    let placeholder = gtk::Stack::new();
+    placeholder.set_transition_type(gtk::StackTransitionType::Crossfade);
+    placeholder.add_named(&loading_page, Some("loading"));
+    placeholder.add_named(&empty_page, Some("empty"));
+    placeholder.add_named(&error_page, Some("error"));
+    placeholder.set_visible_child_name("loading");
+    super::torrent_list::register_list_placeholder(placeholder.clone(), loading_page, error_page);
 
     torrent_list.set_placeholder(Some(&placeholder));
     scrolled.set_child(Some(&torrent_list));

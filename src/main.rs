@@ -16,6 +16,9 @@ use css::load_css; // Vrati nazad na css::load_css
 use ui::build_ui;
 use utils::stop_daemon_if_started_by_us;
 
+// Trenutak pokretanja procesa (za merenje vremena do prve liste torrenta)
+pub static APP_LAUNCH: Lazy<std::time::Instant> = Lazy::new(std::time::Instant::now);
+
 // Global Tokio runtime - created once, reused everywhere
 pub static TOKIO_RUNTIME: Lazy<tokio::runtime::Runtime> = Lazy::new(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -146,6 +149,8 @@ fn initialize_theme() {
 }
 
 fn main() -> anyhow::Result<()> {
+    Lazy::force(&APP_LAUNCH);
+
     // Initialize GTK
     gtk::init()?;
 
@@ -232,6 +237,7 @@ fn main() -> anyhow::Result<()> {
     // Setup shutdown handler
     app.connect_shutdown(|_| {
         println!("🛑 Application shutting down...");
+        // SIGTERM samo našem daemonu, bez čekanja — daemon sam završava snimanje
         stop_daemon_if_started_by_us();
         // Force exit to avoid hanging
         std::process::exit(0);

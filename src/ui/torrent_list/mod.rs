@@ -12,5 +12,6 @@ mod widget_cache;
 pub use updates::start_torrent_updates;
 pub use updates::trigger_immediate_refresh;
 pub use updates::trigger_sidebar_refresh;
+pub use updates::{mark_daemon_result, mark_daemon_starting, register_list_placeholder};
 pub use types::set_filter_state;
 pub use types::TorrentWidgetCache;
