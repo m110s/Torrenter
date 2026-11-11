@@ -105,6 +105,7 @@ pub fn create_header_bar(
     // Boldiraj search ikonu dok ima teksta u polju
     search_entry.connect_search_changed(|entry| {
         set_search_indicator_active(!entry.text().is_empty());
+        crate::ui::torrent_list::apply_view_change();
     });
 
     // Connect search button to search bar
@@ -546,7 +547,8 @@ fn create_sort_content(config: Rc<RefCell<AppConfig>>) -> gtk::Box {
         if let Err(e) = config.borrow().save() {
             println!("❌ Failed to save config: {}", e);
         }
-        crate::ui::dialogs::torrent_properties::widgets::files::trigger_sort_refresh();
+        // Odmah preslaži listu iz poslednjih podataka (bez čekanja na sledeći fetch)
+        crate::ui::torrent_list::apply_view_change();
     };
 
     for (i, row) in criteria_rows.iter().enumerate() {
@@ -577,7 +579,6 @@ fn create_filter_content() -> gtk::Box {
     main_box.set_margin_start(24);
     main_box.set_margin_end(24);
 
-    // Title
     let title_label = gtk::Label::builder()
         .label("<b>Torrent Filter</b>")
         .use_markup(true)
@@ -586,72 +587,56 @@ fn create_filter_content() -> gtk::Box {
     title_label.add_css_class("heading");
     main_box.append(&title_label);
 
-    // Filter buttons group
-    let filter_group = libadwaita::PreferencesGroup::new();
-
-    let filter_container = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    filter_container.set_margin_start(12);
-    filter_container.set_margin_end(12);
-    filter_container.set_margin_top(8);
-    filter_container.set_margin_bottom(8);
-    filter_container.set_homogeneous(true);
-
-    // 4 filter buttons: Downloading(4), Queued(3), Seeding(6), Stopped(0)
-    let dl_button = gtk::Button::with_label("Downloading");
-    let queue_button = gtk::Button::with_label("Queued");
-    let seed_button = gtk::Button::with_label("Seeding");
-    let stop_button = gtk::Button::with_label("Stopped");
-
-    // All start inactive (empty filter = show all)
-    for btn in &[&dl_button, &queue_button, &seed_button, &stop_button] {
-        btn.add_css_class("sort-button-inactive");
-    }
-
-    let all_buttons: Vec<(gtk::Button, u8)> = vec![
-        (dl_button.clone(), 4),
-        (queue_button.clone(), 3),
-        (seed_button.clone(), 6),
-        (stop_button.clone(), 0),
+    // Isti widget kao sort panel. Jedan izbor; "All" = prazan filter (prikaži sve).
+    // Status kodovi: Downloading 4, Queued 3 (+5 i Pending), Seeding 6, Stopped 0.
+    let filter_toggles: [(&str, &str, Option<u8>); 5] = [
+        ("all", "All", None),
+        ("downloading", "Downloading", Some(4)),
+        ("queued", "Queued", Some(3)),
+        ("seeding", "Seeding", Some(6)),
+        ("stopped", "Stopped", Some(0)),
     ];
 
-    for (button, _) in &all_buttons {
-        let all_buttons_clone = all_buttons.clone();
-        button.connect_clicked(move |clicked| {
-            // Toggle clicked button
-            let was_active = clicked.has_css_class("sort-button-active");
-
-            if was_active {
-                clicked.remove_css_class("sort-button-active");
-                clicked.add_css_class("sort-button-inactive");
-            } else {
-                clicked.remove_css_class("sort-button-inactive");
-                clicked.add_css_class("sort-button-active");
-            }
-
-            // Build new filter state from current button states
-            let mut new_filter = std::collections::HashSet::new();
-            for (btn, code) in &all_buttons_clone {
-                if btn.has_css_class("sort-button-active") {
-                    new_filter.insert(*code);
-                }
-            }
-
-            // Boldiraj filter ikonu dok je bar jedan filter aktivan
-            let filter_active = !new_filter.is_empty();
-            crate::ui::torrent_list::set_filter_state(new_filter);
-            set_filter_indicator_active(filter_active);
-
-            // Trigger immediate refresh
-            crate::ui::torrent_list::trigger_immediate_refresh();
-        });
+    let group = libadwaita::ToggleGroup::builder()
+        .homogeneous(true)
+        .can_shrink(true)
+        .hexpand(true)
+        .margin_top(4)
+        .build();
+    for (name, label, _) in &filter_toggles {
+        group.add(libadwaita::Toggle::builder().name(*name).label(*label).build());
     }
 
-    filter_container.append(&dl_button);
-    filter_container.append(&queue_button);
-    filter_container.append(&seed_button);
-    filter_container.append(&stop_button);
+    // Početno stanje iz globalnog filtera (prazan → All)
+    let current = crate::ui::torrent_list::types::FILTER_STATE
+        .lock()
+        .ok()
+        .and_then(|f| f.iter().next().copied());
+    let initial = filter_toggles
+        .iter()
+        .find(|(_, _, code)| current.is_some() && *code == current)
+        .map(|(name, _, _)| *name)
+        .unwrap_or("all");
+    group.set_active_name(Some(initial));
 
-    filter_group.add(&filter_container);
+    group.connect_active_name_notify(move |group| {
+        let Some(name) = group.active_name() else { return };
+        let code = filter_toggles
+            .iter()
+            .find(|(n, _, _)| *n == name.as_str())
+            .and_then(|(_, _, code)| *code);
+        let new_filter: std::collections::HashSet<u8> = code.into_iter().collect();
+
+        // Ikona filtera u accent boji dok je filter aktivan
+        set_filter_indicator_active(!new_filter.is_empty());
+        crate::ui::torrent_list::set_filter_state(new_filter);
+
+        // Odmah preslaži listu iz poslednjih podataka (bez čekanja na sledeći fetch)
+        crate::ui::torrent_list::apply_view_change();
+    });
+
+    let filter_group = libadwaita::PreferencesGroup::new();
+    filter_group.add(&group);
     main_box.append(&filter_group);
 
     main_box

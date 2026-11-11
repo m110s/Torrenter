@@ -9,7 +9,6 @@ use crate::transmission::TorrentInfo;
 use crate::ui::dialogs::torrent_properties::helpers::{
     format_duration, format_eta, format_time_ago,
 };
-use crate::ui::dialogs::torrent_properties::widgets::files::should_force_refresh;
 use crate::ui::sidebar::SidebarWidgets;
 use crate::utils::{ensure_daemon_running, format_size, format_speed};
 use crate::{get_transmission_client, update_client_session_id, TOKIO_RUNTIME};
@@ -160,6 +159,88 @@ pub fn trigger_sidebar_refresh() {
     trigger_immediate_refresh();
 }
 
+// Kontekst za ponovno iscrtavanje liste bez RPC-a (sort, filter, pretraga)
+struct ViewContext {
+    torrent_list: gtk::ListBox,
+    config: Rc<RefCell<AppConfig>>,
+    search_entry: gtk::SearchEntry,
+    widget_cache: TorrentWidgetCache,
+}
+
+thread_local! {
+    static VIEW_CONTEXT: RefCell<Option<ViewContext>> = const { RefCell::new(None) };
+    static LAST_TORRENTS: RefCell<Option<Vec<TorrentInfo>>> = const { RefCell::new(None) };
+}
+
+/// Sort, filter ili pretraga su promenjeni: odmah ponovo složi listu iz poslednjih
+/// podataka sa servera (bez čekanja na sledeći 2s fetch i bez RPC poziva).
+pub fn apply_view_change() {
+    let Some(torrents) = LAST_TORRENTS.with(|last| last.borrow().clone()) else {
+        // Još nema podataka (daemon se pokreće) — prvi fetch će primeniti nova podešavanja
+        return;
+    };
+    VIEW_CONTEXT.with(|ctx| {
+        if let Some(ctx) = ctx.borrow().as_ref() {
+            render_torrent_list(
+                torrents,
+                &ctx.torrent_list,
+                &ctx.config,
+                &ctx.search_entry,
+                &ctx.widget_cache,
+                true,
+            );
+        }
+    });
+}
+
+/// Pretraga + status filter + sortiranje + iscrtavanje (in-place ili full rebuild).
+fn render_torrent_list(
+    torrents: Vec<TorrentInfo>,
+    torrent_list: &gtk::ListBox,
+    config: &Rc<RefCell<AppConfig>>,
+    search_entry: &gtk::SearchEntry,
+    widget_cache: &TorrentWidgetCache,
+    force_rebuild: bool,
+) {
+    let (sort_criteria, sort_direction) = {
+        let c = config.borrow();
+        (
+            SortCriteria::from_string(&c.sort_criteria),
+            SortDirection::from_string(&c.sort_direction),
+        )
+    };
+
+    let search_query = search_entry.text().to_lowercase();
+    let filtered_torrents: Vec<TorrentInfo> = torrents
+        .into_iter()
+        .filter(|t| search_query.is_empty() || t.name.to_lowercase().contains(&search_query))
+        .filter(|t| super::types::torrent_matches_filter_with_labels(t.status, &t.labels))
+        .collect();
+
+    // Update torrent info cache (for keyboard Enter → properties)
+    super::types::update_torrent_info_cache(&filtered_torrents);
+
+    let force_rebuild = force_rebuild
+        || should_rebuild_for_progress_order_change(&filtered_torrents, &sort_criteria, &sort_direction);
+
+    // Obrisani (ili filtrirani) torrenti: ukloni samo njihove redove (bez full rebuild-a
+    // koji vraća scroll na vrh), pa nastavi sa in-place refresh-om ostatka
+    super::refresh::remove_vanished_rows(&filtered_torrents, widget_cache, torrent_list);
+    if !force_rebuild && super::refresh::try_in_place_refresh(&filtered_torrents, widget_cache) {
+        crate::ui::piece_map_panel::update_piece_map_from_cache();
+        return;
+    }
+
+    super::sections::full_rebuild_torrent_list(
+        torrent_list,
+        filtered_torrents,
+        widget_cache.clone(),
+        &sort_criteria,
+        &sort_direction,
+    );
+    crate::ui::piece_map_panel::update_piece_map_from_cache();
+}
+
 pub fn start_torrent_updates(
     torrent_list: gtk::ListBox,
     config: Rc<RefCell<AppConfig>>,
@@ -190,6 +271,14 @@ pub fn start_torrent_updates(
     }
 
     let widget_cache_for_return = widget_cache.clone();
+    VIEW_CONTEXT.with(|ctx| {
+        *ctx.borrow_mut() = Some(ViewContext {
+            torrent_list: torrent_list.clone(),
+            config: config.clone(),
+            search_entry: search_entry.clone(),
+            widget_cache: widget_cache.clone(),
+        })
+    });
     gtk::glib::spawn_future_local(async move {
         while refresh_receiver.recv().await.is_some() {
             // Više okidača dok je prethodni fetch trajao = jedan refresh
@@ -238,13 +327,7 @@ pub async fn update_torrent_list(
     widget_cache: TorrentWidgetCache,
     sidebar_widgets: Rc<RefCell<SidebarWidgets>>,
 ) {
-    let config_borrow = config.borrow();
-    let url = config_borrow.transmission_url.clone();
-
-    // Get sort settings from config
-    let sort_criteria = SortCriteria::from_string(&config_borrow.sort_criteria);
-    let sort_direction = SortDirection::from_string(&config_borrow.sort_direction);
-    drop(config_borrow);
+    let url = config.borrow().transmission_url.clone();
 
     // Create oneshot channel for receiving results - NON-BLOCKING
     let (tx, rx) = tokio::sync::oneshot::channel::<
@@ -324,62 +407,10 @@ pub async fn update_torrent_list(
                 session_stats.as_ref(),
             );
 
-            // Get search query
-            let search_query = search_entry.text().to_lowercase();
+            // Poslednja lista sa servera — sort/filter/pretraga se primenjuju odmah iz nje
+            LAST_TORRENTS.with(|last| *last.borrow_mut() = Some(torrents.clone()));
 
-            // Filter torrents by search query if any
-            let filtered_torrents: Vec<TorrentInfo> = if search_query.is_empty() {
-                torrents
-            } else {
-                torrents
-                    .into_iter()
-                    .filter(|torrent| torrent.name.to_lowercase().contains(&search_query))
-                    .collect()
-            };
-
-            // Filter by status (Select Options) - with labels support for pending
-            let filtered_torrents: Vec<TorrentInfo> = filtered_torrents
-                .into_iter()
-                .filter(|torrent| super::types::torrent_matches_filter_with_labels(torrent.status, &torrent.labels))
-                .collect();
-
-            // Update torrent info cache (for keyboard Enter → properties)
-            super::types::update_torrent_info_cache(&filtered_torrents);
-
-            // Check for force refresh conditions
-            let force_refresh = should_force_refresh()
-                || crate::ui::dialogs::torrent_properties::widgets::files::should_sort_force_refresh(
-                )
-                || should_rebuild_for_progress_order_change(
-                    &filtered_torrents,
-                    &sort_criteria,
-                    &sort_direction,
-                );
-
-            // Obrisani torrenti: ukloni samo njihove redove (bez full rebuild-a koji
-            // vraća scroll na vrh), pa nastavi sa in-place refresh-om ostatka
-            super::refresh::remove_vanished_rows(&filtered_torrents, &widget_cache, &torrent_list);
-
-            // Try in-place refresh first
-            if !force_refresh
-                && super::refresh::try_in_place_refresh(&filtered_torrents, &widget_cache)
-            {
-                // Still update piece map even on in-place refresh
-                crate::ui::piece_map_panel::update_piece_map_from_cache();
-                return;
-            }
-
-            // Full rebuild when necessary
-            super::sections::full_rebuild_torrent_list(
-                &torrent_list,
-                filtered_torrents,
-                widget_cache,
-                &sort_criteria,
-                &sort_direction,
-            );
-
-            // Update piece map panel with selected torrent data
-            crate::ui::piece_map_panel::update_piece_map_from_cache();
+            render_torrent_list(torrents, &torrent_list, &config, &search_entry, &widget_cache, false);
         }
         Ok(Err(e)) => {
             // Check if error is connection refused - daemon is stopped

@@ -347,31 +347,6 @@ stackswitcher button image {
     font-weight: bold;
 }
 
-/* NOVO: Sort Options - specifična klasa za sort dugmad */
-.sort-button-inactive {
-    background-color: alpha(currentColor, 0.04);
-    border: 1px solid alpha(currentColor, 0.08);
-    border-radius: 6px;
-}
-
-.sort-button-inactive:hover {
-    background-color: alpha(currentColor, 0.13);
-    border-color: alpha(currentColor, 0.15);
-}
-
-/* Sort button - aktivno dugme u sivoj boji umesto accent */
-.sort-button-active {
-    background-color: alpha(currentColor, 0.15);
-    border: 1px solid alpha(currentColor, 0.25);
-    border-radius: 6px;
-    color: inherit; /* zadržava tekst u normalnoj boji */
-}
-
-.sort-button-active:hover {
-    background-color: alpha(currentColor, 0.2);
-    border-color: alpha(currentColor, 0.3);
-}
-
 /* Sort panel stilovi - NOVO */
 .sort-panel {
     background-color: @card_bg_color;

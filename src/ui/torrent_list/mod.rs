@@ -12,6 +12,7 @@ mod widget_cache;
 pub use updates::start_torrent_updates;
 pub use updates::trigger_immediate_refresh;
 pub use updates::trigger_sidebar_refresh;
+pub use updates::apply_view_change;
 pub use updates::{
     mark_daemon_result, mark_daemon_starting, register_connection_banner, register_list_placeholder,
 };
