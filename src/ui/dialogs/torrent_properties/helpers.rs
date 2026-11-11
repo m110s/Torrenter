@@ -70,21 +70,7 @@ pub fn extract_tracker_domain(url: &str) -> String {
     }
 }
 
-pub fn extract_filename(path: &str) -> String {
-    if let Some(last_slash) = path.rfind('/') {
-        path[last_slash + 1..].to_string()
-    } else {
-        path.to_string()
-    }
-}
 
-pub fn get_file_extension(filename: &str) -> &str {
-    if let Some(dot_pos) = filename.rfind('.') {
-        &filename[dot_pos + 1..]
-    } else {
-        ""
-    }
-}
 
 pub fn truncate_name(name: &str, max_len: usize) -> String {
     if name.len() <= max_len {

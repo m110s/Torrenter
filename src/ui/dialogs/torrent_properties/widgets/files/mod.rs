@@ -2,8 +2,7 @@
 
 pub mod wanted_stats;
 pub mod file_operations; 
-pub mod bulk_controls;
-pub mod file_list;
+pub mod file_tree;
 pub mod page_layout;
 
 // Re-export main interface functions to maintain compatibility

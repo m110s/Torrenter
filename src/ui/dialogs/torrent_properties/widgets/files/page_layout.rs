@@ -8,42 +8,18 @@ use crate::utils::format_size;
 
 use crate::ui::dialogs::torrent_properties::widgets::structs::FilesWidgets;
 use super::wanted_stats::*;
-use super::bulk_controls::setup_bulk_operations;
-use super::file_list::create_real_file_list_with_references;
+use super::file_tree::create_file_tree_group;
 
 // === MAIN PAGE CREATION ===
 
 pub fn create_files_page_with_refs(torrent: &TorrentInfo, transmission_url: &str) -> (libadwaita::PreferencesPage, FilesWidgets) {
-    let (page, file_info_row, file_info_progress_bar, file_rows, file_progress_bars, file_list_container, file_checkboxes, select_all_btn, select_none_btn, invert_btn) = create_files_page_internal(torrent, transmission_url);
-
-    let widgets = FilesWidgets {
-        file_info_row,
-        file_info_progress_bar,
-        file_rows,
-        file_progress_bars,
-        file_list_container,
-        file_checkboxes: file_checkboxes.clone(),
-        checkboxes_initialized: std::rc::Rc::new(std::cell::Cell::new(false)),
-        select_all_btn: select_all_btn.clone(),
-        select_none_btn: select_none_btn.clone(),
-        invert_btn: invert_btn.clone(),
-    };
-
-    // IMPLEMENTACIJA BULK OPERATIONS SA ZAŠTITOM
-    setup_bulk_operations(file_checkboxes, select_all_btn, select_none_btn, invert_btn, torrent.id, transmission_url.to_string());
-
-    (page, widgets)
-}
-
-fn create_files_page_internal(torrent: &TorrentInfo, transmission_url: &str) -> (libadwaita::PreferencesPage, libadwaita::ActionRow, gtk::ProgressBar, Vec<libadwaita::ActionRow>, Vec<gtk::ProgressBar>, gtk::ListBox, Vec<gtk::CheckButton>, gtk::Button, gtk::Button, gtk::Button) {
     let page = libadwaita::PreferencesPage::new();
     page.set_title("Files");
     page.set_icon_name(Some("folder-open-symbolic"));
     page.add_css_class("accent-tab");
 
     // Download Location + Open Folder grupa
-    let location_group = create_download_location_group(torrent);
-    page.add(&location_group);
+    page.add(&create_download_location_group(torrent));
 
     // File Controls grupa
     let (controls_group, select_all_btn, select_none_btn, invert_btn) = create_file_controls_group(torrent);
@@ -53,11 +29,36 @@ fn create_files_page_internal(torrent: &TorrentInfo, transmission_url: &str) -> 
     let (summary_group, file_info_row, file_info_progress_bar) = create_file_summary_group(torrent);
     page.add(&summary_group);
 
-    // File List grupa - HIJERARHIJSKI PRIKAZ SA POSTOJEĆOM STRUKTUROM
-    let (files_group, file_rows, file_progress_bars, file_list_container, file_checkboxes) = create_file_list_group(torrent, transmission_url);
+    // File List — stablo sa ulaskom u foldere (model + podstrane)
+    let (files_group, file_tree) = create_file_tree_group(torrent, transmission_url);
     page.add(&files_group);
 
-    (page, file_info_row, file_info_progress_bar, file_rows, file_progress_bars, file_list_container, file_checkboxes, select_all_btn, select_none_btn, invert_btn)
+    // Bulk operacije rade nad modelom (ne pretražuju widgete)
+    if file_tree.file_count() > 1 {
+        select_all_btn.connect_clicked({
+            let tree = file_tree.clone();
+            move |_| tree.select_all()
+        });
+        select_none_btn.connect_clicked({
+            let tree = file_tree.clone();
+            move |_| tree.select_none()
+        });
+        invert_btn.connect_clicked({
+            let tree = file_tree.clone();
+            move |_| tree.invert()
+        });
+    }
+
+    let widgets = FilesWidgets {
+        file_info_row,
+        file_info_progress_bar,
+        file_tree,
+        select_all_btn,
+        select_none_btn,
+        invert_btn,
+    };
+
+    (page, widgets)
 }
 
 // === SECTION CREATORS ===
@@ -260,81 +261,6 @@ file_info_progress_bar.add_css_class("osd");
     summary_group.add(&summary_wrapper_row);
 
     (summary_group, file_info_row, file_info_progress_bar)
-}
-
-fn create_file_list_group(torrent: &TorrentInfo, transmission_url: &str) -> (libadwaita::PreferencesGroup, Vec<libadwaita::ActionRow>, Vec<gtk::ProgressBar>, gtk::ListBox, Vec<gtk::CheckButton>) {
-    let files_group = libadwaita::PreferencesGroup::new();
-
-    let mut file_rows = Vec::new();
-    let mut file_progress_bars = Vec::new();
-    let mut file_checkboxes = Vec::new();
-    let file_list_container = gtk::ListBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .build();
-    file_list_container.add_css_class("boxed-list");
-
-    let file_count = if let Some(files) = &torrent.files {
-        files.len()
-    } else {
-        0
-    };
-
-    files_group.set_title(&format!("File List ({} total)", file_count));
-    files_group.set_description(Some("Hierarchical file structure - expand folders to see contents"));
-
-    if file_count > 0 {
-        if let Some(files) = &torrent.files {
-            // Spoji 'wanted' iz file_stats ili wanted array u svaki file objekat
-            // jer Transmission 'files' array nema 'wanted' polje — samo fileStats ima
-            let files_with_wanted: Vec<serde_json::Value> = files.iter().enumerate().map(|(i, file)| {
-                let is_wanted = torrent.file_stats.as_ref()
-                    .and_then(|fs| fs.get(i))
-                    .and_then(|fs| fs.get("wanted"))
-                    .and_then(|w| w.as_bool())
-                    .unwrap_or_else(|| {
-                        torrent.wanted.as_ref()
-                            .and_then(|w| w.get(i))
-                            .map(|&v| v != 0)
-                            .unwrap_or(true)
-                    });
-                let mut f = file.clone();
-                if let Some(obj) = f.as_object_mut() {
-                    obj.insert("wanted".to_string(), serde_json::Value::Bool(is_wanted));
-                }
-                f
-            }).collect();
-
-            create_real_file_list_with_references(&file_list_container, &files_with_wanted, &mut file_rows, &mut file_progress_bars, &mut file_checkboxes, torrent.id, transmission_url);
-        }
-    } else {
-        let no_files_row = libadwaita::ActionRow::builder()
-            .title("No Files Available")
-            .subtitle("File information is not yet available for this torrent")
-            .sensitive(false)
-            .build();
-
-        let info_icon = gtk::Image::from_icon_name("dialog-information-symbolic");
-        info_icon.set_pixel_size(20);
-        info_icon.add_css_class("dim-label");
-        no_files_row.add_prefix(&info_icon);
-        file_list_container.append(&no_files_row);
-    }
-
-    // Scroll container - vraćeno na originalnu visinu
-    let scrolled_window = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .vscrollbar_policy(gtk::PolicyType::Automatic)
-        .min_content_height(300)  // Povećano jer nema File Controls
-        .max_content_height(400)  // Povećano
-        .build();
-
-    scrolled_window.add_css_class("card");
-    scrolled_window.add_css_class("scrolled-list");
-    scrolled_window.set_child(Some(&file_list_container));
-
-    files_group.add(&scrolled_window);
-
-    (files_group, file_rows, file_progress_bars, file_list_container, file_checkboxes)
 }
 
 // === HELPER FUNCTIONS ===

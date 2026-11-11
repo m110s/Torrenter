@@ -752,35 +752,8 @@ pub fn update_trackers_widgets(
 
 // ENHANCED FILES REFRESH FUNKCIJA - Ažurira wanted stanje i recalculate progress
 pub fn update_files_widgets(widgets: &FilesWidgets, torrent: &crate::transmission::TorrentInfo) {
-    // ===  JEDNOKRATNO AŽURIRANJE CHECKBOX STANJA IZ SVEŽIH PODATAKA ===
-    // Checkboxe inicijalizujemo samo jednom (iz prvih svežih podataka sa servera).
-    // Posle toga, korisnik kontroliše checkboxe i mi ih ne diramo tokom refresh-a.
-    if !widgets.checkboxes_initialized.get() {
-        let mut any_data = false;
-        for (i, checkbox) in widgets.file_checkboxes.iter().enumerate() {
-            // file_stats.wanted je primarni izvor (boolean, uvek tačan)
-            let is_wanted = torrent.file_stats.as_ref()
-                .and_then(|fs| fs.get(i))
-                .and_then(|fs| fs.get("wanted"))
-                .and_then(|w| w.as_bool())
-                .or_else(|| {
-                    torrent.wanted.as_ref()
-                        .and_then(|w| w.get(i))
-                        .map(|&v| v != 0)
-                });
-
-            if let Some(wanted) = is_wanted {
-                // Blokiraj handlere tokom ove inicijalizacije
-                crate::ui::dialogs::torrent_properties::widgets::files::file_operations::set_refreshing_files(true);
-                checkbox.set_active(wanted);
-                crate::ui::dialogs::torrent_properties::widgets::files::file_operations::set_refreshing_files(false);
-                any_data = true;
-            }
-        }
-        if any_data {
-            widgets.checkboxes_initialized.set(true);
-        }
-    }
+    // Stablo fajlova: napredak po fajlu uvek, wanted samo prvi put (posle ga menja korisnik)
+    crate::ui::dialogs::torrent_properties::widgets::files::file_tree::update_file_tree(&widgets.file_tree, torrent);
 
     // === IZRAČUNAJ PROGRESS NA OSNOVU WANTED FILES SA WANTED SUPPORT ===
     let wanted_stats = calculate_wanted_files_stats_refresh(torrent);
@@ -835,45 +808,4 @@ pub fn update_files_widgets(widgets: &FilesWidgets, torrent: &crate::transmissio
         }
     }
 
-    // Individual file progress refresh - DIREKTNE REFERENCE
-    if let Some(files) = &torrent.files {
-        for (i, file) in files.iter().take(15).enumerate() {
-            if i < widgets.file_rows.len() && i < widgets.file_progress_bars.len() {
-                let length = file.get("length").and_then(|l| l.as_i64()).unwrap_or(0);
-                let bytes_completed = file
-                    .get("bytesCompleted")
-                    .and_then(|b| b.as_i64())
-                    .unwrap_or(0);
-
-                let progress = if length > 0 {
-                    (bytes_completed as f64 / length as f64) * 100.0
-                } else {
-                    100.0
-                };
-
-                // Ažuriraj subtitle
-                widgets.file_rows[i].set_subtitle(&format!(
-                    "{} • {:.1}% complete",
-                    format_size(length),
-                    progress
-                ));
-
-                // Ažuriraj progress bar
-                widgets.file_progress_bars[i].set_fraction(progress / 100.0);
-
-                // Ažuriraj CSS klase
-                widgets.file_progress_bars[i].remove_css_class("seeding");
-                widgets.file_progress_bars[i].remove_css_class("downloading");
-                widgets.file_progress_bars[i].remove_css_class("paused");
-
-                if progress >= 100.0 {
-                    widgets.file_progress_bars[i].add_css_class("seeding");
-                } else if progress > 0.0 {
-                    widgets.file_progress_bars[i].add_css_class("downloading");
-                } else {
-                    widgets.file_progress_bars[i].add_css_class("paused");
-                }
-            }
-        }
-    }
 }

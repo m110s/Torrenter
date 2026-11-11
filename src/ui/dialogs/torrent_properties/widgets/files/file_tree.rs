@@ -1,0 +1,655 @@
+// Files tab — stablo fajlova sa ulaskom u foldere (kao Fragments / Nautilus).
+//
+// Model podataka je jedini izvor istine:
+//   - stablo foldera se pravi JEDNOM iz putanja fajlova
+//   - wanted stanje i napredak se čuvaju po INDEKSU fajla
+//   - broj fajlova, veličine, procenti i tri-state checkbox foldera se RAČUNAJU iz modela
+// Widgeti se nikad ne pretražuju po tekstu (stari kod je koristio `title.contains(path)`,
+// što je mešalo foldere i podfoldere).
+//
+// Prikaz: Files strana pokazuje sadržaj korena; klik na folder otvara podstranu
+// (`AdwPreferencesDialog::push_subpage`) sa strelicom nazad.
+
+use gtk::prelude::*;
+use libadwaita::prelude::*;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use crate::transmission::TorrentInfo;
+use crate::utils::format_size;
+
+// ── Model ─────────────────────────────────────────────────────────────────────
+
+struct FolderNode {
+    name: String,
+    /// Putanja relativno na koren torrenta (za opis podstrane)
+    path: String,
+    folders: Vec<FolderNode>,
+    /// Fajlovi direktno u ovom folderu (indeksi)
+    files: Vec<usize>,
+    /// Svi fajlovi u ovom folderu i podfolderima (indeksi)
+    all_files: Vec<usize>,
+}
+
+impl FolderNode {
+    fn new(name: &str, path: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            path: path.to_string(),
+            folders: Vec::new(),
+            files: Vec::new(),
+            all_files: Vec::new(),
+        }
+    }
+
+    fn insert(&mut self, components: &[&str], index: usize, prefix: &str) {
+        self.all_files.push(index);
+        if components.len() <= 1 {
+            self.files.push(index);
+            return;
+        }
+        let name = components[0];
+        let path = if prefix.is_empty() { name.to_string() } else { format!("{}/{}", prefix, name) };
+        let pos = match self.folders.iter().position(|f| f.name == name) {
+            Some(pos) => pos,
+            None => {
+                self.folders.push(FolderNode::new(name, &path));
+                self.folders.len() - 1
+            }
+        };
+        self.folders[pos].insert(&components[1..], index, &path);
+    }
+
+    fn sort(&mut self, names: &[String]) {
+        self.folders.sort_by_key(|f| f.name.to_lowercase());
+        self.files.sort_by_key(|&i| file_name(&names[i]).to_lowercase());
+        for f in &mut self.folders {
+            f.sort(names);
+        }
+    }
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// Agregat za folder (ili ceo torrent) izračunat iz modela
+struct FolderStats {
+    file_count: usize,
+    wanted_count: usize,
+    wanted_size: i64,
+    wanted_completed: i64,
+}
+
+impl FolderStats {
+    fn progress(&self) -> f64 {
+        if self.wanted_size > 0 {
+            self.wanted_completed as f64 / self.wanted_size as f64
+        } else {
+            1.0
+        }
+    }
+}
+
+pub struct FileTreeState {
+    torrent_id: i32,
+    transmission_url: String,
+    names: Vec<String>,
+    lengths: Vec<i64>,
+    completed: RefCell<Vec<i64>>,
+    wanted: RefCell<Vec<bool>>,
+    /// Wanted stanje je postavljeno iz podataka sa servera (posle toga ga menja samo korisnik)
+    wanted_initialized: Cell<bool>,
+    root: FolderNode,
+    /// true dok se widgeti programski ažuriraju — handleri checkbox-a tada ne rade ništa
+    updating: Cell<bool>,
+    /// Funkcije za osvežavanje prikazanih redova; vraćaju false kad widget više ne postoji
+    updaters: RefCell<Vec<Box<dyn Fn(&FileTreeState) -> bool>>>,
+}
+
+impl FileTreeState {
+    fn from_torrent(torrent: &TorrentInfo, transmission_url: &str) -> Rc<Self> {
+        let files = torrent.files.clone().unwrap_or_default();
+        let names: Vec<String> = files
+            .iter()
+            .map(|f| f.get("name").and_then(|n| n.as_str()).unwrap_or("Unknown").to_string())
+            .collect();
+        let lengths: Vec<i64> = files
+            .iter()
+            .map(|f| f.get("length").and_then(|l| l.as_i64()).unwrap_or(0))
+            .collect();
+
+        let mut root = FolderNode::new("", "");
+        for (i, name) in names.iter().enumerate() {
+            let components: Vec<&str> = name.split('/').filter(|c| !c.is_empty()).collect();
+            if components.is_empty() {
+                root.all_files.push(i);
+                root.files.push(i);
+            } else {
+                root.insert(&components, i, "");
+            }
+        }
+        root.sort(&names);
+
+        let state = Rc::new(Self {
+            torrent_id: torrent.id,
+            transmission_url: transmission_url.to_string(),
+            completed: RefCell::new(vec![0; names.len()]),
+            wanted: RefCell::new(vec![true; names.len()]),
+            wanted_initialized: Cell::new(false),
+            names,
+            lengths,
+            root,
+            updating: Cell::new(false),
+            updaters: RefCell::new(Vec::new()),
+        });
+        state.apply_server_data(torrent);
+        state
+    }
+
+    pub fn file_count(&self) -> usize {
+        self.names.len()
+    }
+
+    /// Napredak uvek; wanted samo prvi put (posle toga ga kontroliše korisnik —
+    /// sprečava da refresh "vrati" checkbox-e dok RPC još nije stigao do daemona)
+    fn apply_server_data(&self, torrent: &TorrentInfo) {
+        let file_stats = torrent.file_stats.as_ref();
+        let files = torrent.files.as_ref();
+
+        {
+            let mut completed = self.completed.borrow_mut();
+            for (i, c) in completed.iter_mut().enumerate() {
+                let bytes = file_stats
+                    .and_then(|fs| fs.get(i))
+                    .and_then(|f| f.get("bytesCompleted"))
+                    .or_else(|| files.and_then(|f| f.get(i)).and_then(|f| f.get("bytesCompleted")))
+                    .and_then(|b| b.as_i64());
+                if let Some(bytes) = bytes {
+                    *c = bytes;
+                }
+            }
+        }
+
+        if !self.wanted_initialized.get() {
+            let mut any = false;
+            let mut wanted = self.wanted.borrow_mut();
+            for (i, w) in wanted.iter_mut().enumerate() {
+                let value = file_stats
+                    .and_then(|fs| fs.get(i))
+                    .and_then(|f| f.get("wanted"))
+                    .and_then(|w| w.as_bool())
+                    .or_else(|| torrent.wanted.as_ref().and_then(|w| w.get(i)).map(|&v| v != 0));
+                if let Some(value) = value {
+                    *w = value;
+                    any = true;
+                }
+            }
+            if any {
+                self.wanted_initialized.set(true);
+            }
+        }
+    }
+
+    fn stats(&self, indices: &[usize]) -> FolderStats {
+        let wanted = self.wanted.borrow();
+        let completed = self.completed.borrow();
+        let mut s = FolderStats { file_count: indices.len(), wanted_count: 0, wanted_size: 0, wanted_completed: 0 };
+        for &i in indices {
+            if wanted[i] {
+                s.wanted_count += 1;
+                s.wanted_size += self.lengths[i];
+                s.wanted_completed += completed[i].min(self.lengths[i]);
+            }
+        }
+        s
+    }
+
+    fn file_progress(&self, i: usize) -> f64 {
+        let len = self.lengths[i];
+        if len > 0 {
+            (self.completed.borrow()[i] as f64 / len as f64).min(1.0)
+        } else {
+            1.0
+        }
+    }
+
+    /// Osveži sve prikazane redove iz modela (bez okidanja handlera)
+    fn refresh_widgets(&self) {
+        self.updating.set(true);
+        self.updaters.borrow_mut().retain(|update| update(self));
+        self.updating.set(false);
+    }
+
+    fn register(&self, updater: Box<dyn Fn(&FileTreeState) -> bool>) {
+        self.updating.set(true);
+        updater(self);
+        self.updating.set(false);
+        self.updaters.borrow_mut().push(updater);
+    }
+
+    /// Promeni wanted za date fajlove: model → widgeti → RPC
+    fn set_wanted(&self, indices: Vec<usize>, value: bool) {
+        if indices.is_empty() {
+            return;
+        }
+        {
+            let mut wanted = self.wanted.borrow_mut();
+            for &i in &indices {
+                wanted[i] = value;
+            }
+        }
+        self.wanted_initialized.set(true);
+        self.refresh_widgets();
+        self.send_wanted(indices, value);
+    }
+
+    fn send_wanted(&self, indices: Vec<usize>, value: bool) {
+        let torrent_id = self.torrent_id;
+        let url = self.transmission_url.clone();
+        crate::TOKIO_RUNTIME.spawn(async move {
+            match crate::get_transmission_client(&url) {
+                Ok(mut client) => {
+                    if let Err(e) = client.set_files_wanted(torrent_id, indices, value).await {
+                        eprintln!("❌ Failed to set files wanted={}: {}", value, e);
+                    }
+                    if let Some(sid) = &client.session_id {
+                        crate::update_client_session_id(&url, sid.clone());
+                    }
+                }
+                Err(e) => eprintln!("❌ Failed to get transmission client: {}", e),
+            }
+            // Lista torrenta (✴️, veličina, progres) odmah prati promenu
+            crate::ui::torrent_list::trigger_immediate_refresh();
+        });
+    }
+
+    fn total_wanted(&self) -> usize {
+        self.wanted.borrow().iter().filter(|&&w| w).count()
+    }
+
+    // ── Bulk operacije ──
+
+    pub fn select_all(&self) {
+        let indices: Vec<usize> = (0..self.file_count()).filter(|&i| !self.wanted.borrow()[i]).collect();
+        self.set_wanted(indices, true);
+    }
+
+    pub fn select_none(&self) {
+        let indices: Vec<usize> = (0..self.file_count()).filter(|&i| self.wanted.borrow()[i]).collect();
+        self.set_wanted(indices, false);
+    }
+
+    pub fn invert(&self) {
+        let (to_want, to_skip): (Vec<usize>, Vec<usize>) =
+            (0..self.file_count()).partition(|&i| !self.wanted.borrow()[i]);
+        if to_want.is_empty() {
+            // Invert bi preskočio sve fajlove — ne radi ništa
+            return;
+        }
+        {
+            let mut wanted = self.wanted.borrow_mut();
+            for &i in &to_want {
+                wanted[i] = true;
+            }
+            for &i in &to_skip {
+                wanted[i] = false;
+            }
+        }
+        self.wanted_initialized.set(true);
+        self.refresh_widgets();
+        self.send_wanted(to_want, true);
+        self.send_wanted(to_skip, false);
+    }
+}
+
+// ── Javni interfejs za page_layout / refresh ─────────────────────────────────
+
+/// Napravi "File List" grupu i stanje stabla
+pub fn create_file_tree_group(
+    torrent: &TorrentInfo,
+    transmission_url: &str,
+) -> (libadwaita::PreferencesGroup, Rc<FileTreeState>) {
+    let state = FileTreeState::from_torrent(torrent, transmission_url);
+    let group = libadwaita::PreferencesGroup::new();
+
+    if state.file_count() == 0 {
+        group.set_title("File List");
+        let row = libadwaita::ActionRow::builder()
+            .title("No Files Available")
+            .subtitle("File information is not yet available for this torrent")
+            .sensitive(false)
+            .build();
+        let icon = gtk::Image::from_icon_name("dialog-information-symbolic");
+        icon.set_pixel_size(20);
+        icon.add_css_class("dim-label");
+        row.add_prefix(&icon);
+        group.add(&row);
+        return (group, state);
+    }
+
+    // Jedan glavni folder bez drugih fajlova (najčešće ime torrenta) — prikaži odmah njegov
+    // sadržaj, bez suvišnog klika
+    let root: &FolderNode = if state.root.files.is_empty() && state.root.folders.len() == 1 {
+        &state.root.folders[0]
+    } else {
+        &state.root
+    };
+
+    group.set_title(&format!("File List ({} total)", state.file_count()));
+    if !root.name.is_empty() {
+        group.set_description(Some(&format!("📁 {}", root.name)));
+    } else {
+        group.set_description(Some("Click a folder to open it"));
+    }
+
+    let list = new_boxed_list();
+    fill_folder_list(&list, &state, folder_id(&state, root));
+    group.add(&list);
+
+    // Checkbox za ceo prikazani koren (kad je koren jedan glavni folder)
+    if !root.name.is_empty() && state.file_count() > 1 {
+        group.set_header_suffix(Some(&create_folder_checkbox(&state, folder_id(&state, root))));
+    }
+
+    (group, state)
+}
+
+/// Pozvati iz Properties refresh-a sa svežim podacima
+pub fn update_file_tree(state: &FileTreeState, torrent: &TorrentInfo) {
+    state.apply_server_data(torrent);
+    state.refresh_widgets();
+}
+
+// ── Navigacija kroz stablo ────────────────────────────────────────────────────
+
+/// Folder se identifikuje putanjom indeksa od korena (bez referenci u closure-ima)
+type FolderId = Vec<usize>;
+
+fn folder_id(state: &FileTreeState, target: &FolderNode) -> FolderId {
+    fn find(node: &FolderNode, target: *const FolderNode, path: &mut Vec<usize>) -> bool {
+        if std::ptr::eq(node, target) {
+            return true;
+        }
+        for (i, child) in node.folders.iter().enumerate() {
+            path.push(i);
+            if find(child, target, path) {
+                return true;
+            }
+            path.pop();
+        }
+        false
+    }
+    let mut path = Vec::new();
+    find(&state.root, target, &mut path);
+    path
+}
+
+fn folder_by_id<'a>(state: &'a FileTreeState, id: &[usize]) -> &'a FolderNode {
+    let mut node = &state.root;
+    for &i in id {
+        node = &node.folders[i];
+    }
+    node
+}
+
+fn new_boxed_list() -> gtk::ListBox {
+    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+    list.add_css_class("boxed-list");
+    list
+}
+
+fn fill_folder_list(list: &gtk::ListBox, state: &Rc<FileTreeState>, id: FolderId) {
+    let node = folder_by_id(state, &id);
+    for i in 0..node.folders.len() {
+        let mut child_id = id.clone();
+        child_id.push(i);
+        list.append(&create_folder_row(state, child_id));
+    }
+    for &file_index in &node.files {
+        list.append(&create_file_row(state, file_index));
+    }
+}
+
+fn open_folder_page(widget: &gtk::Widget, state: &Rc<FileTreeState>, id: FolderId) {
+    let Some(dialog) = widget
+        .ancestor(libadwaita::PreferencesDialog::static_type())
+        .and_downcast::<libadwaita::PreferencesDialog>()
+    else {
+        return;
+    };
+    let node = folder_by_id(state, &id);
+
+    let group = libadwaita::PreferencesGroup::new();
+    group.set_title(&node.name);
+    group.set_description(Some(&node.path));
+    group.set_header_suffix(Some(&create_folder_checkbox(state, id.clone())));
+
+    let list = new_boxed_list();
+    fill_folder_list(&list, state, id);
+    group.add(&list);
+
+    let page = libadwaita::PreferencesPage::new();
+    page.add(&group);
+
+    let header = libadwaita::HeaderBar::new();
+    let toolbar = libadwaita::ToolbarView::new();
+    toolbar.add_top_bar(&header);
+    toolbar.set_content(Some(&page));
+
+    let nav_page = libadwaita::NavigationPage::builder()
+        .title(&node.name)
+        .child(&toolbar)
+        .build();
+    dialog.push_subpage(&nav_page);
+}
+
+// ── Redovi ────────────────────────────────────────────────────────────────────
+
+fn create_folder_checkbox(state: &Rc<FileTreeState>, id: FolderId) -> gtk::CheckButton {
+    let checkbox = gtk::CheckButton::new();
+    checkbox.set_valign(gtk::Align::Center);
+    checkbox.set_tooltip_text(Some("Download all files in this folder"));
+
+    checkbox.connect_toggled({
+        let state = state.clone();
+        let id = id.clone();
+        move |_| {
+            if state.updating.get() {
+                return;
+            }
+            let node = folder_by_id(&state, &id);
+            let all_wanted = state.stats(&node.all_files).wanted_count == node.all_files.len();
+            let indices = node.all_files.clone();
+            // Pun folder → preskoči sve; delimičan/prazan → uzmi sve
+            state.set_wanted(indices, !all_wanted);
+        }
+    });
+
+    let weak = checkbox.downgrade();
+    state.register(Box::new(move |state| {
+        let Some(cb) = weak.upgrade() else { return false };
+        let node = folder_by_id(state, &id);
+        let s = state.stats(&node.all_files);
+        let all = s.wanted_count == s.file_count;
+        let partial = s.wanted_count > 0 && !all;
+        cb.set_inconsistent(partial);
+        cb.set_active(all);
+        true
+    }));
+
+    checkbox
+}
+
+fn create_folder_row(state: &Rc<FileTreeState>, id: FolderId) -> libadwaita::ActionRow {
+    let node = folder_by_id(state, &id);
+
+    let row = libadwaita::ActionRow::builder()
+        .title(&node.name)
+        .title_lines(1)
+        .activatable(true)
+        .build();
+    row.set_tooltip_text(Some(&node.name));
+
+    let icon = gtk::Image::from_icon_name("folder-symbolic");
+    icon.set_pixel_size(20);
+    icon.add_css_class("accent-color");
+    row.add_prefix(&icon);
+
+    row.add_suffix(&create_folder_checkbox(state, id.clone()));
+    let arrow = gtk::Image::from_icon_name("go-next-symbolic");
+    arrow.add_css_class("dim-label");
+    row.add_suffix(&arrow);
+
+    row.connect_activated({
+        let state = state.clone();
+        let id = id.clone();
+        move |row| open_folder_page(row.upcast_ref(), &state, id.clone())
+    });
+
+    let weak = row.downgrade();
+    state.register(Box::new(move |state| {
+        let Some(row) = weak.upgrade() else { return false };
+        let node = folder_by_id(state, &id);
+        let s = state.stats(&node.all_files);
+        let files_text = if s.wanted_count == s.file_count {
+            format!("{} files", s.file_count)
+        } else {
+            format!("{} of {} files", s.wanted_count, s.file_count)
+        };
+        row.set_subtitle(&format!(
+            "{}  •  {}  •  {:.1}%",
+            files_text,
+            format_size(s.wanted_size),
+            s.progress() * 100.0
+        ));
+        true
+    }));
+
+    row
+}
+
+fn create_file_row(state: &Rc<FileTreeState>, index: usize) -> libadwaita::ActionRow {
+    let name = file_name(&state.names[index]).to_string();
+
+    let row = libadwaita::ActionRow::builder().title(&name).title_lines(1).build();
+    row.set_tooltip_text(Some(&name));
+    row.add_prefix(&create_file_icon(&name));
+
+    let progress_bar = gtk::ProgressBar::new();
+    progress_bar.set_valign(gtk::Align::Center);
+    progress_bar.set_width_request(60);
+    progress_bar.add_css_class("osd");
+    row.add_suffix(&progress_bar);
+
+    let checkbox = gtk::CheckButton::new();
+    checkbox.set_valign(gtk::Align::Center);
+    if state.file_count() == 1 {
+        checkbox.set_sensitive(false);
+        checkbox.set_tooltip_text(Some("Single file torrents cannot be unchecked"));
+    } else {
+        checkbox.set_tooltip_text(Some("Download this file"));
+        checkbox.connect_toggled({
+            let state = state.clone();
+            move |cb| {
+                if state.updating.get() {
+                    return;
+                }
+                let value = cb.is_active();
+                // Zaštita od slučajnog preskakanja poslednjeg fajla
+                if !value && state.total_wanted() <= 1 {
+                    state.refresh_widgets();
+                    return;
+                }
+                state.set_wanted(vec![index], value);
+            }
+        });
+    }
+    row.add_suffix(&checkbox);
+
+    let row_weak = row.downgrade();
+    let bar_weak = progress_bar.downgrade();
+    let cb_weak = checkbox.downgrade();
+    state.register(Box::new(move |state| {
+        let (Some(row), Some(bar), Some(cb)) = (row_weak.upgrade(), bar_weak.upgrade(), cb_weak.upgrade()) else {
+            return false;
+        };
+        let progress = state.file_progress(index);
+        let wanted = state.wanted.borrow()[index];
+        row.set_subtitle(&format!(
+            "{}  •  {:.1}%{}",
+            format_size(state.lengths[index]),
+            progress * 100.0,
+            if wanted { "" } else { "  •  skipped" }
+        ));
+        bar.set_fraction(progress);
+        for class in ["seeding", "downloading", "paused"] {
+            bar.remove_css_class(class);
+        }
+        bar.add_css_class(if progress >= 1.0 {
+            "seeding"
+        } else if progress > 0.0 {
+            "downloading"
+        } else {
+            "paused"
+        });
+        cb.set_active(wanted);
+        true
+    }));
+
+    row
+}
+
+fn create_file_icon(name: &str) -> gtk::Image {
+    let ext = name.rsplit('.').next().unwrap_or("").to_lowercase();
+    let (icon_name, class) = match ext.as_str() {
+        "mkv" | "mp4" | "avi" | "mov" | "webm" | "m4v" | "ts" => ("video-x-generic-symbolic", "accent-color"),
+        "mp3" | "flac" | "wav" | "ogg" | "m4a" | "opus" | "aac" => ("audio-x-generic-symbolic", "accent-color"),
+        "jpg" | "png" | "jpeg" | "gif" | "bmp" | "webp" => ("image-x-generic-symbolic", "accent-color"),
+        "iso" | "img" => ("media-optical-symbolic", "accent-color"),
+        "pdf" => ("application-pdf-symbolic", "error-color"),
+        "zip" | "rar" | "7z" | "tar" | "gz" => ("package-x-generic-symbolic", "warning-color"),
+        _ => ("text-x-generic-symbolic", "dim-label"),
+    };
+    let icon = gtk::Image::from_icon_name(icon_name);
+    icon.add_css_class(class);
+    icon.set_pixel_size(20);
+    icon
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build(names: &[&str]) -> FolderNode {
+        let names: Vec<String> = names.iter().map(|s| s.to_string()).collect();
+        let mut root = FolderNode::new("", "");
+        for (i, name) in names.iter().enumerate() {
+            let components: Vec<&str> = name.split('/').filter(|c| !c.is_empty()).collect();
+            root.insert(&components, i, "");
+        }
+        root.sort(&names);
+        root
+    }
+
+    #[test]
+    fn nested_folders_are_separate_nodes() {
+        let root = build(&[
+            "Disc/Album.nfo",
+            "Disc/(2003) Frank/01.flac",
+            "Disc/(2003) Frank/02.flac",
+            "Disc/(2003) Frank Deluxe/CD1/01.flac",
+            "Disc/(2006) Back/01.flac",
+        ]);
+        assert_eq!(root.folders.len(), 1);
+        let disc = &root.folders[0];
+        assert_eq!(disc.all_files.len(), 5);
+        assert_eq!(disc.files, vec![0]);
+        let names: Vec<&str> = disc.folders.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, vec!["(2003) Frank", "(2003) Frank Deluxe", "(2006) Back"]);
+        // "(2003) Frank" NE sme da sadrži fajlove iz "(2003) Frank Deluxe" (stari substring bag)
+        assert_eq!(disc.folders[0].all_files, vec![1, 2]);
+        assert_eq!(disc.folders[1].all_files, vec![3]);
+        assert_eq!(disc.folders[1].folders[0].path, "Disc/(2003) Frank Deluxe/CD1");
+    }
+}

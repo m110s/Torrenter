@@ -73,17 +73,9 @@ pub struct TrackersWidgets {
 pub struct FilesWidgets {
     pub file_info_row: libadwaita::ActionRow,
     pub file_info_progress_bar: gtk::ProgressBar,
-    // TVOJ RADNI PRISTUP - individual file widget references za refresh
-    pub file_rows: Vec<libadwaita::ActionRow>,
-    pub file_progress_bars: Vec<gtk::ProgressBar>,
-    // ListBox container kao peers/trackers
-    #[allow(dead_code)]
-    pub file_list_container: gtk::ListBox,
-    // Checkbox references za file selection
-    pub file_checkboxes: Vec<gtk::CheckButton>,
-    // Jednom postavimo checkbox stanje iz svežih podataka, posle ne diramo
-    pub checkboxes_initialized: std::rc::Rc<std::cell::Cell<bool>>,
-    // DODANO: Bulk control buttons (ne koriste se u refresh, samo za setup)
+    // Model stabla fajlova (wanted stanje + napredak po indeksu) i registar prikazanih redova
+    pub file_tree: std::rc::Rc<super::files::file_tree::FileTreeState>,
+    // Bulk control dugmad (povezana u page_layout)
     #[allow(dead_code)]
     pub select_all_btn: gtk::Button,
     #[allow(dead_code)]
