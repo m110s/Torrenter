@@ -626,12 +626,28 @@ fn update_selected_torrent_info(widgets: &SidebarWidgets, torrent: &TorrentInfo)
     widgets.torrent_file.set_title(&display_name);
     widgets.torrent_file.set_tooltip_text(Some(&torrent.name));
 
-    widgets
-        .torrent_size
-        .set_subtitle(&format_size(torrent.total_size));
-    widgets
-        .torrent_progress
-        .set_subtitle(&format!("{:.1}%", torrent.percent_done * 100.0));
+    // Size/Progress: samo wanted fajlovi kad su neki preskočeni (✴️) — isto kao lista i Properties
+    if super::wanted_files::should_show_wanted_size(torrent) {
+        let wanted = super::wanted_files::calculate_wanted_files_stats(torrent);
+        widgets
+            .torrent_size
+            .set_subtitle(&format!("{} ✴️", format_size(wanted.wanted_total_size)));
+        widgets.torrent_size.set_tooltip_text(Some(&format!(
+            "Wanted files only\nFull torrent: {}",
+            format_size(torrent.total_size)
+        )));
+        widgets
+            .torrent_progress
+            .set_subtitle(&format!("{:.1}%", wanted.wanted_progress * 100.0));
+    } else {
+        widgets
+            .torrent_size
+            .set_subtitle(&format_size(torrent.total_size));
+        widgets.torrent_size.set_tooltip_text(None);
+        widgets
+            .torrent_progress
+            .set_subtitle(&format!("{:.1}%", torrent.percent_done * 100.0));
+    }
 
     // Torrent Transfer
     widgets
