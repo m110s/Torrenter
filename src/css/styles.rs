@@ -205,6 +205,16 @@ progressbar.osd progress {
     font-weight: bold;
 }
 
+/* Piece map panel: "Close" dugme (zatvara samo panel) */
+.close-panel-btn {
+    color: @error_color;
+    font-weight: bold;
+}
+
+.close-panel-btn:hover {
+    background-color: alpha(@error_color, 0.12);
+}
+
 /* Status ikone u accent boji */
 .status-icon {
     color: @accent_color;

@@ -77,16 +77,31 @@ pub fn update_piece_map_from_cache() {
 // ── Build ─────────────────────────────────────────────────────────────────────
 
 /// Creates the piece map panel widget tree.
-/// No close button — panel closes on click-outside (handled by OverlaySplitView).
+/// Panel se zatvara dugmetom "Close", klikom van panela, Ctrl+M ili toggle dugmetom.
 pub fn build_piece_map_panel(
-    _split_view: &libadwaita::OverlaySplitView,
+    split_view: &libadwaita::OverlaySplitView,
 ) -> (libadwaita::ToolbarView, PieceMapWidgets) {
     let toolbar_view = libadwaita::ToolbarView::new();
 
-    // ── Header bar (title only, no close button) ───────────────────────────────
+    // ── Header bar ─────────────────────────────────────────────────────────────
+    // Bez dugmadi prozora: panel prekriva desni ugao, pa bi X zatvarao celu aplikaciju
     let header_bar = libadwaita::HeaderBar::new();
+    header_bar.set_show_end_title_buttons(false);
+    header_bar.set_show_start_title_buttons(false);
     let header_title = libadwaita::WindowTitle::new("Select a torrent", "");
     header_bar.set_title_widget(Some(&header_title));
+
+    // "Close" zatvara samo panel (isti stil kao u Flacsmith-u)
+    let close_btn = gtk::Button::with_label("Close");
+    close_btn.add_css_class("flat");
+    close_btn.add_css_class("close-panel-btn");
+    close_btn.set_tooltip_text(Some("Close panel"));
+    close_btn.connect_clicked({
+        let split_view = split_view.clone();
+        move |_| split_view.set_show_sidebar(false)
+    });
+    header_bar.pack_end(&close_btn);
+
     toolbar_view.add_top_bar(&header_bar);
 
     // ── Stack: empty state / content ──────────────────────────────────────────
