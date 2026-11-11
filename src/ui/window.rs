@@ -438,7 +438,13 @@ fn setup_torrent_list_key_navigation(
     let torrent_list_nav = torrent_list.clone();
     let window_nav = window.clone();
 
-    key_ctrl.connect_key_pressed(move |_, keyval, _, _| {
+    key_ctrl.connect_key_pressed(move |_, keyval, _, modifiers| {
+        // Dok je otvoren dijalog (Remove, Properties, Preferences…) tastatura pripada njemu —
+        // npr. Enter u Remove dijalogu potvrđuje brisanje, ne otvara Properties
+        if window_nav.visible_dialog().is_some() {
+            return gtk::glib::Propagation::Proceed;
+        }
+
         // Ne presreći kada text input ima fokus (SearchEntry, Entry, SpinButton, itd.)
         if let Some(focus) = gtk::prelude::GtkWindowExt::focus(&window_nav) {
             let focus_type = gtk::prelude::ObjectExt::type_(&focus);
@@ -516,6 +522,23 @@ fn setup_torrent_list_key_navigation(
                     }
                 }
 
+                gtk::glib::Propagation::Stop
+            }
+
+            // Delete = ukloni torrent (podaci ostaju), Shift+Delete = ukloni i podatke sa diska.
+            // Otvara Remove dijalog sa odgovarajućim izborom; Enter potvrđuje.
+            gtk::gdk::Key::Delete | gtk::gdk::Key::KP_Delete => {
+                if let Some(id) = get_selected_torrent_id() {
+                    if let Some(torrent_info) = crate::ui::torrent_list::types::get_cached_torrent_info(id) {
+                        let delete_data = modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK);
+                        crate::ui::dialogs::remove_torrent::show_remove_dialog(
+                            window_nav.upcast_ref::<gtk::Window>(),
+                            id,
+                            &torrent_info.name,
+                            delete_data,
+                        );
+                    }
+                }
                 gtk::glib::Propagation::Stop
             }
 

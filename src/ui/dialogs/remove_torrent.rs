@@ -31,6 +31,9 @@ pub fn show_remove_dialog(
     dialog.add_response("cancel", "Cancel");
     dialog.add_response("remove", "Remove");
     dialog.set_response_appearance("remove", libadwaita::ResponseAppearance::Destructive);
+    // Enter potvrđuje brisanje, Escape otkazuje
+    dialog.set_default_response(Some("remove"));
+    dialog.set_close_response("cancel");
 
     dialog.connect_response(None, move |dialog, response| {
         if response == "remove" {

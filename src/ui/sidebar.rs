@@ -17,6 +17,8 @@ pub fn show_shortcuts_window(window: &libadwaita::ApplicationWindow) {
     list_section.add(libadwaita::ShortcutsItem::new("Navigate Down", "Down"));
     list_section.add(libadwaita::ShortcutsItem::new("Open Properties", "Return"));
     list_section.add(libadwaita::ShortcutsItem::new("Toggle Piece Map", "<ctrl>m"));
+    list_section.add(libadwaita::ShortcutsItem::new("Remove Torrent", "Delete"));
+    list_section.add(libadwaita::ShortcutsItem::new("Remove Torrent and Data", "<shift>Delete"));
     dialog.add(list_section);
 
     // Properties Dialog sekcija
