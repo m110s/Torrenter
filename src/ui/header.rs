@@ -452,7 +452,6 @@ fn create_sort_content(config: Rc<RefCell<AppConfig>>) -> gtk::Box {
     main_box.set_margin_start(24);
     main_box.set_margin_end(24);
 
-    // Title
     let title_label = gtk::Label::builder()
         .label("<b>Sort Options</b>")
         .use_markup(true)
@@ -461,209 +460,79 @@ fn create_sort_content(config: Rc<RefCell<AppConfig>>) -> gtk::Box {
     title_label.add_css_class("heading");
     main_box.append(&title_label);
 
-    // Sort criteria section
-    let criteria_group = libadwaita::PreferencesGroup::new();
-    criteria_group.set_title("Sort By");
-
-    let criteria_container = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    criteria_container.set_margin_start(12);
-    criteria_container.set_margin_end(12);
-    criteria_container.set_margin_top(8);
-    criteria_container.set_margin_bottom(8);
-
-    // NOVI REDOSLED BUTTON-A - 6 opcija u 3x2 grid-u
-    let name_button = gtk::Button::with_label("Name (A → Z)");
-    let progress_button = gtk::Button::with_label("Progress (High → Low)");
-    let added_date_button = gtk::Button::with_label("Added Date (Newest First)");
-    let finished_date_button = gtk::Button::with_label("Finished Date (Newest First)"); // NOVA
-    let size_button = gtk::Button::with_label("Size (Large → Small)");
-    let upload_ratio_button = gtk::Button::with_label("Upload Ratio (High → Low)"); // NOVA
-
-    for btn in &[&name_button, &progress_button, &added_date_button, &finished_date_button, &size_button, &upload_ratio_button] {
-        btn.set_hexpand(true);
-    }
-
-    // Collect buttons u Vec za lakše upravljanje - NOVI REDOSLED
-    let criteria_buttons = vec![
-        (&name_button, "name"),
-        (&progress_button, "progress"),
-        (&added_date_button, "added_date"),
-        (&finished_date_button, "finished_date"), // NOVA
-        (&size_button, "size"),
-        (&upload_ratio_button, "upload_ratio"), // NOVA
-    ];
-
-    // Set initial selection from config - SIVA BOJA
-    {
-        let config_borrow = config.borrow();
-        let current_criteria = &config_borrow.sort_criteria;
-
-        for (button, criteria) in &criteria_buttons {
-            if *criteria == current_criteria {
-                button.add_css_class("sort-button-active");
-            } else {
-                button.add_css_class("sort-button-inactive");
-            }
+    // AdwToggleGroup: jedan izbor, bez ručnog prebacivanja CSS klasa.
+    // Kratki nazivi (smer je posebna grupa); can_shrink → labele se skraćuju u uskom prozoru.
+    let make_group = |toggles: &[(&str, &str, &str)], active: &str| {
+        let group = libadwaita::ToggleGroup::builder()
+            .homogeneous(true)
+            .can_shrink(true)
+            .hexpand(true)
+            .margin_top(4)
+            .build();
+        for (name, label, tooltip) in toggles {
+            group.add(
+                libadwaita::Toggle::builder()
+                    .name(*name)
+                    .label(*label)
+                    .tooltip(*tooltip)
+                    .build(),
+            );
         }
-    }
+        group.set_active_name(Some(active));
+        group
+    };
 
-    // Click handlers sa proper toggle logikom - SIVA BOJA
-    for (button, criteria_str) in criteria_buttons {
-        let config_clone = config.clone();
-        let criteria_str = criteria_str.to_string();
-        let all_buttons = vec![
-            name_button.clone(),
-            progress_button.clone(),
-            added_date_button.clone(),
-            finished_date_button.clone(), // NOVA
-            size_button.clone(),
-            upload_ratio_button.clone(), // NOVA
-        ];
+    let (current_criteria, current_direction) = {
+        let c = config.borrow();
+        (c.sort_criteria.clone(), c.sort_direction.clone())
+    };
 
-        button.connect_clicked(move |clicked_button| {
-            println!("🔄 Sort criteria changed to: {}", criteria_str);
+    let criteria_group = make_group(
+        &[
+            ("name", "Name", "Sort by torrent name"),
+            ("progress", "Progress", "Sort by download progress (completed: by finished date)"),
+            ("added_date", "Added", "Sort by date added"),
+            ("finished_date", "Finished", "Sort by date finished"),
+            ("size", "Size", "Sort by size (wanted files only)"),
+            ("upload_ratio", "Ratio", "Sort by upload ratio"),
+        ],
+        &current_criteria,
+    );
+    let direction_group = make_group(
+        &[
+            ("asc", "↑ Ascending", "A → Z, Low → High, Oldest first"),
+            ("desc", "↓ Descending", "Z → A, High → Low, Newest first"),
+        ],
+        &current_direction,
+    );
 
-            // Update config
+    for (title, group, is_criteria) in [
+        ("Sort By", &criteria_group, true),
+        ("Direction", &direction_group, false),
+    ] {
+        let section = libadwaita::PreferencesGroup::new();
+        section.set_title(title);
+        section.add(group);
+        main_box.append(&section);
+
+        let config = config.clone();
+        group.connect_active_name_notify(move |group| {
+            let Some(value) = group.active_name() else { return };
             {
-                let mut config_mut = config_clone.borrow_mut();
-                config_mut.sort_criteria = criteria_str.clone();
+                let mut c = config.borrow_mut();
+                let field = if is_criteria { &mut c.sort_criteria } else { &mut c.sort_direction };
+                if *field == value.as_str() {
+                    return;
+                }
+                *field = value.to_string();
             }
-
-            // Save config
-            if let Err(e) = config_clone.borrow().save() {
+            println!("🔄 Sort {} → {}", if is_criteria { "criteria" } else { "direction" }, value);
+            if let Err(e) = config.borrow().save() {
                 println!("❌ Failed to save config: {}", e);
             }
-
-            // Update button styles - SIVA BOJA
-            for btn in &all_buttons {
-                btn.remove_css_class("sort-button-active");
-                btn.add_css_class("sort-button-inactive");
-            }
-            clicked_button.remove_css_class("sort-button-inactive");
-            clicked_button.add_css_class("sort-button-active");
-
-            // Trigger force refresh
             crate::ui::dialogs::torrent_properties::widgets::files::trigger_sort_refresh();
-
-            println!("✅ Sort criteria saved and applied");
         });
     }
-
-    // NOVI GRID LAYOUT: 3x2 - po dogovoru
-    let grid = gtk::Grid::new();
-    grid.set_column_spacing(24);
-    grid.set_row_spacing(8);
-    grid.set_hexpand(true);
-
-    // GRID LAYOUT (3x2):
-    // Red 1: Name | Progress
-    grid.attach(&name_button, 0, 0, 1, 1);
-    grid.attach(&progress_button, 1, 0, 1, 1);
-
-    // Red 2: Added Date | Finished Date
-    grid.attach(&added_date_button, 0, 1, 1, 1);
-    grid.attach(&finished_date_button, 1, 1, 1, 1);
-
-    // Red 3: Size | Upload Ratio
-    grid.attach(&size_button, 0, 2, 1, 1);
-    grid.attach(&upload_ratio_button, 1, 2, 1, 1);
-
-    criteria_container.append(&grid);
-    criteria_group.add(&criteria_container);
-    main_box.append(&criteria_group);
-
-    // Direction section - OSTAJE ISTO
-    let direction_group = libadwaita::PreferencesGroup::new();
-    direction_group.set_title("Direction");
-
-    let direction_container = gtk::Box::new(gtk::Orientation::Horizontal, 24);
-    direction_container.set_margin_start(12);
-    direction_container.set_margin_end(12);
-    direction_container.set_margin_top(8);
-    direction_container.set_margin_bottom(8);
-    direction_container.set_homogeneous(true);
-    direction_container.set_hexpand(true);
-
-    let asc_button = gtk::Button::with_label("↑ Ascending");
-    let desc_button = gtk::Button::with_label("↓ Descending");
-
-    // Set initial selection - SIVA BOJA
-    {
-        let config_borrow = config.borrow();
-        let current_direction = &config_borrow.sort_direction;
-
-        if current_direction == "asc" {
-            asc_button.add_css_class("sort-button-active");
-            desc_button.add_css_class("sort-button-inactive");
-        } else {
-            desc_button.add_css_class("sort-button-active");
-            asc_button.add_css_class("sort-button-inactive");
-        }
-    }
-
-    direction_container.append(&asc_button);
-    direction_container.append(&desc_button);
-    direction_group.add(&direction_container);
-    main_box.append(&direction_group);
-
-    // Direction button callbacks - SIVA BOJA
-    let config_clone = config.clone();
-    let asc_button_clone = asc_button.clone();
-    let desc_button_clone = desc_button.clone();
-    asc_button.connect_clicked(move |_| {
-        println!("🔄 Sort direction changed to: asc");
-
-        // Update config
-        {
-            let mut config_mut = config_clone.borrow_mut();
-            config_mut.sort_direction = "asc".to_string();
-        }
-
-        // Save config
-        if let Err(e) = config_clone.borrow().save() {
-            println!("❌ Failed to save config: {}", e);
-        }
-
-        // Update button styles - SIVA BOJA
-        asc_button_clone.remove_css_class("sort-button-inactive");
-        asc_button_clone.add_css_class("sort-button-active");
-        desc_button_clone.remove_css_class("sort-button-active");
-        desc_button_clone.add_css_class("sort-button-inactive");
-
-        // Trigger force refresh
-        crate::ui::dialogs::torrent_properties::widgets::files::trigger_sort_refresh();
-
-        println!("✅ Sort direction saved and applied");
-    });
-
-    let config_clone = config.clone();
-    let asc_button_clone = asc_button.clone();
-    let desc_button_clone = desc_button.clone();
-    desc_button.connect_clicked(move |_| {
-        println!("🔄 Sort direction changed to: desc");
-
-        // Update config
-        {
-            let mut config_mut = config_clone.borrow_mut();
-            config_mut.sort_direction = "desc".to_string();
-        }
-
-        // Save config
-        if let Err(e) = config_clone.borrow().save() {
-            println!("❌ Failed to save config: {}", e);
-        }
-
-        // Update button styles - SIVA BOJA
-        desc_button_clone.remove_css_class("sort-button-inactive");
-        desc_button_clone.add_css_class("sort-button-active");
-        asc_button_clone.remove_css_class("sort-button-active");
-        asc_button_clone.add_css_class("sort-button-inactive");
-
-        // Trigger force refresh
-        crate::ui::dialogs::torrent_properties::widgets::files::trigger_sort_refresh();
-
-        println!("✅ Sort direction saved and applied");
-    });
 
     main_box
 }
