@@ -359,9 +359,10 @@ stackswitcher button image {
     box-shadow: none;
     border-radius: 6px;
     font-weight: bold;
+    /* iste visine kao AdwToggleGroup u sort panelu: 34px - 2 × 3px padding grupe */
     min-height: 28px;
-    padding-left: 8px;
-    padding-right: 8px;
+    padding: 0 8px;
+    border: none;
     transition: background 200ms ease, box-shadow 200ms ease;
 }
 
