@@ -5,25 +5,25 @@ async fn auto_announce_after_removal(
 ) -> anyhow::Result<()> {
     let transmission_url = transmission_url.to_string();
 
-    std::thread::spawn(move || -> anyhow::Result<()> {
-        let rt = tokio::runtime::Runtime::new()?;
-        rt.block_on(async {
-            let mut client = get_transmission_client(&transmission_url)?;
+    // Na TOKIO_RUNTIME — čekanje (i pauza od 1 s) ne blokira GTK
+    crate::run_on_tokio(async move {
+        let mut client = get_transmission_client(&transmission_url)?;
 
-            // Kratka pauza da se Transmission "smiri"
-            tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
+        // Kratka pauza da se Transmission "smiri"
+        tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
 
-            // Pozovi reannounce
-            client.set_torrent_action(torrent_id, "torrent-reannounce").await?;
+        // Pozovi reannounce
+        client.set_torrent_action(torrent_id, "torrent-reannounce").await?;
 
-            // Update session ID
-            if let Some(session_id) = &client.session_id {
-                update_client_session_id(&transmission_url, session_id.clone());
-            }
+        // Update session ID
+        if let Some(session_id) = &client.session_id {
+            update_client_session_id(&transmission_url, session_id.clone());
+        }
 
-            Ok(())
-        })
-    }).join().map_err(|_| anyhow::anyhow!("Thread panicked"))?
+        Ok(())
+    })
+    .await
+    .unwrap_or_else(|| Err(anyhow::anyhow!("Tokio task failed")))
 }
 
 // NOVA FUNKCIJA: Remove tracker po ID-u (clean verzija)
@@ -34,22 +34,21 @@ async fn remove_tracker_by_id(
 ) -> anyhow::Result<()> {
     let transmission_url = transmission_url.to_string();
 
-    std::thread::spawn(move || -> anyhow::Result<()> {
-        let rt = tokio::runtime::Runtime::new()?;
-        rt.block_on(async {
-            let mut client = get_transmission_client(&transmission_url)?;
+    crate::run_on_tokio(async move {
+        let mut client = get_transmission_client(&transmission_url)?;
 
-            // Direktno ukloni tracker po ID-u
-            client.remove_tracker(torrent_id, tracker_id).await?;
+        // Direktno ukloni tracker po ID-u
+        client.remove_tracker(torrent_id, tracker_id).await?;
 
-            // Update session ID
-            if let Some(session_id) = &client.session_id {
-                update_client_session_id(&transmission_url, session_id.clone());
-            }
+        // Update session ID
+        if let Some(session_id) = &client.session_id {
+            update_client_session_id(&transmission_url, session_id.clone());
+        }
 
-            Ok(())
-        })
-    }).join().map_err(|_| anyhow::anyhow!("Thread panicked"))?
+        Ok(())
+    })
+    .await
+    .unwrap_or_else(|| Err(anyhow::anyhow!("Tokio task failed")))
 }// DIREKTAN REFRESH TRACKER LISTE - ID-BASED REMOVAL - ISPRAVKA BULK REMOVAL
 use gtk::prelude::*;
 use libadwaita::prelude::*;
@@ -493,28 +492,27 @@ async fn refresh_tracker_list_async(
     scroll_row: libadwaita::ActionRow,
     checkbox_manager: CheckboxManager
 ) {
-    // Dobij nove tracker podatke u background thread
+    // Dobij nove tracker podatke na TOKIO_RUNTIME (ne blokira GTK)
     let transmission_url_clone = transmission_url.clone();
-    let result = std::thread::spawn(move || -> anyhow::Result<crate::transmission::TorrentInfo> {
-        let rt = tokio::runtime::Runtime::new()?;
-        rt.block_on(async {
-            match get_transmission_client(&transmission_url_clone) {
-                Ok(mut client) => {
-                    match client.get_torrent_details(torrent_id).await {
-                        Ok(Some(detailed_torrent)) => {
-                            if let Some(session_id) = &client.session_id {
-                                update_client_session_id(&transmission_url_clone, session_id.clone());
-                            }
-                            Ok(detailed_torrent)
+    let result: anyhow::Result<crate::transmission::TorrentInfo> = crate::run_on_tokio(async move {
+        match get_transmission_client(&transmission_url_clone) {
+            Ok(mut client) => {
+                match client.get_torrent_details(torrent_id).await {
+                    Ok(Some(detailed_torrent)) => {
+                        if let Some(session_id) = &client.session_id {
+                            update_client_session_id(&transmission_url_clone, session_id.clone());
                         }
-                        Ok(None) => Err(anyhow::anyhow!("Torrent not found")),
-                        Err(e) => Err(e),
+                        Ok(detailed_torrent)
                     }
+                    Ok(None) => Err(anyhow::anyhow!("Torrent not found")),
+                    Err(e) => Err(e),
                 }
-                Err(e) => Err(e),
             }
-        })
-    }).join().unwrap_or_else(|_| Err(anyhow::anyhow!("Thread panicked")));
+            Err(e) => Err(e),
+        }
+    })
+    .await
+    .unwrap_or_else(|| Err(anyhow::anyhow!("Tokio task failed")));
 
     if let Ok(updated_torrent) = result {
         // Očisti postojeću listu
@@ -625,33 +623,32 @@ fn show_add_tracker_dialog(
                 gtk::glib::spawn_future_local(async move {
                     let transmission_url_for_refresh = transmission_url.clone();
 
-                    // Add tracker operation u background thread
-                    let result = std::thread::spawn(move || -> anyhow::Result<()> {
-                        let rt = tokio::runtime::Runtime::new()?;
-                        rt.block_on(async {
-                            match get_transmission_client(&transmission_url) {
-                                Ok(mut client) => {
-                                    match client.add_tracker(torrent_id, &announce_url).await {
-                                        Ok(_) => {
-                                            println!("✅ Successfully added tracker: {}", announce_url);
+                    // Add tracker na TOKIO_RUNTIME (ne blokira GTK)
+                    let result: anyhow::Result<()> = crate::run_on_tokio(async move {
+                        match get_transmission_client(&transmission_url) {
+                            Ok(mut client) => {
+                                match client.add_tracker(torrent_id, &announce_url).await {
+                                    Ok(_) => {
+                                        println!("✅ Successfully added tracker: {}", announce_url);
 
-                                            if let Err(e) = client.set_torrent_action(torrent_id, "torrent-reannounce").await {
-                                                eprintln!("Failed to auto-announce after adding tracker: {}", e);
-                                            }
-                                        }
-                                        Err(e) => {
-                                            eprintln!("❌ Failed to add tracker: {}", e);
+                                        if let Err(e) = client.set_torrent_action(torrent_id, "torrent-reannounce").await {
+                                            eprintln!("Failed to auto-announce after adding tracker: {}", e);
                                         }
                                     }
-                                    if let Some(session_id) = &client.session_id {
-                                        update_client_session_id(&transmission_url, session_id.clone());
+                                    Err(e) => {
+                                        eprintln!("❌ Failed to add tracker: {}", e);
                                     }
                                 }
-                                Err(e) => return Err(anyhow::anyhow!("Failed to create transmission client: {}", e)),
+                                if let Some(session_id) = &client.session_id {
+                                    update_client_session_id(&transmission_url, session_id.clone());
+                                }
                             }
-                            Ok(())
-                        })
-                    }).join().unwrap_or_else(|_| Err(anyhow::anyhow!("Thread panicked")));
+                            Err(e) => return Err(anyhow::anyhow!("Failed to create transmission client: {}", e)),
+                        }
+                        Ok(())
+                    })
+                    .await
+                    .unwrap_or_else(|| Err(anyhow::anyhow!("Tokio task failed")));
 
                     // DIREKTAN REFRESH TRACKER LISTE na glavnom thread-u
                     if result.is_ok() {

@@ -378,10 +378,9 @@ pub fn show_torrent_context_menu(
                             );
                         } else {
                             println!("✅ Set high priority for torrent {}", torrent_id);
-                            // Trigger immediate UI refresh
-                            gtk::glib::MainContext::default().spawn_local(async {
-                                super::trigger_immediate_refresh();
-                            });
+                            // Trigger immediate UI refresh (thread-safe: Mutex + mpsc).
+                            // NE MainContext::spawn_local — sa ovog threada panikuje.
+                            super::trigger_immediate_refresh();
                         }
                         if let Some(session_id) = &client.session_id {
                             update_client_session_id(&transmission_url, session_id.clone());
@@ -413,10 +412,9 @@ pub fn show_torrent_context_menu(
                             );
                         } else {
                             println!("✅ Set normal priority for torrent {}", torrent_id);
-                            // Trigger immediate UI refresh
-                            gtk::glib::MainContext::default().spawn_local(async {
-                                super::trigger_immediate_refresh();
-                            });
+                            // Trigger immediate UI refresh (thread-safe: Mutex + mpsc).
+                            // NE MainContext::spawn_local — sa ovog threada panikuje.
+                            super::trigger_immediate_refresh();
                         }
                         if let Some(session_id) = &client.session_id {
                             update_client_session_id(&transmission_url, session_id.clone());
@@ -448,10 +446,9 @@ pub fn show_torrent_context_menu(
                             );
                         } else {
                             println!("✅ Set low priority for torrent {}", torrent_id);
-                            // Trigger immediate UI refresh
-                            gtk::glib::MainContext::default().spawn_local(async {
-                                super::trigger_immediate_refresh();
-                            });
+                            // Trigger immediate UI refresh (thread-safe: Mutex + mpsc).
+                            // NE MainContext::spawn_local — sa ovog threada panikuje.
+                            super::trigger_immediate_refresh();
                         }
                         if let Some(session_id) = &client.session_id {
                             update_client_session_id(&transmission_url, session_id.clone());

@@ -345,6 +345,9 @@ impl TransmissionClient {
                     .await?;
 
                 let rpc_response: RpcResponse = response.json().await?;
+                if rpc_response.result != "success" {
+                    return Err(anyhow::anyhow!("RPC error: {}", rpc_response.result));
+                }
                 return Ok(rpc_response);
             }
         }
@@ -369,6 +372,13 @@ impl TransmissionClient {
         } else {
             Err(anyhow::anyhow!("No arguments in session-stats response"))
         }
+    }
+
+    /// session-set sa samo datim poljima (npr. `{"peer-port": 51413}`) — ostala
+    /// podešavanja daemona ostaju netaknuta
+    pub async fn session_set(&mut self, arguments: serde_json::Value) -> anyhow::Result<()> {
+        self.make_request("session-set", arguments).await?;
+        Ok(())
     }
 
     // NOVA METODA: Dobijanje session settings
@@ -419,160 +429,6 @@ impl TransmissionClient {
                 .unwrap_or(false))
         } else {
             Err(anyhow::anyhow!("No arguments in port-test response"))
-        }
-    }
-
-    // NOVA METODA: Postavljanje listening port-a
-    pub async fn set_peer_port(&mut self, port: u16, random: bool) -> anyhow::Result<()> {
-        let mut arguments = HashMap::new();
-        arguments.insert("peer-port", serde_json::Value::Number(port.into()));
-        arguments.insert("peer-port-random-on-start", serde_json::Value::Bool(random));
-
-        let response = self
-            .make_request("session-set", serde_json::to_value(arguments)?)
-            .await?;
-
-        if response.result == "success" {
-            println!(
-                "Successfully updated peer port: {} (random: {})",
-                port, random
-            );
-            Ok(())
-        } else {
-            Err(anyhow::anyhow!(
-                "Failed to set peer port: {}",
-                response.result
-            ))
-        }
-    }
-
-    // NOVA METODA: Postavljanje port forwarding
-    pub async fn set_port_forwarding(&mut self, enabled: bool) -> anyhow::Result<()> {
-        let mut arguments = HashMap::new();
-        arguments.insert("port-forwarding-enabled", serde_json::Value::Bool(enabled));
-
-        let response = self
-            .make_request("session-set", serde_json::to_value(arguments)?)
-            .await?;
-
-        if response.result == "success" {
-            println!("Successfully updated port forwarding: {}", enabled);
-            Ok(())
-        } else {
-            Err(anyhow::anyhow!(
-                "Failed to set port forwarding: {}",
-                response.result
-            ))
-        }
-    }
-
-    // NOVA METODA: Postavljanje peer limits
-    pub async fn set_peer_limits(&mut self, per_torrent: u32, global: u32) -> anyhow::Result<()> {
-        let mut arguments = HashMap::new();
-        arguments.insert(
-            "peer-limit-per-torrent",
-            serde_json::Value::Number(per_torrent.into()),
-        );
-        arguments.insert(
-            "peer-limit-global",
-            serde_json::Value::Number(global.into()),
-        );
-
-        let response = self
-            .make_request("session-set", serde_json::to_value(arguments)?)
-            .await?;
-
-        if response.result == "success" {
-            println!(
-                "Successfully updated peer limits: per-torrent={}, global={}",
-                per_torrent, global
-            );
-            Ok(())
-        } else {
-            Err(anyhow::anyhow!(
-                "Failed to set peer limits: {}",
-                response.result
-            ))
-        }
-    }
-
-    // NOVA METODA: Postavljanje encryption mode
-    pub async fn set_encryption(&mut self, mode: &str) -> anyhow::Result<()> {
-        let mut arguments = HashMap::new();
-        arguments.insert("encryption", serde_json::Value::String(mode.to_string()));
-
-        let response = self
-            .make_request("session-set", serde_json::to_value(arguments)?)
-            .await?;
-
-        if response.result == "success" {
-            println!("Successfully updated encryption mode: {}", mode);
-            Ok(())
-        } else {
-            Err(anyhow::anyhow!(
-                "Failed to set encryption: {}",
-                response.result
-            ))
-        }
-    }
-
-    // NOVA METODA: Postavljanje DHT
-    pub async fn set_dht(&mut self, enabled: bool) -> anyhow::Result<()> {
-        let mut arguments = HashMap::new();
-        arguments.insert("dht-enabled", serde_json::Value::Bool(enabled));
-
-        let response = self
-            .make_request("session-set", serde_json::to_value(arguments)?)
-            .await?;
-
-        if response.result == "success" {
-            println!("Successfully updated DHT: {}", enabled);
-            Ok(())
-        } else {
-            Err(anyhow::anyhow!("Failed to set DHT: {}", response.result))
-        }
-    }
-
-    pub async fn set_pex(&mut self, enabled: bool) -> anyhow::Result<()> {
-        let mut arguments = HashMap::new();
-        arguments.insert("pex-enabled", serde_json::Value::Bool(enabled));
-
-        let response = self
-            .make_request("session-set", serde_json::to_value(arguments)?)
-            .await?;
-
-        if response.result == "success" {
-            println!("Successfully updated PEX: {}", enabled);
-            Ok(())
-        } else {
-            Err(anyhow::anyhow!("Failed to set PEX: {}", response.result))
-        }
-    }
-
-    // NOVA METODA: Postavljanje download queue
-    pub async fn set_download_queue(&mut self, enabled: bool, size: u32) -> anyhow::Result<()> {
-        let mut arguments = HashMap::new();
-        arguments.insert("download-queue-enabled", serde_json::Value::Bool(enabled));
-        arguments.insert(
-            "download-queue-size",
-            serde_json::Value::Number(size.into()),
-        );
-
-        let response = self
-            .make_request("session-set", serde_json::to_value(arguments)?)
-            .await?;
-
-        if response.result == "success" {
-            println!(
-                "✅ Updated download queue: enabled={}, size={}",
-                enabled, size
-            );
-            Ok(())
-        } else {
-            Err(anyhow::anyhow!(
-                "Failed to set download queue: {}",
-                response.result
-            ))
         }
     }
 
@@ -960,32 +816,6 @@ impl TransmissionClient {
         } else {
             Err(anyhow::anyhow!(
                 "Failed to set speed limits: {}",
-                response.result
-            ))
-        }
-    }
-
-    // NOVA METODA: Postavljanje default download direktorijuma
-    pub async fn set_download_directory(&mut self, download_dir: &str) -> anyhow::Result<()> {
-        let mut arguments = HashMap::new();
-        arguments.insert(
-            "download-dir",
-            serde_json::Value::String(download_dir.to_string()),
-        );
-
-        let response = self
-            .make_request("session-set", serde_json::to_value(arguments)?)
-            .await?;
-
-        if response.result == "success" {
-            println!(
-                "Successfully updated download directory to: {}",
-                download_dir
-            );
-            Ok(())
-        } else {
-            Err(anyhow::anyhow!(
-                "Failed to set download directory: {}",
                 response.result
             ))
         }

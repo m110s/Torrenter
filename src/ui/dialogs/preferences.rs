@@ -8,6 +8,52 @@ use crate::{
     apply_speed_limits_to_transmission, get_transmission_client, update_client_session_id,
 };
 
+/// Pošalji daemonu session-set sa SAMO datim poljima (na TOKIO_RUNTIME, ne blokira GTK).
+/// Ranije su setter-i slali i polja koja se ne menjaju (fiksne vrednosti), pa je npr.
+/// promena "Maximum Peers per Torrent" resetovala globalni limit na 200.
+fn session_set(what: &'static str, arguments: serde_json::Value) {
+    let url = crate::config::transmission_url();
+    crate::TOKIO_RUNTIME.spawn(async move {
+        match get_transmission_client(&url) {
+            Ok(mut client) => {
+                match client.session_set(arguments.clone()).await {
+                    Ok(()) => println!("✅ Updated {}: {}", what, arguments),
+                    Err(e) => eprintln!("❌ Failed to update {}: {}", what, e),
+                }
+                if let Some(session_id) = &client.session_id {
+                    update_client_session_id(&url, session_id.clone());
+                }
+            }
+            Err(e) => eprintln!("❌ Failed to create transmission client: {}", e),
+        }
+    });
+}
+
+/// Debounce za EntryRow: akcija tek 500 ms posle poslednjeg kucanja. Bez ovoga svaki
+/// taster šalje RPC (port "51413" → 5, 51, 514, …), a paralelni zahtevi mogu da stignu
+/// obrnutim redom pa daemon završi sa međuvrednošću.
+type Debounce = Rc<RefCell<Option<gtk::glib::SourceId>>>;
+
+fn debounce(pending: &Debounce, action: impl FnOnce() + 'static) {
+    if let Some(id) = pending.borrow_mut().take() {
+        id.remove();
+    }
+    let pending_inner = pending.clone();
+    let id = gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
+        // Izvor je upravo okinut — ukloni ga iz stanja da ga sledeći poziv ne remove()-uje
+        pending_inner.borrow_mut().take();
+        action();
+    });
+    *pending.borrow_mut() = Some(id);
+}
+
+/// Otkaži zakazanu akciju (npr. korisnik je nastavio da kuca i vrednost više nije ispravna)
+fn cancel_debounce(pending: &Debounce) {
+    if let Some(id) = pending.borrow_mut().take() {
+        id.remove();
+    }
+}
+
 // Funkcija za dobijanje free space
 fn get_free_space(path: &str) -> i64 {
     use std::ffi::CString;
@@ -303,19 +349,23 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
             let test_row = test_row.clone();
 
             gtk::glib::spawn_future_local(async move {
-                let result = std::thread::spawn(move || -> anyhow::Result<bool> {
-                    let rt = tokio::runtime::Runtime::new()?;
-                    rt.block_on(async {
-                        let mut client = get_transmission_client(&transmission_url)?;
-                        let result = client.test_connection().await;
-                        if let Some(session_id) = &client.session_id {
-                            update_client_session_id(&transmission_url, session_id.clone());
-                        }
-                        result
-                    })
+                // Na TOKIO_RUNTIME sa timeout-om — GTK ostaje responzivan, a daemon
+                // koji visi ne ostavlja dugme zauvek na "Testing..."
+                let result = crate::run_on_tokio(async move {
+                    let mut client = get_transmission_client(&transmission_url)?;
+                    let result = tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        client.test_connection(),
+                    )
+                    .await
+                    .unwrap_or(Ok(false));
+                    if let Some(session_id) = &client.session_id {
+                        update_client_session_id(&transmission_url, session_id.clone());
+                    }
+                    result
                 })
-                .join()
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("Thread panicked")));
+                .await
+                .unwrap_or_else(|| Err(anyhow::anyhow!("Tokio task failed")));
 
                 button.set_sensitive(true);
                 button.set_label("Test");
@@ -360,24 +410,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
         move |switch| {
             let enabled = switch.is_active();
             config.borrow_mut().dht_enabled = enabled;
-
-            let transmission_url = config.borrow().transmission_url.clone();
-            std::thread::spawn(move || {
-                if let Ok(rt) = tokio::runtime::Runtime::new() {
-                    rt.block_on(async {
-                        if let Ok(mut client) = get_transmission_client(&transmission_url) {
-                            if let Err(e) = client.set_dht(enabled).await {
-                                eprintln!("Failed to update DHT setting: {}", e);
-                            } else {
-                                println!("✅ Updated DHT setting: {}", enabled);
-                            }
-                            if let Some(session_id) = &client.session_id {
-                                update_client_session_id(&transmission_url, session_id.clone());
-                            }
-                        }
-                    });
-                }
-            });
+            session_set("DHT", serde_json::json!({ "dht-enabled": enabled }));
         }
     });
 
@@ -398,24 +431,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
         move |switch| {
             let enabled = switch.is_active();
             config.borrow_mut().pex_enabled = enabled;
-
-            let transmission_url = config.borrow().transmission_url.clone();
-            std::thread::spawn(move || {
-                if let Ok(rt) = tokio::runtime::Runtime::new() {
-                    rt.block_on(async {
-                        if let Ok(mut client) = get_transmission_client(&transmission_url) {
-                            if let Err(e) = client.set_pex(enabled).await {
-                                eprintln!("Failed to update PEX setting: {}", e);
-                            } else {
-                                println!("✅ Updated PEX setting: {}", enabled);
-                            }
-                            if let Some(session_id) = &client.session_id {
-                                update_client_session_id(&transmission_url, session_id.clone());
-                            }
-                        }
-                    });
-                }
-            });
+            session_set("PEX", serde_json::json!({ "pex-enabled": enabled }));
         }
     });
 
@@ -486,24 +502,11 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
                             eprintln!("Failed to save config after directory change: {}", e);
                         }
 
-                        let transmission_url = config.borrow().transmission_url.clone();
                         let new_path_str = new_path.to_string_lossy().to_string();
-                        std::thread::spawn(move || {
-                            if let Ok(rt) = tokio::runtime::Runtime::new() {
-                                rt.block_on(async {
-                                    if let Ok(mut client) = get_transmission_client(&transmission_url) {
-                                        if let Err(e) = client.set_download_directory(&new_path_str).await {
-                                            eprintln!("Failed to update transmission download directory: {}", e);
-                                        } else {
-                                            println!("✅ Updated transmission download directory to: {}", new_path_str);
-                                        }
-                                        if let Some(session_id) = &client.session_id {
-                                            update_client_session_id(&transmission_url, session_id.clone());
-                                        }
-                                    }
-                                });
-                            }
-                        });
+                        session_set(
+                            "download directory",
+                            serde_json::json!({ "download-dir": new_path_str }),
+                        );
                     }
                 }
             });
@@ -601,39 +604,12 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     speed_group.add(&ul_speed_row);
     downloading_page.add(&speed_group);
 
-    // ===== QUEUE SETTINGS =====
-    // Load queue settings from Transmission daemon
-    let transmission_url_queue = config.borrow().transmission_url.clone();
-
-    let mut download_queue_enabled = true;
-    let mut download_queue_size = 5u32;
-
-    // Load current queue settings
-    let queue_result = std::thread::spawn(
-        move || -> anyhow::Result<crate::transmission::SessionSettings> {
-            let rt = tokio::runtime::Runtime::new()?;
-            rt.block_on(async {
-                let mut client = get_transmission_client(&transmission_url_queue)?;
-                let result = client.get_session_settings().await;
-                if let Some(session_id) = &client.session_id {
-                    update_client_session_id(&transmission_url_queue, session_id.clone());
-                }
-                result
-            })
-        },
-    )
-    .join();
-
-    if let Ok(Ok(queue_settings)) = queue_result {
-        download_queue_enabled = queue_settings.download_queue_enabled;
-        download_queue_size = queue_settings.download_queue_size;
-        println!(
-            "✅ Loaded queue settings: enabled={}, size={}",
-            download_queue_enabled, download_queue_size
-        );
-    } else {
-        println!("⚠️ Using default queue settings");
-    }
+    // ===== QUEUE & NETWORK SETTINGS (iz daemona) =====
+    // Vrednosti stižu async (session-get na TOKIO_RUNTIME) — dijalog se otvara odmah,
+    // umesto da GTK čeka dva sinhrona session-get-a (ranije: `.join()`, bez timeout-a).
+    // Dok vrednosti ne stignu grupe su neaktivne, a `loading` sprečava da programsko
+    // postavljanje vrednosti pošalje RPC nazad daemonu.
+    let loading = Rc::new(std::cell::Cell::new(true));
 
     // Queue Management Group
     let queue_group = libadwaita::PreferencesGroup::new();
@@ -641,85 +617,63 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     queue_group.set_description(Some(
         "Control how many torrents can download simultaneously",
     ));
+    queue_group.set_sensitive(false);
 
     // Download Queue Switch
     let dl_queue_switch_row = libadwaita::SwitchRow::builder()
         .title("Limit Active Downloads")
         .subtitle("Automatically queue downloads when limit is reached")
-        .active(download_queue_enabled)
         .build();
-
-    let transmission_url_dlq = config.borrow().transmission_url.clone();
-    dl_queue_switch_row.connect_active_notify(move |switch| {
-        let enabled = switch.is_active();
-        println!("Download queue enabled: {}", enabled);
-
-        let transmission_url = transmission_url_dlq.clone();
-        std::thread::spawn(move || {
-            if let Ok(rt) = tokio::runtime::Runtime::new() {
-                rt.block_on(async {
-                    if let Ok(mut client) = get_transmission_client(&transmission_url) {
-                        if let Err(e) = client.set_download_queue(enabled, 5).await {
-                            eprintln!("Failed to update download queue: {}", e);
-                        } else {
-                            println!("✅ Updated download queue enabled: {}", enabled);
-                        }
-                        if let Some(session_id) = &client.session_id {
-                            update_client_session_id(&transmission_url, session_id.clone());
-                        }
-                    }
-                });
-            }
-        });
-    });
 
     // Download Queue Size Entry
     let dl_queue_size_row = libadwaita::EntryRow::builder()
         .title("Maximum Active Downloads")
-        .text(&download_queue_size.to_string())
-        .sensitive(download_queue_enabled)
         .build();
 
-    // Connect switch to entry row sensitivity
-    let dl_queue_size_row_clone = dl_queue_size_row.clone();
-    dl_queue_switch_row.connect_active_notify(move |switch| {
-        dl_queue_size_row_clone.set_sensitive(switch.is_active());
-    });
-
-    let transmission_url_dlqs = config.borrow().transmission_url.clone();
-    dl_queue_size_row.connect_changed(move |entry| {
-        let text = entry.text();
-        if let Ok(value) = text.parse::<u32>() {
-            if value >= 1 && value <= 20 {
-                println!("Download queue size: {}", value);
-                entry.remove_css_class("error");
-
-                let transmission_url = transmission_url_dlqs.clone();
-                std::thread::spawn(move || {
-                    if let Ok(rt) = tokio::runtime::Runtime::new() {
-                        rt.block_on(async {
-                            if let Ok(mut client) = get_transmission_client(&transmission_url) {
-                                if let Err(e) = client.set_download_queue(true, value).await {
-                                    eprintln!("Failed to update download queue size: {}", e);
-                                } else {
-                                    println!("✅ Updated download queue size: {}", value);
-                                }
-                                if let Some(session_id) = &client.session_id {
-                                    update_client_session_id(&transmission_url, session_id.clone());
-                                }
-                            }
-                        });
-                    }
-                });
-            } else {
-                entry.add_css_class("error");
+    dl_queue_switch_row.connect_active_notify({
+        let loading = loading.clone();
+        let dl_queue_size_row = dl_queue_size_row.clone();
+        move |switch| {
+            let enabled = switch.is_active();
+            dl_queue_size_row.set_sensitive(enabled);
+            if loading.get() {
+                return;
             }
-        } else if !text.is_empty() {
-            entry.add_css_class("error");
+            // Samo enabled — veličina reda ostaje kakva jeste (ranije se resetovala na 5)
+            session_set(
+                "download queue",
+                serde_json::json!({ "download-queue-enabled": enabled }),
+            );
         }
     });
 
-    // Add widgets to group and group to page
+    dl_queue_size_row.connect_changed({
+        let loading = loading.clone();
+        let pending: Debounce = Default::default();
+        move |entry| {
+            let text = entry.text();
+            match text.parse::<u32>() {
+                Ok(value) if (1..=20).contains(&value) => {
+                    entry.remove_css_class("error");
+                    if !loading.get() {
+                        debounce(&pending, move || {
+                            session_set(
+                                "download queue size",
+                                serde_json::json!({ "download-queue-size": value }),
+                            )
+                        });
+                    }
+                }
+                _ => {
+                    cancel_debounce(&pending);
+                    if !text.is_empty() {
+                        entry.add_css_class("error");
+                    }
+                }
+            }
+        }
+    });
+
     queue_group.add(&dl_queue_switch_row);
     queue_group.add(&dl_queue_size_row);
     downloading_page.add(&queue_group);
@@ -727,51 +681,16 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     dialog.add(&general_page);
     dialog.add(&downloading_page);
 
-    // Network Page - ISPRAVLJEN REDOSLED
+    // Network Page
     let network_page = libadwaita::PreferencesPage::new();
     network_page.set_title("Network");
     network_page.set_icon_name(Some("network-wired-symbolic"));
 
-    let transmission_url = config.borrow().transmission_url.clone();
-
-    let mut session_port = 51413u16;
-    let mut session_random_port = false;
-    let mut session_port_forwarding = false;
-    let mut session_peers_per_torrent = 50u32;
-    let mut session_peers_global = 200u32;
-    let mut session_encryption = "preferred".to_string();
-
-    let result = std::thread::spawn(
-        move || -> anyhow::Result<crate::transmission::SessionSettings> {
-            let rt = tokio::runtime::Runtime::new()?;
-            rt.block_on(async {
-                let mut client = get_transmission_client(&transmission_url)?;
-                let result = client.get_session_settings().await;
-                if let Some(session_id) = &client.session_id {
-                    update_client_session_id(&transmission_url, session_id.clone());
-                }
-                result
-            })
-        },
-    )
-    .join();
-
-    if let Ok(Ok(settings)) = result {
-        session_port = settings.peer_port;
-        session_random_port = settings.peer_port_random;
-        session_port_forwarding = settings.port_forwarding_enabled;
-        session_peers_per_torrent = settings.peer_limit_per_torrent;
-        session_peers_global = settings.peer_limit_global;
-        session_encryption = settings.encryption;
-        println!("✅ Loaded session settings from daemon");
-    } else {
-        println!("⚠️ Using default session settings");
-    }
-
-    // 1. Connection Encryption Group (PRVI)
+    // 1. Connection Encryption Group
     let encryption_group = libadwaita::PreferencesGroup::new();
     encryption_group.set_title("Connection Encryption");
     encryption_group.set_description(Some("BitTorrent Protocol Encryption for improved privacy"));
+    encryption_group.set_sensitive(false);
 
     let encryption_row = libadwaita::ComboRow::builder()
         .title("Encryption Mode")
@@ -780,137 +699,94 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     let encryption_model = gtk::StringList::new(&["Prefer", "Require", "Tolerate"]);
     encryption_row.set_model(Some(&encryption_model));
 
-    let initial_selection = match session_encryption.as_str() {
-        "required" => 1,
-        "tolerated" => 2,
-        _ => 0,
-    };
-    encryption_row.set_selected(initial_selection);
-
-    encryption_row.connect_selected_notify(move |combo| {
-        let selected = combo.selected();
-        let mode = match selected {
-            0 => "preferred",
-            1 => "required",
-            2 => "tolerated",
-            _ => "preferred",
-        };
-        println!("Encryption mode: {}", mode);
-
-        let transmission_url = crate::config::transmission_url();
-        let mode_str = mode.to_string();
-        std::thread::spawn(move || {
-            if let Ok(rt) = tokio::runtime::Runtime::new() {
-                rt.block_on(async {
-                    if let Ok(mut client) = get_transmission_client(&transmission_url) {
-                        if let Err(e) = client.set_encryption(&mode_str).await {
-                            eprintln!("Failed to update encryption mode: {}", e);
-                        } else {
-                            println!("✅ Updated encryption mode: {}", mode_str);
-                        }
-                        if let Some(session_id) = &client.session_id {
-                            update_client_session_id(&transmission_url, session_id.clone());
-                        }
-                    }
-                });
+    encryption_row.connect_selected_notify({
+        let loading = loading.clone();
+        move |combo| {
+            if loading.get() {
+                return;
             }
-        });
+            let mode = match combo.selected() {
+                1 => "required",
+                2 => "tolerated",
+                _ => "preferred",
+            };
+            session_set("encryption mode", serde_json::json!({ "encryption": mode }));
+        }
     });
 
     encryption_group.add(&encryption_row);
     network_page.add(&encryption_group);
 
-    // 2. Listening Port Group (DRUGI)
+    // 2. Listening Port Group
     let port_group = libadwaita::PreferencesGroup::new();
     port_group.set_title("Listening Port");
     port_group.set_description(Some("Port used for incoming peer connections"));
+    port_group.set_sensitive(false);
 
     let port_row = libadwaita::EntryRow::builder()
         .title("Port")
-        .text(&session_port.to_string())
         .build();
 
-    port_row.connect_changed(move |entry| {
-        let port_text = entry.text();
-        if let Ok(port) = port_text.parse::<u16>() {
-            println!("Port changed to: {}", port);
-
-            let transmission_url = crate::config::transmission_url();
-            std::thread::spawn(move || {
-                if let Ok(rt) = tokio::runtime::Runtime::new() {
-                    rt.block_on(async {
-                        if let Ok(mut client) = get_transmission_client(&transmission_url) {
-                            if let Err(e) = client.set_peer_port(port, false).await {
-                                eprintln!("Failed to update peer port: {}", e);
-                            } else {
-                                println!("✅ Updated peer port: {}", port);
-                            }
-                            if let Some(session_id) = &client.session_id {
-                                update_client_session_id(&transmission_url, session_id.clone());
-                            }
-                        }
-                    });
+    port_row.connect_changed({
+        let loading = loading.clone();
+        let pending: Debounce = Default::default();
+        move |entry| {
+            let text = entry.text();
+            match text.parse::<u16>() {
+                Ok(port) if port >= 1 => {
+                    entry.remove_css_class("error");
+                    if !loading.get() {
+                        // Samo port — "Random Port" ostaje kakav jeste (ranije se gasio)
+                        debounce(&pending, move || {
+                            session_set("peer port", serde_json::json!({ "peer-port": port }))
+                        });
+                    }
                 }
-            });
+                _ => {
+                    cancel_debounce(&pending);
+                    if !text.is_empty() {
+                        entry.add_css_class("error");
+                    }
+                }
+            }
         }
     });
 
     let random_port_row = libadwaita::SwitchRow::builder()
         .title("Random Port")
         .subtitle("Select a random port on each session startup")
-        .active(session_random_port)
         .build();
 
-    random_port_row.connect_active_notify(move |switch| {
-        let enabled = switch.is_active();
-        println!("Random port: {}", enabled);
-
-        let transmission_url = crate::config::transmission_url();
-        std::thread::spawn(move || {
-            if let Ok(rt) = tokio::runtime::Runtime::new() {
-                rt.block_on(async {
-                    if let Ok(mut client) = get_transmission_client(&transmission_url) {
-                        if let Err(e) = client.set_peer_port(51413, enabled).await {
-                            eprintln!("Failed to update random port setting: {}", e);
-                        } else {
-                            println!("✅ Updated random port setting: {}", enabled);
-                        }
-                        if let Some(session_id) = &client.session_id {
-                            update_client_session_id(&transmission_url, session_id.clone());
-                        }
-                    }
-                });
+    random_port_row.connect_active_notify({
+        let loading = loading.clone();
+        move |switch| {
+            if loading.get() {
+                return;
             }
-        });
+            // Samo random flag — port ostaje kakav jeste (ranije se resetovao na 51413)
+            session_set(
+                "random port",
+                serde_json::json!({ "peer-port-random-on-start": switch.is_active() }),
+            );
+        }
     });
 
     let port_forwarding_row = libadwaita::SwitchRow::builder()
         .title("Port Forwarding")
         .subtitle("Try using UPnP/NAT-PMP for automatic port forwarding")
-        .active(session_port_forwarding)
         .build();
 
-    port_forwarding_row.connect_active_notify(move |switch| {
-        let enabled = switch.is_active();
-        println!("Port forwarding: {}", enabled);
-
-        let transmission_url = crate::config::transmission_url();
-        std::thread::spawn(move || {
-            if let Ok(rt) = tokio::runtime::Runtime::new() {
-                rt.block_on(async {
-                    if let Ok(mut client) = get_transmission_client(&transmission_url) {
-                        if let Err(e) = client.set_port_forwarding(enabled).await {
-                            eprintln!("Failed to update port forwarding: {}", e);
-                        } else {
-                            println!("✅ Updated port forwarding: {}", enabled);
-                        }
-                        if let Some(session_id) = &client.session_id {
-                            update_client_session_id(&transmission_url, session_id.clone());
-                        }
-                    }
-                });
+    port_forwarding_row.connect_active_notify({
+        let loading = loading.clone();
+        move |switch| {
+            if loading.get() {
+                return;
             }
-        });
+            session_set(
+                "port forwarding",
+                serde_json::json!({ "port-forwarding-enabled": switch.is_active() }),
+            );
+        }
     });
 
     port_group.add(&port_row);
@@ -918,76 +794,122 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     port_group.add(&port_forwarding_row);
     network_page.add(&port_group);
 
-    // 3. Peer Limits Group (TREĆI)
+    // 3. Peer Limits Group
     let peer_group = libadwaita::PreferencesGroup::new();
     peer_group.set_title("Peer Limits");
     peer_group.set_description(Some("Control maximum number of peer connections"));
+    peer_group.set_sensitive(false);
 
     let max_peers_torrent_row = libadwaita::EntryRow::builder()
         .title("Maximum Peers per Torrent")
-        .text(&session_peers_per_torrent.to_string())
         .build();
-
-    max_peers_torrent_row.connect_changed(move |entry| {
-        let text = entry.text();
-        if let Ok(value) = text.parse::<u32>() {
-            println!("Max peers per torrent: {}", value);
-
-            let transmission_url = crate::config::transmission_url();
-            std::thread::spawn(move || {
-                if let Ok(rt) = tokio::runtime::Runtime::new() {
-                    rt.block_on(async {
-                        if let Ok(mut client) = get_transmission_client(&transmission_url) {
-                            if let Err(e) = client.set_peer_limits(value, 200).await {
-                                eprintln!("Failed to update peer limits: {}", e);
-                            } else {
-                                println!("✅ Updated max peers per torrent: {}", value);
-                            }
-                            if let Some(session_id) = &client.session_id {
-                                update_client_session_id(&transmission_url, session_id.clone());
-                            }
-                        }
-                    });
-                }
-            });
-        }
-    });
 
     let max_peers_overall_row = libadwaita::EntryRow::builder()
         .title("Maximum Peers Overall")
-        .text(&session_peers_global.to_string())
         .build();
 
-    max_peers_overall_row.connect_changed(move |entry| {
-        let text = entry.text();
-        if let Ok(value) = text.parse::<u32>() {
-            println!("Max peers overall: {}", value);
-
-            let transmission_url = crate::config::transmission_url();
-            std::thread::spawn(move || {
-                if let Ok(rt) = tokio::runtime::Runtime::new() {
-                    rt.block_on(async {
-                        if let Ok(mut client) = get_transmission_client(&transmission_url) {
-                            if let Err(e) = client.set_peer_limits(50, value).await {
-                                eprintln!("Failed to update global peer limit: {}", e);
-                            } else {
-                                println!("✅ Updated max peers overall: {}", value);
-                            }
-                            if let Some(session_id) = &client.session_id {
-                                update_client_session_id(&transmission_url, session_id.clone());
-                            }
-                        }
-                    });
+    // Svaki red šalje SAMO svoje polje (ranije je drugi limit resetovan na 50/200)
+    for (row, field, what) in [
+        (&max_peers_torrent_row, "peer-limit-per-torrent", "max peers per torrent"),
+        (&max_peers_overall_row, "peer-limit-global", "max peers overall"),
+    ] {
+        let loading = loading.clone();
+        let pending: Debounce = Default::default();
+        row.connect_changed(move |entry| {
+            let text = entry.text();
+            match text.parse::<u32>() {
+                Ok(value) if value >= 1 => {
+                    entry.remove_css_class("error");
+                    if !loading.get() {
+                        debounce(&pending, move || {
+                            session_set(what, serde_json::json!({ field: value }))
+                        });
+                    }
                 }
-            });
-        }
-    });
+                _ => {
+                    cancel_debounce(&pending);
+                    if !text.is_empty() {
+                        entry.add_css_class("error");
+                    }
+                }
+            }
+        });
+    }
 
     peer_group.add(&max_peers_torrent_row);
     peer_group.add(&max_peers_overall_row);
     network_page.add(&peer_group);
 
     dialog.add(&network_page);
+
+    // Jedan session-get za Queue + Network (ranije dva sinhrona)
+    {
+        let url = crate::config::transmission_url();
+        let loading = loading.clone();
+        let groups = [
+            queue_group.clone(),
+            encryption_group.clone(),
+            port_group.clone(),
+            peer_group.clone(),
+        ];
+        let dl_queue_switch_row = dl_queue_switch_row.clone();
+        let dl_queue_size_row = dl_queue_size_row.clone();
+        let encryption_row = encryption_row.clone();
+        let port_row = port_row.clone();
+        let random_port_row = random_port_row.clone();
+        let port_forwarding_row = port_forwarding_row.clone();
+        let max_peers_torrent_row = max_peers_torrent_row.clone();
+        let max_peers_overall_row = max_peers_overall_row.clone();
+
+        gtk::glib::spawn_future_local(async move {
+            let result = crate::run_on_tokio(async move {
+                let mut client = get_transmission_client(&url)?;
+                let result = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    client.get_session_settings(),
+                )
+                .await
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("Transmission did not respond within 5 s")));
+                if let Some(session_id) = &client.session_id {
+                    update_client_session_id(&url, session_id.clone());
+                }
+                result
+            })
+            .await
+            .unwrap_or_else(|| Err(anyhow::anyhow!("Tokio task failed")));
+
+            match result {
+                Ok(settings) => {
+                    dl_queue_switch_row.set_active(settings.download_queue_enabled);
+                    dl_queue_size_row.set_text(&settings.download_queue_size.to_string());
+                    dl_queue_size_row.set_sensitive(settings.download_queue_enabled);
+                    encryption_row.set_selected(match settings.encryption.as_str() {
+                        "required" => 1,
+                        "tolerated" => 2,
+                        _ => 0,
+                    });
+                    port_row.set_text(&settings.peer_port.to_string());
+                    random_port_row.set_active(settings.peer_port_random);
+                    port_forwarding_row.set_active(settings.port_forwarding_enabled);
+                    max_peers_torrent_row.set_text(&settings.peer_limit_per_torrent.to_string());
+                    max_peers_overall_row.set_text(&settings.peer_limit_global.to_string());
+
+                    loading.set(false);
+                    for group in &groups {
+                        group.set_sensitive(true);
+                    }
+                    println!("✅ Loaded session settings from daemon");
+                }
+                Err(e) => {
+                    // Bez veze sa daemonom izmene ionako ne bi prošle — grupe ostaju neaktivne
+                    eprintln!("⚠️ Could not load session settings: {}", e);
+                    for group in &groups {
+                        group.set_description(Some("Not available — Transmission is not connected"));
+                    }
+                }
+            }
+        });
+    }
 
     let config_clone = config.clone();
     dialog.connect_closed(move |_| {
