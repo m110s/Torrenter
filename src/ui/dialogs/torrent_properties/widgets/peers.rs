@@ -144,22 +144,24 @@ fn create_peers_page_internal(
     ));
 
     // Create peer list sa widget reference čuvanjem
-    let mut peer_rows = Vec::new();
-    let mut peer_progress_bars = Vec::new();
+    let peer_rows = Vec::new();
+    let peer_progress_bars = Vec::new();
     let peer_list_container = gtk::ListBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .build();
     peer_list_container.add_css_class("boxed-list");
 
-    // Create peer list
+    // Create peer list — tek kad se Peers tab prvi put prikaže (map). Pri otvaranju
+    // dijaloga vidi se Information tab, a 50 redova košta ~9 ms baš u trenutku otvaranja.
+    // Kasnije listu pravi refresh (update_peers_widgets), pa je ovde dovoljan prazan check.
     if connected_peers > 0 {
-        if let Some(peers_array) = &torrent.peers {
-            create_real_peer_list_with_references(
-                &peer_list_container,
-                peers_array,
-                &mut peer_rows,
-                &mut peer_progress_bars,
-            );
+        if let Some(peers_array) = torrent.peers.clone() {
+            peer_list_container.connect_map(move |list| {
+                if list.first_child().is_none() {
+                    let (mut rows, mut bars) = (Vec::new(), Vec::new());
+                    create_real_peer_list_with_references(list, &peers_array, &mut rows, &mut bars);
+                }
+            });
         }
     } else {
         let no_peers_row = libadwaita::ActionRow::builder()

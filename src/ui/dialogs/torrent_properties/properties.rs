@@ -128,19 +128,23 @@ pub fn show_torrent_properties(
         crate::ui::torrent_list::types::set_properties_open(false);
     });
 
+    // Meri samo vidljivi tab (vidi measure_only_visible_page) — mora pre present()
+    if let Some(content) = AdwDialogExt::child(&dialog) {
+        if !measure_only_visible_page(&content) {
+            eprintln!("⚠️ Properties: AdwViewStack not found, all tabs will be measured");
+        }
+    }
+
     // Prikaži odmah — nema čekanja
     dialog.present(Some(window));
 
-    let torrent_id = torrent.id;
-    let transmission_url = transmission_url.to_string();
-    let dialog_weak = dialog.downgrade();
-    let window_weak = window.downgrade();
-
-    initial_load_and_setup_refresh(
-        dialog_weak.clone(),
-        window_weak,
-        torrent_id,
-        transmission_url.clone(),
+    // Podaci su sveži (open_torrent_properties ih je upravo preuzeo) — samo periodični
+    // refresh. Ranije su pri otvaranju išla još DVA fetch-a svih detalja, a drugi je
+    // ponovo pravio listu peer-ova usred animacije otvaranja.
+    start_simple_refresh(
+        dialog.downgrade(),
+        torrent.id,
+        transmission_url.to_string(),
         info_widgets,
         peers_widgets,
         trackers_widgets,
@@ -149,93 +153,25 @@ pub fn show_torrent_properties(
     );
 }
 
-// Glavna funkcija za inicijalno učitavanje i setup refresh-a
-fn initial_load_and_setup_refresh(
-    dialog_weak: gtk::glib::WeakRef<libadwaita::PreferencesDialog>,
-    _window_weak: gtk::glib::WeakRef<libadwaita::ApplicationWindow>,
-    torrent_id: i32,
-    transmission_url: String,
-    info_widgets: super::widgets::InfoWidgets,
-    peers_widgets: super::widgets::PeersWidgets,
-    trackers_widgets: super::widgets::TrackersWidgets,
-    files_widgets: super::widgets::FilesWidgets,
-    health_widgets: super::widgets::HealthWidgets,
-) {
-    let transmission_url_clone = transmission_url.clone();
-
-    // Pokrni 3-sekundni refresh odmah
-    start_simple_refresh(
-        dialog_weak.clone(),
-        torrent_id,
-        transmission_url.clone(),
-        info_widgets.clone(),
-        peers_widgets.clone(),
-        trackers_widgets.clone(),
-        files_widgets.clone(),
-        health_widgets.clone(),
-    );
-
-    // Dohvati detalje u OS threadu, ne blokiraj GTK
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
-
-    let result_slot: Arc<Mutex<Option<anyhow::Result<crate::transmission::TorrentInfo>>>> =
-        Arc::new(Mutex::new(None));
-    let slot_thread = result_slot.clone();
-
-    std::thread::spawn(move || {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all().build().unwrap();
-        let result = rt.block_on(async {
-            match get_transmission_client(&transmission_url_clone) {
-                Ok(mut client) => {
-                    match client.get_torrent_details(torrent_id).await {
-                        Ok(Some(t)) => {
-                            if let Some(sid) = &client.session_id {
-                                update_client_session_id(&transmission_url_clone, sid.clone());
-                            }
-                            Ok(t)
-                        }
-                        Ok(None) => Err(anyhow::anyhow!("Torrent not found")),
-                        Err(e) => Err(e),
-                    }
-                }
-                Err(e) => Err(e),
-            }
-        });
-        *slot_thread.lock().unwrap() = Some(result);
-    });
-
-    let mut url_opt = Some(transmission_url);
-    let mut info_opt = Some(info_widgets);
-    let mut peers_opt = Some(peers_widgets);
-    let mut trackers_opt = Some(trackers_widgets);
-    let mut files_opt = Some(files_widgets);
-    let mut health_opt = Some(health_widgets);
-
-    gtk::glib::timeout_add_local(Duration::from_millis(50), move || {
-        match result_slot.lock().unwrap().take() {
-            None => gtk::glib::ControlFlow::Continue,
-            Some(result) => {
-                if dialog_weak.upgrade().is_some() {
-                    match result {
-                        Ok(_) => {
-                            if let (Some(url), Some(iw), Some(pw), Some(tw), Some(fw), Some(hw)) = (
-                                url_opt.take(), info_opt.take(), peers_opt.take(),
-                                trackers_opt.take(), files_opt.take(), health_opt.take(),
-                            ) {
-                                super::refresh::trigger_instant_refresh(
-                                    torrent_id, url, iw, pw, tw, fw, hw,
-                                );
-                            }
-                        }
-                        Err(e) => eprintln!("Failed to load torrent details: {}", e),
-                    }
-                }
-                gtk::glib::ControlFlow::Break
-            }
+/// AdwPreferencesDialog drži tabove u homogenom AdwViewStack-u, pa svako merenje
+/// (present, frejmovi animacije otvaranja, refresh koji promeni sadržaj) meri SVE tabove,
+/// i one koji se ne vide. Izmereno za torrent sa 50 peer-ova i 22 trackera:
+/// present() ~63 ms → ~10 ms. Dijalog ima fiksnu veličinu (content_width/height), pa
+/// izgled ostaje isti. ViewStack je unutrašnji deo dijaloga — traži se kroz stablo.
+fn measure_only_visible_page(widget: &gtk::Widget) -> bool {
+    if let Some(stack) = widget.downcast_ref::<libadwaita::ViewStack>() {
+        stack.set_hhomogeneous(false);
+        stack.set_vhomogeneous(false);
+        return true;
+    }
+    let mut child = widget.first_child();
+    while let Some(c) = child {
+        if measure_only_visible_page(&c) {
+            return true;
         }
-    });
+        child = c.next_sibling();
+    }
+    false
 }
 
 fn setup_tab_change_instant_refresh(

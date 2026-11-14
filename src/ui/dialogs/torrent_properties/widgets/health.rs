@@ -151,36 +151,34 @@ fn load_session_config_async(
     port_row: libadwaita::ActionRow,
     enc_row: libadwaita::ActionRow,
 ) {
-    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     let url = transmission_url.to_string();
 
-    let result_slot: Arc<Mutex<Option<anyhow::Result<(crate::transmission::SessionSettings, bool)>>>> =
-        Arc::new(Mutex::new(None));
-    let slot_thread = result_slot.clone();
+    // Na TOKIO_RUNTIME (bez OS threada, sopstvenog runtime-a i 50 ms polling-a).
+    // port-test pita spoljni server — može da potraje, zato poseban timeout.
+    gtk::glib::spawn_future_local(async move {
+        let result: anyhow::Result<(crate::transmission::SessionSettings, bool)> =
+            crate::run_on_tokio(async move {
+                let mut client = get_transmission_client(&url)?;
+                let settings = tokio::time::timeout(Duration::from_secs(5), client.get_session_settings())
+                    .await
+                    .map_err(|_| anyhow::anyhow!("Transmission did not respond within 5 s"))??;
+                let port_open = tokio::time::timeout(Duration::from_secs(15), client.port_test())
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .unwrap_or(false);
+                if let Some(sid) = &client.session_id {
+                    update_client_session_id(&url, sid.clone());
+                }
+                Ok((settings, port_open))
+            })
+            .await
+            .unwrap_or_else(|| Err(anyhow::anyhow!("Tokio task failed")));
 
-    std::thread::spawn(move || {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let result = rt.block_on(async {
-            let mut client = get_transmission_client(&url)?;
-            let settings = client.get_session_settings().await?;
-            let port_open = client.port_test().await.unwrap_or(false);
-            if let Some(sid) = &client.session_id {
-                update_client_session_id(&url, sid.clone());
-            }
-            Ok((settings, port_open))
-        });
-        *slot_thread.lock().unwrap() = Some(result);
-    });
-
-    gtk::glib::timeout_add_local(Duration::from_millis(50), move || {
-        match result_slot.lock().unwrap().take() {
-            None => gtk::glib::ControlFlow::Continue,
-            Some(Ok((s, port_open))) => {
+        match result {
+            Ok((s, port_open)) => {
                 dht_row.set_subtitle(if s.dht_enabled { "Enabled ✅" } else { "Disabled ❌" });
                 pex_row.set_subtitle(if s.pex_enabled { "Enabled ✅" } else { "Disabled ❌" });
                 port_row.set_subtitle(&format!("{}  {}", s.peer_port, if port_open { "✅ open" } else { "❌ closed" }));
@@ -190,14 +188,12 @@ fn load_session_config_async(
                     "tolerated" => "Tolerated",
                     other       => other,
                 });
-                gtk::glib::ControlFlow::Break
             }
-            Some(Err(_)) => {
+            Err(_) => {
                 dht_row.set_subtitle("Unavailable");
                 pex_row.set_subtitle("Unavailable");
                 port_row.set_subtitle("Unavailable");
                 enc_row.set_subtitle("Unavailable");
-                gtk::glib::ControlFlow::Break
             }
         }
     });

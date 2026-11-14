@@ -91,6 +91,45 @@ fn get_effective_progress_refresh(torrent: &crate::transmission::TorrentInfo) ->
     }
 }
 
+/// Sveži detalji jednog torrenta (sva polja) na TOKIO_RUNTIME, sa timeout-om —
+/// GTK thread samo čeka rezultat (bez OS threada, sopstvenog runtime-a i 50 ms polling-a)
+async fn fetch_torrent_details(
+    torrent_id: i32,
+    transmission_url: String,
+) -> anyhow::Result<crate::transmission::TorrentInfo> {
+    crate::run_on_tokio(async move {
+        let mut client = get_transmission_client(&transmission_url)?;
+        let details = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            client.get_torrent_details(torrent_id),
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("Transmission did not respond within 5 s"))??;
+        if let Some(sid) = &client.session_id {
+            update_client_session_id(&transmission_url, sid.clone());
+        }
+        details.ok_or_else(|| anyhow::anyhow!("Torrent not found"))
+    })
+    .await
+    .unwrap_or_else(|| Err(anyhow::anyhow!("Tokio task failed")))
+}
+
+fn update_all_widgets(
+    torrent: &crate::transmission::TorrentInfo,
+    info_widgets: &InfoWidgets,
+    peers_widgets: &PeersWidgets,
+    trackers_widgets: &TrackersWidgets,
+    files_widgets: &FilesWidgets,
+    health_widgets: &HealthWidgets,
+) {
+    update_info_widgets(info_widgets, torrent);
+    update_peers_widgets(peers_widgets, torrent);
+    update_trackers_widgets(trackers_widgets, torrent);
+    update_files_widgets(files_widgets, torrent);
+    update_health_widgets(health_widgets, torrent);
+}
+
+/// Odmah osveži sve tabove (promena taba)
 pub fn trigger_instant_refresh(
     torrent_id: i32,
     transmission_url: String,
@@ -100,56 +139,26 @@ pub fn trigger_instant_refresh(
     files_widgets: FilesWidgets,
     health_widgets: HealthWidgets,
 ) {
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
-
-    let result_slot: Arc<Mutex<Option<anyhow::Result<crate::transmission::TorrentInfo>>>> =
-        Arc::new(Mutex::new(None));
-    let slot_thread = result_slot.clone();
-    let url = transmission_url.clone();
-
-    std::thread::spawn(move || {
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let result = rt.block_on(async {
-            match get_transmission_client(&url) {
-                Ok(mut client) => match client.get_torrent_details(torrent_id).await {
-                    Ok(Some(t)) => {
-                        if let Some(sid) = &client.session_id {
-                            update_client_session_id(&url, sid.clone());
-                        }
-                        Ok(t)
-                    }
-                    Ok(None) => Err(anyhow::anyhow!("Torrent not found")),
-                    Err(e) => Err(e),
-                },
-                Err(e) => Err(e),
-            }
-        });
-        *slot_thread.lock().unwrap() = Some(result);
-    });
-
-    gtk::glib::timeout_add_local(Duration::from_millis(50), move || {
-        match result_slot.lock().unwrap().take() {
-            None => gtk::glib::ControlFlow::Continue,
-            Some(Ok(torrent)) => {
-                update_info_widgets(&info_widgets, &torrent);
-                update_peers_widgets(&peers_widgets, &torrent);
-                update_trackers_widgets(&trackers_widgets, &torrent);
-                update_files_widgets(&files_widgets, &torrent);
-                update_health_widgets(&health_widgets, &torrent);
-                gtk::glib::ControlFlow::Break
-            }
-            Some(Err(e)) => {
-                eprintln!("❌ Instant refresh failed: {}", e);
-                gtk::glib::ControlFlow::Break
-            }
+    gtk::glib::spawn_future_local(async move {
+        match fetch_torrent_details(torrent_id, transmission_url).await {
+            Ok(torrent) => update_all_widgets(
+                &torrent,
+                &info_widgets,
+                &peers_widgets,
+                &trackers_widgets,
+                &files_widgets,
+                &health_widgets,
+            ),
+            Err(e) => eprintln!("❌ Instant refresh failed: {}", e),
         }
     });
 }
 
 // === KRAJ WANTED FILES FUNKCIJA ===
 
-// Jednostavan refresh sistem
+/// Osvežavanje otvorenog Properties dijaloga na 3 s. Tajmer se gasi kad se dijalog
+/// zatvori (ranije je nastavljao zauvek — svako otvaranje Properties-a ostavljalo je
+/// trajni fetch svih detalja), a novi fetch ne kreće dok prethodni nije završen.
 pub fn start_simple_refresh(
     dialog_weak: gtk::glib::WeakRef<libadwaita::PreferencesDialog>,
     torrent_id: i32,
@@ -160,57 +169,40 @@ pub fn start_simple_refresh(
     files_widgets: FilesWidgets,
     health_widgets: HealthWidgets,
 ) {
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let in_progress = Rc::new(Cell::new(false));
 
     gtk::glib::timeout_add_seconds_local(3, move || {
+        if dialog_weak.upgrade().is_none() {
+            return gtk::glib::ControlFlow::Break;
+        }
+        if in_progress.replace(true) {
+            return gtk::glib::ControlFlow::Continue;
+        }
+
         let url = transmission_url.clone();
         let dw = dialog_weak.clone();
-        let iw = info_widgets.clone();
-        let pw = peers_widgets.clone();
-        let tw = trackers_widgets.clone();
-        let fw = files_widgets.clone();
-        let hw = health_widgets.clone();
+        let in_progress = in_progress.clone();
+        let (iw, pw, tw, fw, hw) = (
+            info_widgets.clone(),
+            peers_widgets.clone(),
+            trackers_widgets.clone(),
+            files_widgets.clone(),
+            health_widgets.clone(),
+        );
 
-        let result_slot: Arc<Mutex<Option<anyhow::Result<crate::transmission::TorrentInfo>>>> =
-            Arc::new(Mutex::new(None));
-        let slot_thread = result_slot.clone();
-
-        std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-            let result = rt.block_on(async {
-                match get_transmission_client(&url) {
-                    Ok(mut client) => match client.get_torrent_details(torrent_id).await {
-                        Ok(Some(t)) => {
-                            if let Some(sid) = &client.session_id {
-                                update_client_session_id(&url, sid.clone());
-                            }
-                            Ok(t)
-                        }
-                        Ok(None) => Err(anyhow::anyhow!("Torrent not found")),
-                        Err(e) => Err(e),
-                    },
-                    Err(e) => Err(e),
-                }
-            });
-            *slot_thread.lock().unwrap() = Some(result);
-        });
-
-        gtk::glib::timeout_add_local(Duration::from_millis(50), move || {
-            match result_slot.lock().unwrap().take() {
-                None => gtk::glib::ControlFlow::Continue,
-                Some(result) => {
-                    if dw.upgrade().is_some() {
-                        if let Ok(torrent) = result {
-                            update_info_widgets(&iw, &torrent);
-                            update_peers_widgets(&pw, &torrent);
-                            update_trackers_widgets(&tw, &torrent);
-                            update_files_widgets(&fw, &torrent);
-                            update_health_widgets(&hw, &torrent);
-                        }
-                    }
-                    gtk::glib::ControlFlow::Break
-                }
+        gtk::glib::spawn_future_local(async move {
+            let result = fetch_torrent_details(torrent_id, url).await;
+            in_progress.set(false);
+            // Dijalog je možda zatvoren dok je fetch trajao
+            if dw.upgrade().is_none() {
+                return;
+            }
+            match result {
+                Ok(torrent) => update_all_widgets(&torrent, &iw, &pw, &tw, &fw, &hw),
+                Err(e) => eprintln!("⚠️ Properties refresh failed: {}", e),
             }
         });
 
@@ -468,6 +460,16 @@ pub fn update_peers_widgets(widgets: &PeersWidgets, torrent: &crate::transmissio
     let peer_list_title = format!("Peer List ({} total)", connected_peers);
     widgets.peer_list_title_row.set_title(&peer_list_title);
 
+    // Lista peer-ova (do 50 redova) pravi se iznova — samo dok je Peers tab vidljiv.
+    // Na drugim tabovima to bi bio uzaludan posao na svake 3 s; pri prelasku na Peers
+    // tab instant refresh (promena taba) odmah popuni listu svežim podacima.
+    if !widgets.peer_list_container.is_mapped() {
+        return;
+    }
+    let Some(peers_array) = &torrent.peers else {
+        return;
+    };
+
     // Pomeri fokus pre brisanja da se izbegne grab_focus na orphan row
     if let Some(root) = widgets.peer_list_container.root() {
         if let Some(window) = root.downcast_ref::<gtk::Window>() {
@@ -480,133 +482,27 @@ pub fn update_peers_widgets(widgets: &PeersWidgets, torrent: &crate::transmissio
         widgets.peer_list_container.remove(&child);
     }
 
-    // Ažuriraj peer listu sa novim podacima
-    if let Some(peers_array) = &torrent.peers {
-        if !peers_array.is_empty() {
-            // Sortirati podatke - isto kao originalno
-            let mut peer_data: Vec<_> = peers_array
-                .iter()
-                .map(|peer| {
-                    let address = peer
-                        .get("address")
-                        .and_then(|a| a.as_str())
-                        .unwrap_or("Unknown");
-                    let client_name = peer
-                        .get("clientName")
-                        .and_then(|c| c.as_str())
-                        .unwrap_or("Unknown Client");
-                    let progress = peer.get("progress").and_then(|p| p.as_f64()).unwrap_or(0.0);
-                    let rate_to_client = peer
-                        .get("rateToClient")
-                        .and_then(|r| r.as_i64())
-                        .unwrap_or(0);
-                    let rate_to_peer = peer.get("rateToPeer").and_then(|r| r.as_i64()).unwrap_or(0);
+    if !peers_array.is_empty() {
+        // Isti kod kao pri otvaranju dijaloga (sortiranje, escape imena klijenta, izgled)
+        let (mut rows, mut bars) = (Vec::new(), Vec::new());
+        super::widgets::create_real_peer_list_with_references(
+            &widgets.peer_list_container,
+            peers_array,
+            &mut rows,
+            &mut bars,
+        );
+    } else {
+        // Nema peer-ova
+        let no_peers_row = libadwaita::ActionRow::builder()
+            .title("No active peers")
+            .subtitle("This torrent is not currently connected to any peers")
+            .build();
 
-                    (address, client_name, progress, rate_to_client, rate_to_peer)
-                })
-                .collect();
-
-            peer_data.sort_by(|a, b| {
-                let progress_a = a.2;
-                let progress_b = b.2;
-
-                match (progress_a >= 1.0, progress_b >= 1.0) {
-                    (true, false) => std::cmp::Ordering::Less,
-                    (false, true) => std::cmp::Ordering::Greater,
-                    (true, true) => progress_b
-                        .partial_cmp(&progress_a)
-                        .unwrap_or(std::cmp::Ordering::Equal),
-                    (false, false) => progress_b
-                        .partial_cmp(&progress_a)
-                        .unwrap_or(std::cmp::Ordering::Equal),
-                }
-            });
-
-            // Dodaj nove peer row-ove
-            for (address, client_name, progress, rate_to_client, rate_to_peer) in
-                peer_data.iter().take(50)
-            {
-                // Kružić sa bojom u zavisnosti od progresa
-                let circle = if *progress >= 1.0 {
-                    "🟢" // Zelena - 100%
-                } else if *progress >= 0.5 {
-                    "🟠" // Narandžasta - 50-99%
-                } else if *progress > 0.0 {
-                    "🟡" // Svetlo žuta - 1-49%
-                } else {
-                    "⚪" // Bela/siva - 0%
-                };
-
-                // Progress tekst sa kružićem (samo kružić u boji, tekst normalan)
-                let progress_text = if *progress >= 1.0 {
-                    format!("{} Complete", circle)
-                } else {
-                    format!(
-                        "{} Progress: <span weight='bold'>{:.1}%</span>",
-                        circle,
-                        progress * 100.0
-                    )
-                };
-
-                let peer_row = libadwaita::ActionRow::builder()
-                    .title(&format!(
-                        "{} {} {}",
-                        get_country_flag(address),
-                        address,
-                        client_name
-                    ))
-                    .subtitle(&format!(
-                        "{} • ↓ {} • ↑ {}",
-                        progress_text,
-                        format_speed(*rate_to_client),
-                        format_speed(*rate_to_peer)
-                    ))
-                    .build();
-
-                // Omogući markup za subtitle
-                peer_row.set_use_markup(true);
-
-                let peer_icon = if *progress >= 1.0 {
-                    let icon = gtk::Image::from_icon_name("network-transmit-symbolic");
-                    icon.add_css_class("status-icon-upload");
-                    icon
-                } else {
-                    let icon = gtk::Image::from_icon_name("network-transmit-symbolic");
-                    icon.add_css_class("status-icon-download");
-                    icon
-                };
-                peer_icon.set_pixel_size(20);
-                peer_row.add_prefix(&peer_icon);
-
-                // Sa ovim (kao na glavnom):
-                let peer_progress = gtk::ProgressBar::new();
-                peer_progress.set_fraction(*progress);
-                peer_progress.set_valign(gtk::Align::Center);
-                peer_progress.set_width_request(60);
-                peer_progress.add_css_class("osd");
-
-                if *progress >= 1.0 {
-                    peer_progress.add_css_class("seeding");
-                } else {
-                    peer_progress.add_css_class("downloading");
-                }
-
-                peer_row.add_suffix(&peer_progress);
-                widgets.peer_list_container.append(&peer_row);
-            }
-        } else {
-            // Nema peer-ova
-            let no_peers_row = libadwaita::ActionRow::builder()
-                .title("No active peers")
-                .subtitle("This torrent is not currently connected to any peers")
-                .build();
-
-            let info_icon = gtk::Image::from_icon_name("dialog-information-symbolic");
-            info_icon.set_pixel_size(20);
-            info_icon.add_css_class("status-icon");
-            no_peers_row.add_prefix(&info_icon);
-            widgets.peer_list_container.append(&no_peers_row);
-        }
+        let info_icon = gtk::Image::from_icon_name("dialog-information-symbolic");
+        info_icon.set_pixel_size(20);
+        info_icon.add_css_class("status-icon");
+        no_peers_row.add_prefix(&info_icon);
+        widgets.peer_list_container.append(&no_peers_row);
     }
 }
 

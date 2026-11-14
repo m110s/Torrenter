@@ -239,6 +239,10 @@ const TORRENT_DETAIL_FIELDS: &[&str] = &[
     "labels",
     "sizeWhenDone",
     "leftUntilDone",
+    // Health tab u Properties
+    "metadataPercentComplete",
+    "isPrivate",
+    "isStalled",
 ];
 
 /// Polja za listu torrenta (bez teških nizova: peers, trackers, files, …)
@@ -480,86 +484,16 @@ impl TransmissionClient {
     }
 
     // AŽURIRANA METODA: Dodana nova polja za timeline, ETA i SESSION DATA + addedDate + wanted/priorities
+    /// Sva polja (TORRENT_DETAIL_FIELDS) za jedan torrent — Properties dijalog
     pub async fn get_torrent_details(
         &mut self,
         torrent_id: i32,
     ) -> anyhow::Result<Option<TorrentInfo>> {
-        let mut arguments = HashMap::new();
-        arguments.insert("ids", serde_json::json!([torrent_id]));
-        arguments.insert(
-            "fields",
-            serde_json::json!([
-                "id",
-                "name",
-                "status",
-                "percentDone",
-                "rateDownload",
-                "rateUpload",
-                "totalSize",
-                "downloadedEver",
-                "uploadedEver",
-                "hashString",
-                // Svi detaljni podaci za properties
-                "peers",
-                "peersConnected",
-                "peersGettingFromUs",
-                "peersSendingToUs",
-                "trackers",
-                "trackerStats",
-                "files",
-                "fileStats",
-                "wanted",
-                "priorities",
-                "eta",
-                "uploadRatio",
-                "seedRatioLimit",
-                "seedRatioMode",
-                // DODANA POLJA ZA TIMELINE:
-                "dateCreated",
-                "addedDate",
-                "startDate",
-                "activityDate",
-                "doneDate",
-                "secondsDownloading",
-                "secondsSeeding",
-                // DODANA POLJA ZA SESSION DATA:
-                "downloadedEverSession",
-                "uploadedEverSession",
-                // Dodatni podaci koji mogu biti korisni
-                "downloadDir",
-                "comment",
-                "creator",
-                "bandwidthPriority",
-                // Per-torrent speed limits
-                "downloadLimit",
-                "uploadLimit",
-                "downloadLimited",
-                "uploadLimited",
-                // Auto-resume labels
-                "labels",
-                // Health / diagnostics
-                "metadataPercentComplete",
-                "isPrivate",
-                "isStalled",
-                "error",
-                "errorString"
-            ]),
-        );
-
-        let response = self
-            .make_request("torrent-get", serde_json::to_value(arguments)?)
-            .await?;
-
-        if let Some(args) = response.arguments {
-            if let Some(torrents) = args.get("torrents") {
-                let torrent_list: Vec<TorrentInfo> = serde_json::from_value(torrents.clone())?;
-                Ok(torrent_list.into_iter().next())
-            } else {
-                Ok(None)
-            }
-        } else {
-            Ok(None)
-        }
+        Ok(self
+            .torrent_get(TORRENT_DETAIL_FIELDS, Some(&[torrent_id]))
+            .await?
+            .into_iter()
+            .next())
     }
 
     /// torrent-get sa datim poljima; `ids = None` → svi torrenti
