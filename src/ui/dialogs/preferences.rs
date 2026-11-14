@@ -144,134 +144,53 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     appearance_group.set_title("Appearance");
     appearance_group.set_description(Some("Choose application theme"));
 
-    let controls_row = libadwaita::ActionRow::new();
-
-    // Main horizontal container - 3 dugmeta identično kao File Controls
-    let controls_container = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    controls_container.set_homogeneous(true); // Jednaka širina svih dugmića
-    controls_container.set_margin_start(8);
-    controls_container.set_margin_end(8);
-    controls_container.set_margin_top(8);
-    controls_container.set_margin_bottom(8);
-
-    // Light dugme
-    let light_button = gtk::Button::with_label("Light");
-    light_button.add_css_class("flat");
-    light_button.set_tooltip_text(Some("Light theme"));
-
-    // Auto dugme
-    let auto_button = gtk::Button::with_label("Auto");
-    auto_button.add_css_class("flat");
-    auto_button.set_tooltip_text(Some("Follow system theme"));
-
-    // Dark dugme
-    let dark_button = gtk::Button::with_label("Dark");
-    dark_button.add_css_class("flat");
-    dark_button.set_tooltip_text(Some("Dark theme"));
-
-    // Set initial selection - blago siva pozadina umesto flat
+    // AdwToggleGroup (kao Sort panel): jedan izbor, bez ručnog prebacivanja CSS klasa.
+    // Direktno u grupi, bez kartice (ActionRow) oko njega; malo viši od podrazumevanog.
+    let theme_group = libadwaita::ToggleGroup::builder()
+        .homogeneous(true)
+        .hexpand(true)
+        .height_request(40)
+        .build();
+    for (name, label, tooltip) in [
+        ("light", "Light", "Light theme"),
+        ("auto", "Auto", "Follow system theme"),
+        ("dark", "Dark", "Dark theme"),
+    ] {
+        theme_group.add(
+            libadwaita::Toggle::builder()
+                .name(name)
+                .label(label)
+                .tooltip(tooltip)
+                .build(),
+        );
+    }
     {
-        let config_borrow = config.borrow();
-        match config_borrow.theme.as_str() {
-            "light" => {
-                light_button.remove_css_class("flat");
-                // Ostavi bez dodatnih klasa - default izgled sa blagom pozadinom
-            }
-            "auto" => {
-                auto_button.remove_css_class("flat");
-                // Ostavi bez dodatnih klasa - default izgled sa blagom pozadinom
-            }
-            "dark" => {
-                dark_button.remove_css_class("flat");
-                // Ostavi bez dodatnih klasa - default izgled sa blagom pozadinom
-            }
-            _ => {
-                auto_button.remove_css_class("flat");
-                // Ostavi bez dodatnih klasa - default izgled sa blagom pozadinom
-            }
-        };
+        let theme = config.borrow().theme.clone();
+        let active = if theme == "light" || theme == "dark" { theme } else { "auto".to_string() };
+        theme_group.set_active_name(Some(&active));
     }
 
-    // Light button callback
-    light_button.connect_clicked({
+    theme_group.connect_active_name_notify({
         let config = config.clone();
-        let light_button = light_button.clone();
-        let auto_button = auto_button.clone();
-        let dark_button = dark_button.clone();
-        move |_| {
-            config.borrow_mut().theme = "light".to_string();
+        move |group| {
+            let Some(theme) = group.active_name() else {
+                return;
+            };
+            config.borrow_mut().theme = theme.to_string();
 
-            // Update button styles - blago siva pozadina za selektovan
-            light_button.remove_css_class("flat");
-            // Ostavi bez dodatnih klasa - default izgled sa blagom pozadinom
+            // Primeni odmah
+            let color_scheme = match theme.as_str() {
+                "light" => libadwaita::ColorScheme::ForceLight,
+                "dark" => libadwaita::ColorScheme::ForceDark,
+                _ => libadwaita::ColorScheme::Default,
+            };
+            libadwaita::StyleManager::default().set_color_scheme(color_scheme);
 
-            auto_button.add_css_class("flat");
-
-            dark_button.add_css_class("flat");
-
-            // Apply theme immediately
-            let style_manager = libadwaita::StyleManager::default();
-            style_manager.set_color_scheme(libadwaita::ColorScheme::ForceLight);
-
-            println!("✅ Theme changed to: light");
+            println!("✅ Theme changed to: {}", theme);
         }
     });
 
-    auto_button.connect_clicked({
-        let config = config.clone();
-        let light_button = light_button.clone();
-        let auto_button = auto_button.clone();
-        let dark_button = dark_button.clone();
-        move |_| {
-            config.borrow_mut().theme = "auto".to_string();
-
-            // Update button styles - blago siva pozadina za selektovan
-            light_button.add_css_class("flat");
-
-            auto_button.remove_css_class("flat");
-            // Ostavi bez dodatnih klasa - default izgled sa blagom pozadinom
-
-            dark_button.add_css_class("flat");
-
-            // Apply theme immediately
-            let style_manager = libadwaita::StyleManager::default();
-            style_manager.set_color_scheme(libadwaita::ColorScheme::Default);
-
-            println!("✅ Theme changed to: auto");
-        }
-    });
-
-    dark_button.connect_clicked({
-        let config = config.clone();
-        let light_button = light_button.clone();
-        let auto_button = auto_button.clone();
-        let dark_button = dark_button.clone();
-        move |_| {
-            config.borrow_mut().theme = "dark".to_string();
-
-            // Update button styles - blago siva pozadina za selektovan
-            light_button.add_css_class("flat");
-
-            auto_button.add_css_class("flat");
-
-            dark_button.remove_css_class("flat");
-            // Ostavi bez dodatnih klasa - default izgled sa blagom pozadinom
-
-            // Apply theme immediately
-            let style_manager = libadwaita::StyleManager::default();
-            style_manager.set_color_scheme(libadwaita::ColorScheme::ForceDark);
-
-            println!("✅ Theme changed to: dark");
-        }
-    });
-
-    // Dodaj dugmiće u container
-    controls_container.append(&light_button);
-    controls_container.append(&auto_button);
-    controls_container.append(&dark_button);
-
-    controls_row.set_child(Some(&controls_container));
-    appearance_group.add(&controls_row);
+    appearance_group.add(&theme_group);
     general_page.add(&appearance_group);
 
     // Interaction Group — single vs double click za otvaranje properties
