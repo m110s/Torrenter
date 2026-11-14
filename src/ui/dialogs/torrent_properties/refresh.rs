@@ -470,10 +470,18 @@ pub fn update_peers_widgets(widgets: &PeersWidgets, torrent: &crate::transmissio
         return;
     };
 
-    // Pomeri fokus pre brisanja da se izbegne grab_focus na orphan row
-    if let Some(root) = widgets.peer_list_container.root() {
-        if let Some(window) = root.downcast_ref::<gtk::Window>() {
-            gtk::prelude::GtkWindowExt::set_focus(window, gtk::Widget::NONE);
+    // Fokus se dira SAMO ako je na redu koji se sada uklanja: skloni ga pre brisanja (da GTK
+    // ne fokusira uklonjeni red), a posle ga vrati u novu listu. Ranije je fokus skidan
+    // bezuslovno (set_focus(None) na celom prozoru) — tasteri su tada išli prozoru, mimo
+    // dijaloga, pa Esc i Ctrl+PageUp/Down nisu radili posle refresh-a.
+    let root = widgets.peer_list_container.root();
+    let focus_in_list = root
+        .as_ref()
+        .and_then(|r| r.focus())
+        .is_some_and(|f| f.is_ancestor(&widgets.peer_list_container));
+    if focus_in_list {
+        if let Some(root) = root.as_ref() {
+            root.set_focus(None::<&gtk::Widget>);
         }
     }
 
@@ -503,6 +511,10 @@ pub fn update_peers_widgets(widgets: &PeersWidgets, torrent: &crate::transmissio
         info_icon.add_css_class("status-icon");
         no_peers_row.add_prefix(&info_icon);
         widgets.peer_list_container.append(&no_peers_row);
+    }
+
+    if focus_in_list {
+        widgets.peer_list_container.child_focus(gtk::DirectionType::TabForward);
     }
 }
 

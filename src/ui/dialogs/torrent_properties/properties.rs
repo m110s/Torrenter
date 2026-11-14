@@ -109,7 +109,7 @@ pub fn show_torrent_properties(
         limits_page.clone(),
         health_page.clone(),
     ];
-    setup_tab_keyboard_navigation(window, dialog.downgrade(), pages);
+    setup_tab_keyboard_navigation(&dialog, pages);
 
     // Tab change instant refresh
     setup_tab_change_instant_refresh(
@@ -197,60 +197,50 @@ fn setup_tab_change_instant_refresh(
     });
 }
 
+/// Ctrl+PageDown / Ctrl+PageUp — sledeći / prethodni tab (kružno).
+/// Controller mora biti na DIJALOGU: dok je AdwDialog otvoren, controller-i prozora ne
+/// dobijaju tastere (provereno u izolovanoj sesiji — zato prečica ranije nije radila).
+/// Esc zatvara AdwDialog sam.
 fn setup_tab_keyboard_navigation(
-    window: &libadwaita::ApplicationWindow,
-    dialog_weak: gtk::glib::WeakRef<libadwaita::PreferencesDialog>,
+    dialog: &libadwaita::PreferencesDialog,
     pages: Vec<libadwaita::PreferencesPage>,
 ) {
-    use std::cell::Cell;
-    use std::rc::Rc;
-
-    let current_idx = Rc::new(Cell::new(0usize));
-    let n = pages.len();
-
     let key_ctrl = gtk::EventControllerKey::new();
     key_ctrl.set_propagation_phase(gtk::PropagationPhase::Capture);
 
-    // Ukloni controller sa window-a kada se dijalog zatvori
-    let key_ctrl_weak = key_ctrl.downgrade();
-    let window_weak = window.downgrade();
-    if let Some(dialog) = dialog_weak.upgrade() {
-        dialog.connect_closed(move |_| {
-            if let (Some(window), Some(key_ctrl)) = (window_weak.upgrade(), key_ctrl_weak.upgrade()) {
-                window.remove_controller(&key_ctrl);
-            }
-        });
-    }
-
+    let dialog_weak = dialog.downgrade();
     key_ctrl.connect_key_pressed(move |_, keyval, _, modifiers| {
+        if !modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK) {
+            return gtk::glib::Propagation::Proceed;
+        }
+        let delta: i32 = match keyval {
+            gtk::gdk::Key::Page_Down | gtk::gdk::Key::KP_Page_Down => 1,
+            gtk::gdk::Key::Page_Up | gtk::gdk::Key::KP_Page_Up => -1,
+            _ => return gtk::glib::Propagation::Proceed,
+        };
         let Some(dialog) = dialog_weak.upgrade() else {
             return gtk::glib::Propagation::Proceed;
         };
 
-        // ESC — zatvori dijalog
-        if keyval == gtk::gdk::Key::Escape {
-            dialog.close();
-            return gtk::glib::Propagation::Stop;
-        }
+        // Polazi od trenutno vidljivog taba (i kad je tab promenjen mišem)
+        let idx = dialog
+            .visible_page()
+            .and_then(|visible| pages.iter().position(|p| p.upcast_ref::<gtk::Widget>() == &visible))
+            .unwrap_or(0);
+        let new_idx = (idx as i32 + delta).rem_euclid(pages.len() as i32) as usize;
 
-        let ctrl = modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK);
-        if !ctrl {
-            return gtk::glib::Propagation::Proceed;
-        }
-
-        let delta: i32 = match keyval {
-            gtk::gdk::Key::Page_Down | gtk::gdk::Key::KP_Page_Down => 1,
-            gtk::gdk::Key::Page_Up   | gtk::gdk::Key::KP_Page_Up   => -1,
-            _ => return gtk::glib::Propagation::Proceed,
-        };
-
-        let idx = current_idx.get();
-        let new_idx = (idx as i32 + delta).rem_euclid(n as i32) as usize;
-        current_idx.set(new_idx);
+        // Ako je otvoren podfolder u Files tabu, vrati se na glavnu stranu da se tab vidi
+        dialog.pop_subpage();
         dialog.set_visible_page(&pages[new_idx]);
+
+        // Fokus je bio na widgetu prethodnog taba (sada skriven) — bez fokusa u dijalogu
+        // tasteri idu prozoru i sledeći Ctrl+PageDown ne bi stigao do ovog controller-a
+        if !pages[new_idx].child_focus(gtk::DirectionType::TabForward) {
+            dialog.grab_focus();
+        }
 
         gtk::glib::Propagation::Stop
     });
 
-    window.add_controller(key_ctrl);
+    dialog.add_controller(key_ctrl);
 }
