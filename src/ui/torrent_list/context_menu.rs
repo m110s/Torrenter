@@ -221,17 +221,21 @@ pub fn show_torrent_context_menu(
         let transmission_url = crate::config::transmission_url();
 
         gtk::glib::spawn_future_local(async move {
-            match get_transmission_client(&transmission_url) {
-                Ok(mut client) => {
-                    if let Err(e) = client.set_torrent_action(torrent_id, "torrent-stop").await {
-                        eprintln!("Failed to stop torrent {}: {}", torrent_id, e);
+            // RPC na TOKIO_RUNTIME (reqwest traži Tokio reactor), refresh na GTK threadu
+            crate::run_on_tokio(async move {
+                match get_transmission_client(&transmission_url) {
+                    Ok(mut client) => {
+                        if let Err(e) = client.set_torrent_action(torrent_id, "torrent-stop").await {
+                            eprintln!("Failed to stop torrent {}: {}", torrent_id, e);
+                        }
+                        if let Some(session_id) = &client.session_id {
+                            update_client_session_id(&transmission_url, session_id.clone());
+                        }
                     }
-                    if let Some(session_id) = &client.session_id {
-                        update_client_session_id(&transmission_url, session_id.clone());
-                    }
+                    Err(e) => eprintln!("Failed to create client: {}", e),
                 }
-                Err(e) => eprintln!("Failed to create client: {}", e),
-            }
+            })
+            .await;
 
             crate::ui::torrent_list::trigger_immediate_refresh();
         });

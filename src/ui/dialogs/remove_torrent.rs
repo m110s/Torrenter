@@ -39,15 +39,20 @@ pub fn show_remove_dialog(
         if response == "remove" {
             let delete_data = remove_data_check.is_active();
 
-            // Run removal on GTK main thread using spawn_future_local
+            // RPC na TOKIO_RUNTIME (reqwest traži Tokio reactor), refresh na GTK threadu
             gtk::glib::spawn_future_local(async move {
-                let transmission_url = crate::config::transmission_url();
-                if let Ok(mut client) = get_transmission_client(&transmission_url) {
-                    let _ = client.remove_torrent(torrent_id, delete_data).await;
-                    if let Some(session_id) = &client.session_id {
-                        update_client_session_id(&transmission_url, session_id.clone());
+                crate::run_on_tokio(async move {
+                    let transmission_url = crate::config::transmission_url();
+                    if let Ok(mut client) = get_transmission_client(&transmission_url) {
+                        if let Err(e) = client.remove_torrent(torrent_id, delete_data).await {
+                            eprintln!("❌ Failed to remove torrent {}: {}", torrent_id, e);
+                        }
+                        if let Some(session_id) = &client.session_id {
+                            update_client_session_id(&transmission_url, session_id.clone());
+                        }
                     }
-                }
+                })
+                .await;
 
                 // Trigger immediate UI refresh (already on main thread)
                 crate::ui::torrent_list::trigger_immediate_refresh();

@@ -213,17 +213,27 @@ pub fn show_add_dialog_with_initial(
 
                 if let Some(path) = file_path {
                     // Read file and add via transmission
+                    // RPC na TOKIO_RUNTIME (reqwest traži Tokio reactor), refresh na GTK threadu
                     gtk::glib::spawn_future_local(async move {
-                        if let Ok(file_data) = std::fs::read(&path) {
-                            let base64_data = base64::prelude::BASE64_STANDARD.encode(&file_data);
+                        crate::run_on_tokio(async move {
+                            match std::fs::read(&path) {
+                                Ok(file_data) => {
+                                    let base64_data = base64::prelude::BASE64_STANDARD.encode(&file_data);
 
-                            if let Ok(mut client) = get_transmission_client(&transmission_url) {
-                                let _ = client.add_torrent_file(&base64_data).await;
-                                if let Some(session_id) = &client.session_id {
-                                    update_client_session_id(&transmission_url, session_id.clone());
+                                    if let Ok(mut client) = get_transmission_client(&transmission_url) {
+                                        match client.add_torrent_file(&base64_data).await {
+                                            Ok(_) => println!("✅ Successfully added torrent file: {:?}", path),
+                                            Err(e) => eprintln!("❌ Failed to add torrent file: {}", e),
+                                        }
+                                        if let Some(session_id) = &client.session_id {
+                                            update_client_session_id(&transmission_url, session_id.clone());
+                                        }
+                                    }
                                 }
+                                Err(e) => eprintln!("❌ Failed to read torrent file {:?}: {}", path, e),
                             }
-                        }
+                        })
+                        .await;
 
                         // Trigger immediate UI refresh (already on main thread)
                         crate::ui::torrent_list::trigger_immediate_refresh();
@@ -244,18 +254,21 @@ pub fn show_add_dialog_with_initial(
 
                     println!("🟢 Adding torrent from URL/magnet (normalized): {}", url);
                     gtk::glib::spawn_future_local(async move {
-                        match get_transmission_client(&transmission_url) {
-                            Ok(mut client) => {
-                                match client.add_torrent_url(&url).await {
-                                    Ok(_) => println!("✅ Successfully added torrent: {}", url),
-                                    Err(e) => eprintln!("❌ Failed to add torrent: {}", e),
+                        crate::run_on_tokio(async move {
+                            match get_transmission_client(&transmission_url) {
+                                Ok(mut client) => {
+                                    match client.add_torrent_url(&url).await {
+                                        Ok(_) => println!("✅ Successfully added torrent: {}", url),
+                                        Err(e) => eprintln!("❌ Failed to add torrent: {}", e),
+                                    }
+                                    if let Some(session_id) = &client.session_id {
+                                        update_client_session_id(&transmission_url, session_id.clone());
+                                    }
                                 }
-                                if let Some(session_id) = &client.session_id {
-                                    update_client_session_id(&transmission_url, session_id.clone());
-                                }
+                                Err(e) => eprintln!("❌ Failed to create client: {}", e),
                             }
-                            Err(e) => eprintln!("❌ Failed to create client: {}", e),
-                        }
+                        })
+                        .await;
 
                         // Trigger immediate UI refresh (already on main thread)
                         crate::ui::torrent_list::trigger_immediate_refresh();

@@ -307,24 +307,27 @@ fn add_magnet_link(magnet_link: &str) {
     let transmission_url = crate::config::transmission_url();
     let magnet_link = magnet_link.to_string();
 
-    // Koristi spawn_future_local - sve na GTK main thread
+    // RPC na TOKIO_RUNTIME (reqwest traži Tokio reactor), refresh na GTK threadu
     gtk::glib::spawn_future_local(async move {
-        match crate::get_transmission_client(&transmission_url) {
-            Ok(mut client) => {
-                match client.add_magnet(&magnet_link, None).await {
-                    Ok(_) => {
-                        println!("✅ Successfully added magnet link from clipboard");
+        crate::run_on_tokio(async move {
+            match crate::get_transmission_client(&transmission_url) {
+                Ok(mut client) => {
+                    match client.add_magnet(&magnet_link, None).await {
+                        Ok(_) => {
+                            println!("✅ Successfully added magnet link from clipboard");
+                        }
+                        Err(e) => {
+                            eprintln!("❌ Failed to add magnet link: {}", e);
+                        }
                     }
-                    Err(e) => {
-                        eprintln!("❌ Failed to add magnet link: {}", e);
+                    if let Some(session_id) = &client.session_id {
+                        crate::update_client_session_id(&transmission_url, session_id.clone());
                     }
                 }
-                if let Some(session_id) = &client.session_id {
-                    crate::update_client_session_id(&transmission_url, session_id.clone());
-                }
+                Err(e) => eprintln!("❌ Failed to create transmission client: {}", e),
             }
-            Err(e) => eprintln!("❌ Failed to create transmission client: {}", e),
-        }
+        })
+        .await;
 
         // Trigger immediate UI refresh
         crate::ui::torrent_list::trigger_immediate_refresh();

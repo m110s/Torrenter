@@ -28,6 +28,24 @@ pub static TOKIO_RUNTIME: Lazy<tokio::runtime::Runtime> = Lazy::new(|| {
         .expect("Failed to create Tokio runtime")
 });
 
+/// Pokreni async posao (RPC) na TOKIO_RUNTIME i sačekaj rezultat iz GTK konteksta
+/// (`glib::spawn_future_local`). reqwest/hyper traži Tokio reactor: direktan `.await`
+/// RPC-a na GTK executor-u radi samo dok u pool-u postoji slobodna konekcija — kad
+/// treba otvoriti novu, panikuje ("no reactor running") i poziv se tiho izgubi.
+pub async fn run_on_tokio<F>(fut: F) -> Option<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    match TOKIO_RUNTIME.spawn(fut).await {
+        Ok(output) => Some(output),
+        Err(e) => {
+            eprintln!("❌ Tokio task failed: {}", e);
+            None
+        }
+    }
+}
+
 // Global client instance to reuse session - using Arc<Mutex> for thread safety
 lazy_static::lazy_static! {
     static ref TRANSMISSION_CLIENT: Arc<Mutex<Option<transmission::TransmissionClient>>> =
