@@ -37,7 +37,7 @@ fn rpc_url_string() -> String {
 }
 
 /// Lokalni daemon pokrećemo samo ako adresa pokazuje na ovaj računar
-fn is_local_url(url: &str) -> bool {
+pub fn is_local_url(url: &str) -> bool {
     let host = url
         .split("://")
         .nth(1)

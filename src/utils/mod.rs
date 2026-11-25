@@ -1,6 +1,7 @@
 pub mod daemon;
 pub mod formatting;
 pub mod notifications;
+pub mod torrent_files;
 
 pub use daemon::*;
 pub use formatting::*;

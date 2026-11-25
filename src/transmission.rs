@@ -677,12 +677,63 @@ impl TransmissionClient {
         }
     }
 
+    async fn get_torrent_hash(&mut self, torrent_id: i32) -> anyhow::Result<Option<String>> {
+        let response = self
+            .make_request(
+                "torrent-get",
+                serde_json::json!({ "ids": [torrent_id], "fields": ["hashString"] }),
+            )
+            .await?;
+        Ok(response
+            .arguments
+            .as_ref()
+            .and_then(|a| a.get("torrents"))
+            .and_then(|t| t.get(0))
+            .and_then(|t| t.get("hashString"))
+            .and_then(|h| h.as_str())
+            .map(|h| h.to_string()))
+    }
+
+    /// Lokalni daemon: obriši .torrent fajlove sa istim info-hash-om pod drugim imenom
+    /// (inače ih daemon pri sledećem startu ponovo učita i obrisani torrent se vrati).
+    async fn remove_stray_torrent_files(&mut self, hash: &str) {
+        if !crate::utils::daemon::is_local_url(&self.url) {
+            return;
+        }
+        let config_dir = match self
+            .make_request("session-get", serde_json::json!({ "fields": ["config-dir"] }))
+            .await
+        {
+            Ok(response) => response
+                .arguments
+                .as_ref()
+                .and_then(|a| a.get("config-dir"))
+                .and_then(|d| d.as_str())
+                .map(std::path::PathBuf::from),
+            Err(e) => {
+                eprintln!("⚠️ Could not read daemon config-dir: {}", e);
+                None
+            }
+        };
+        let Some(config_dir) = config_dir else {
+            return;
+        };
+        let hash = hash.to_string();
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::utils::torrent_files::remove_stray_torrent_files(&config_dir, &hash)
+        })
+        .await;
+    }
+
     // Dodana metoda za brisanje torrenta
     pub async fn remove_torrent(
         &mut self,
         torrent_id: i32,
         delete_local_data: bool,
     ) -> anyhow::Result<()> {
+        // Hash pre brisanja — posle torrent-remove id više ne postoji
+        let hash = self.get_torrent_hash(torrent_id).await.ok().flatten();
+
         let mut arguments = HashMap::new();
         arguments.insert("ids", serde_json::json!([torrent_id]));
         arguments.insert(
@@ -699,6 +750,9 @@ impl TransmissionClient {
                 "Successfully removed torrent {} (delete_data: {})",
                 torrent_id, delete_local_data
             );
+            if let Some(hash) = hash {
+                self.remove_stray_torrent_files(&hash).await;
+            }
             Ok(())
         } else {
             Err(anyhow::anyhow!(
