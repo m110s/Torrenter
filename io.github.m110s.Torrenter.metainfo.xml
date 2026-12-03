@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.m110s.Torrenter</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Torrenter</name>
+  <summary>BitTorrent client powered by Transmission</summary>
+  <description>
+    <p>
+      Torrenter is a BitTorrent client for the GNOME desktop. It starts and manages its own
+      Transmission daemon, or connects to one that is already running.
+    </p>
+    <ul>
+      <li>Torrent list grouped into Downloading, Pending and Seeding, with search, filters and sorting</li>
+      <li>Sidebar with session and torrent statistics, and a piece map of the selected torrent</li>
+      <li>Properties: information, peers, trackers, files with selection and priorities, speed limits and torrent health</li>
+      <li>Per-torrent speed limits and alternative speed limits (turtle mode)</li>
+      <li>Magnet links from the clipboard, .torrent files and magnet links opened from other apps</li>
+      <li>Optional tray icon: closing the window keeps the torrents running</li>
+    </ul>
+  </description>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/m110s/Torrenter/master/data/screenshots/main.png</image>
+      <caption>Torrent list with the sidebar</caption>
+    </screenshot>
+  </screenshots>
+  <launchable type="desktop-id">io.github.m110s.Torrenter.desktop</launchable>
+  <url type="homepage">https://github.com/m110s/Torrenter</url>
+  <url type="bugtracker">https://github.com/m110s/Torrenter/issues</url>
+  <provides>
+    <binary>torrenter</binary>
+    <mediatype>application/x-bittorrent</mediatype>
+    <mediatype>x-scheme-handler/magnet</mediatype>
+  </provides>
+  <categories>
+    <category>Network</category>
+    <category>FileTransfer</category>
+    <category>P2P</category>
+  </categories>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-info">mild</content_attribute>
+  </content_rating>
+  <releases>
+    <release version="1.0.0" date="2026-12-03">
+      <description>
+        <p>First public release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

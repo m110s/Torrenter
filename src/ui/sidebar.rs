@@ -12,6 +12,10 @@ use crate::config::AppConfig;
 pub fn show_shortcuts_window(window: &libadwaita::ApplicationWindow) {
     let dialog = libadwaita::ShortcutsDialog::new();
 
+    let general_section = libadwaita::ShortcutsSection::new(Some("General"));
+    general_section.add(libadwaita::ShortcutsItem::new("Quit", "<ctrl>q"));
+    dialog.add(general_section);
+
     // Torrent List sekcija
     let list_section = libadwaita::ShortcutsSection::new(Some("Torrent List"));
     list_section.add(libadwaita::ShortcutsItem::new("Navigate Up", "Up"));

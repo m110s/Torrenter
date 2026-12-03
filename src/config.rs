@@ -54,7 +54,13 @@ fn default_sort_direction() -> String {
     "asc".to_string()
 }
 
-pub const DEFAULT_TRANSMISSION_URL: &str = "http://localhost:9091/transmission/rpc";
+/// Podrazumevana adresa daemona. U Flatpak-u port 9092: Flatpak je samostalna instalacija
+/// (svoj daemon i torrenti), a mreža je zajednička sa sistemom — na 9091 bi našao
+/// native daemon (Torrenter, transmission-gtk …) i prikazao njegove torrente.
+pub fn default_transmission_url() -> String {
+    let port = if std::path::Path::new("/.flatpak-info").exists() { 9092 } else { 9091 };
+    format!("http://localhost:{}/transmission/rpc", port)
+}
 
 // Trenutna adresa Transmission RPC-a — jedno mesto za celu aplikaciju.
 // Postavlja se iz config-a pri startu i kad se promeni u Preferences.
@@ -64,7 +70,7 @@ static TRANSMISSION_URL: std::sync::RwLock<String> = std::sync::RwLock::new(Stri
 pub fn transmission_url() -> String {
     let url = TRANSMISSION_URL.read().map(|u| u.clone()).unwrap_or_default();
     if url.trim().is_empty() {
-        DEFAULT_TRANSMISSION_URL.to_string()
+        default_transmission_url()
     } else {
         url
     }
@@ -86,7 +92,7 @@ impl Default for AppConfig {
             window_width: 920,
             window_height: 700,
             theme: "auto".to_string(), // Default na Auto (prati sistem)
-            transmission_url: DEFAULT_TRANSMISSION_URL.to_string(),
+            transmission_url: default_transmission_url(),
             dht_enabled: true, // Enabled by default
             pex_enabled: true, // Enabled by default
             download_dir: dirs::download_dir().unwrap_or_else(|| PathBuf::from("./downloads")),
@@ -120,7 +126,7 @@ impl AppConfig {
                                     obj.insert(
                                         "transmission_url".to_string(),
                                         serde_json::Value::String(
-                                            DEFAULT_TRANSMISSION_URL.to_string(),
+                                            default_transmission_url(),
                                         ),
                                     );
                                 }

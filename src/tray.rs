@@ -122,7 +122,8 @@ impl ksni::Tray for TorrenterTray {
                 activate: Box::new(|_| {
                     on_main(|| {
                         if let Some(app) = app() {
-                            app.quit();
+                            // app.quit akcija: sačuva podešavanja, pa izađe
+                            app.activate_action("quit", None);
                         }
                     })
                 }),

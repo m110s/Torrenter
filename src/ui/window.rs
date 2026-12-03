@@ -329,6 +329,28 @@ fn setup_actions(window: &libadwaita::ApplicationWindow, config: Rc<RefCell<AppC
         }
     });
     app.add_action(&reconnect_action);
+
+    // Quit (Ctrl+Q, glavni meni, tray) — sa tray opcijom zatvaranje prozora ne gasi aplikaciju
+    let quit_action = gtk::gio::SimpleAction::new("quit", None);
+    quit_action.connect_activate({
+        let window = window.clone();
+        let app = app.clone();
+        move |_, _| {
+            // Veličina prozora se inače čuva u close_request, koji quit preskače
+            if window.is_visible() {
+                let (width, height) = window.default_size();
+                let mut c = config.borrow_mut();
+                c.window_width = width;
+                c.window_height = height;
+            }
+            if let Err(e) = config.borrow().save() {
+                eprintln!("Failed to save config on quit: {}", e);
+            }
+            app.quit();
+        }
+    });
+    app.add_action(&quit_action);
+    app.set_accels_for_action("app.quit", &["<ctrl>q"]);
 }
 
 thread_local! {

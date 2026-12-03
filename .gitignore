@@ -1,1 +1,9 @@
 /target
+# Flatpak build (local)
+/flatpak/builddir
+/flatpak/repo
+/flatpak/.flatpak-builder
+/flatpak/build.log
+*.flatpak
+# temporary screenshot module
+/src/shot_tmp.rs

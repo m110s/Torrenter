@@ -169,10 +169,20 @@ fn probe_rpc(http: &reqwest::blocking::Client) -> bool {
     }
 }
 
+/// Port iz RPC adrese (http://localhost:9092/… → 9092)
+fn rpc_port(url: &str) -> Option<u16> {
+    let host_port = url.split("://").nth(1)?.split('/').next()?;
+    host_port.rsplit_once(':')?.1.parse().ok()
+}
+
 fn spawn_daemon() -> anyhow::Result<std::process::Child> {
-    std::process::Command::new("transmission-daemon")
-        .arg("--foreground")
-        .arg("--log-level=info")
+    let mut cmd = std::process::Command::new("transmission-daemon");
+    cmd.arg("--foreground").arg("--log-level=info");
+    // Daemon sluša na portu iz podešavanja aplikacije (ranije uvek svoj podrazumevani 9091)
+    if let Some(port) = rpc_port(&rpc_url_string()) {
+        cmd.arg("--port").arg(port.to_string());
+    }
+    cmd
         .spawn()
         .map_err(|e| anyhow::anyhow!("Failed to start transmission-daemon: {}", e))
 }
@@ -314,6 +324,33 @@ pub fn restart_daemon() -> anyhow::Result<()> {
 
 /// Pozvati pri izlazu iz aplikacije. Šalje SIGTERM samo našem daemonu i NE čeka —
 /// daemon sam završava snimanje (pid fajl ostaje za sledeći start).
+/// U Flatpak-u je daemon na podrazumevanoj adresi (port 9092) uvek "naš" — i kad je ostao
+/// iz prethodnog pokretanja koje je palo (njegov PID važi samo u tom, starom sandbox-u)
+fn is_own_flatpak_daemon() -> bool {
+    std::path::Path::new("/.flatpak-info").exists()
+        && rpc_url_string() == crate::config::default_transmission_url()
+}
+
+/// Ugasi daemon preko RPC-a (`session-close`) — ne zavisi od PID-a
+fn close_daemon_via_rpc() {
+    let http = http_client();
+    let url = rpc_url_string();
+    let body = serde_json::json!({ "method": "session-close", "arguments": {}, "tag": 2 });
+    let Ok(first) = http.post(&url).json(&body).send() else { return };
+    // Prvi zahtev obično dobije 409 + session ID
+    let sid = first
+        .headers()
+        .get("X-Transmission-Session-Id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    if first.status() == 409 {
+        if let Some(sid) = sid {
+            let _ = http.post(&url).header("X-Transmission-Session-Id", sid).json(&body).send();
+        }
+    }
+    println!("🛑 Asked transmission-daemon to close (session-close)");
+}
+
 pub fn stop_daemon_if_started_by_us() {
     match OWNED_DAEMON_PID.lock().unwrap().take() {
         Some(pid) if is_daemon_process_alive(pid) => {
@@ -321,6 +358,20 @@ pub fn stop_daemon_if_started_by_us() {
             send_signal(pid, libc::SIGTERM);
         }
         Some(_) => remove_pid_file(),
+        None if is_own_flatpak_daemon() => close_daemon_via_rpc(),
         None => println!("ℹ️ Daemon was not started by us, leaving it running"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rpc_port;
+
+    #[test]
+    fn port_from_rpc_url() {
+        assert_eq!(rpc_port("http://localhost:9092/transmission/rpc"), Some(9092));
+        assert_eq!(rpc_port("http://127.0.0.1:9091/transmission/rpc"), Some(9091));
+        assert_eq!(rpc_port("http://[::1]:9093/transmission/rpc"), Some(9093));
+        assert_eq!(rpc_port("http://localhost/transmission/rpc"), None);
     }
 }

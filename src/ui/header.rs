@@ -353,6 +353,28 @@ pub fn create_collapsed_header_bar(
     popover_box.append(&preferences_btn);
     popover_box.append(&about_btn);
 
+    let sep3 = gtk::Separator::new(gtk::Orientation::Horizontal);
+    sep3.set_margin_top(4);
+    sep3.set_margin_bottom(4);
+    popover_box.append(&sep3);
+
+    let quit_btn = gtk::Button::builder()
+        .label("Quit")
+        .css_classes(["flat"])
+        .hexpand(true)
+        .build();
+    quit_btn.child().unwrap().set_halign(gtk::Align::Start);
+    quit_btn.connect_clicked({
+        let popover = popover.clone();
+        move |_| {
+            popover.popdown();
+            if let Some(app) = gtk::gio::Application::default() {
+                app.activate_action("quit", None);
+            }
+        }
+    });
+    popover_box.append(&quit_btn);
+
     popover.set_child(Some(&popover_box));
     menu_button.set_popover(Some(&popover));
 
