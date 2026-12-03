@@ -22,7 +22,19 @@
   <screenshots>
     <screenshot type="default">
       <image>https://raw.githubusercontent.com/m110s/Torrenter/master/data/screenshots/main.png</image>
-      <caption>Torrent list with the sidebar</caption>
+      <caption>Torrents downloading, waiting and seeding</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/m110s/Torrenter/master/data/screenshots/piece-map.png</image>
+      <caption>Piece map of the selected torrent</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/m110s/Torrenter/master/data/screenshots/properties.png</image>
+      <caption>Torrent properties</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/m110s/Torrenter/master/data/screenshots/preferences.png</image>
+      <caption>Preferences with the alternative speed limits</caption>
     </screenshot>
   </screenshots>
   <launchable type="desktop-id">io.github.m110s.Torrenter.desktop</launchable>

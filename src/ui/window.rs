@@ -138,7 +138,9 @@ pub fn build_ui(app: &libadwaita::Application) {
     let split_view = libadwaita::OverlaySplitView::new();
     split_view.set_sidebar(Some(&sidebar));
     split_view.set_content(Some(&main_page));
-    split_view.set_min_sidebar_width(295.0);
+    // 320: sa podrazumevanim GNOME fontom (Adwaita Sans 11) „Downloaded“ u dve kolone
+    // inače puca u „Download-ed“ (295 je bilo dovoljno samo za manje fontove)
+    split_view.set_min_sidebar_width(320.0);
     split_view.set_max_sidebar_width(350.0);
 
     // Piece map panel wraps cijeli split_view — dim pokriva i sidebar i main

@@ -9,7 +9,7 @@
 Torrenter starts and manages its own Transmission daemon (or connects to one that is already running)
 and shows your torrents grouped by what they are doing: downloading, waiting and seeding.
 
-![Torrent list with the sidebar](data/screenshots/main.png)
+![Torrents downloading, waiting and seeding, with the sidebar of the selected torrent](data/screenshots/main.png)
 
 ## Features
 
@@ -29,7 +29,18 @@ and shows your torrents grouped by what they are doing: downloading, waiting and
 
 ## Screenshots
 
-<!-- SCREENSHOTS -->
+<table>
+  <tr>
+    <td width="50%"><img src="data/screenshots/piece-map.png" alt="Piece map"><br><sub><b>Piece map</b> — transfer details and the pieces of the selected torrent.</sub></td>
+    <td width="50%"><img src="data/screenshots/properties.png" alt="Properties"><br><sub><b>Properties</b> — information, peers, trackers, files, limits and health.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="data/screenshots/preferences.png" alt="Preferences"><br><sub><b>Preferences</b> — speed limits and the alternative (turtle) limits.</sub></td>
+    <td width="50%"><img src="data/screenshots/main-dark.png" alt="Dark style"><br><sub><b>Dark style</b>.</sub></td>
+  </tr>
+</table>
+
+The torrents in the screenshots are Blender Foundation open movies (CC BY 3.0) and Linux installation images.
 
 ## Install (Flatpak)
 
