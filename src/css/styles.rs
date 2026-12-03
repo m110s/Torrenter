@@ -247,6 +247,10 @@ progressbar.osd progress {
     color: #e66100;
 }
 
+.limit-indicator:hover {
+    background-color: alpha(#e66100, 0.1);
+}
+
 /* Stopiran torrent - bleđi prikaz */
 .torrent-stopped {
     opacity: 0.6;

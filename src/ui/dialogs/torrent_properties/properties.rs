@@ -23,7 +23,24 @@ static PROPERTIES_LOADING: std::sync::atomic::AtomicBool = std::sync::atomic::At
 /// Otvori Properties za torrent: prvo preuzme SVEŽE detalje (files, peers, trackers…) samo za
 /// taj torrent (~10 ms), pa otvori dijalog. Lista torrenta više ne drži ta teška polja za sve
 /// torrente. Ako preuzimanje ne uspe, koristi podatke iz keša liste.
+/// Tab koji se prikazuje pri otvaranju Properties
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PropertiesTab {
+    Info,
+    /// Klik na ikonicu limita u listi torrenta
+    Limits,
+}
+
 pub fn open_torrent_properties(window: &libadwaita::ApplicationWindow, torrent_id: i32) {
+    open_torrent_properties_on(window, torrent_id, PropertiesTab::Info);
+}
+
+/// Kao `open_torrent_properties`, ali otvara zadati tab
+pub fn open_torrent_properties_on(
+    window: &libadwaita::ApplicationWindow,
+    torrent_id: i32,
+    tab: PropertiesTab,
+) {
     use std::sync::atomic::Ordering;
 
     if crate::ui::torrent_list::types::is_properties_open()
@@ -63,7 +80,7 @@ pub fn open_torrent_properties(window: &libadwaita::ApplicationWindow, torrent_i
             crate::ui::torrent_list::types::get_cached_torrent_info(torrent_id)
         });
         if let Some(torrent) = torrent {
-            show_torrent_properties(&window, &torrent, &url);
+            show_torrent_properties(&window, &torrent, &url, tab);
         }
     });
 }
@@ -71,7 +88,8 @@ pub fn open_torrent_properties(window: &libadwaita::ApplicationWindow, torrent_i
 pub fn show_torrent_properties(
     window: &libadwaita::ApplicationWindow,
     torrent: &TorrentInfo,
-    transmission_url: &str
+    transmission_url: &str,
+    tab: PropertiesTab,
 ) {
     // Ako je Properties već otvoren, ne otvaraj još jedan (npr. višestruki Enter)
     if crate::ui::torrent_list::types::is_properties_open() {
@@ -99,6 +117,9 @@ pub fn show_torrent_properties(
     dialog.add(&files_page);
     dialog.add(&limits_page);
     dialog.add(&health_page);
+    if tab == PropertiesTab::Limits {
+        dialog.set_visible_page(&limits_page);
+    }
 
     // Keyboard navigacija
     let pages = vec![

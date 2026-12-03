@@ -640,7 +640,7 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
     });
     action_button.add_controller(right_click_gesture);
 
-    // Ikonica limita brzine (skrivena kad torrent nema sopstveni limit)
+    // Dugme limita brzine (skriveno kad torrent nema sopstveni limit; klik → Properties › Limits)
     let limit_icon = create_limit_icon(torrent);
     button_box.append(&limit_icon);
     button_box.append(&action_button);
