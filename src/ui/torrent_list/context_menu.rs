@@ -481,15 +481,7 @@ pub fn show_torrent_context_menu(
             }
         };
 
-        // Pokušaj xdg-open pa nautilus kao fallback
-        if let Err(_) = std::process::Command::new("xdg-open")
-            .arg(&folder_to_open)
-            .spawn()
-        {
-            let _ = std::process::Command::new("nautilus")
-                .arg(&folder_to_open)
-                .spawn();
-        }
+        crate::utils::open_folder(None, &folder_to_open);
     });
     action_group.add_action(&open_folder_action);
 

@@ -71,11 +71,7 @@ fn create_download_location_group(torrent: &TorrentInfo) -> libadwaita::Preferen
     let free_space = get_free_space(download_path);
 
     // Skrati putanju ako je predugačka
-    let display_path = if download_path.len() > 50 {
-        format!("{}...", &download_path[..47])
-    } else {
-        download_path.to_string()
-    };
+    let display_path = crate::utils::truncate_chars(download_path, 50);
 
     let location_row = libadwaita::ActionRow::builder()
         .title(&display_path)
@@ -102,16 +98,15 @@ fn create_download_location_group(torrent: &TorrentInfo) -> libadwaita::Preferen
     open_folder_btn.add_css_class("action-button");
 
     let download_dir = torrent.download_dir.clone();
-    open_folder_btn.connect_clicked(move |_| {
+    open_folder_btn.connect_clicked(move |button| {
         let folder_to_open = if let Some(ref dir) = download_dir {
             std::path::PathBuf::from(dir)
         } else {
             dirs::download_dir().unwrap_or_else(|| std::path::PathBuf::from("/home"))
         };
 
-        if let Err(_) = std::process::Command::new("xdg-open").arg(&folder_to_open).spawn() {
-            let _ = std::process::Command::new("nautilus").arg(&folder_to_open).spawn();
-        }
+        let parent = button.root().and_downcast::<gtk::Window>();
+        crate::utils::open_folder(parent.as_ref(), &folder_to_open);
     });
 
     location_row.add_suffix(&open_folder_btn);

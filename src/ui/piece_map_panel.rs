@@ -247,11 +247,7 @@ pub fn update_piece_map_panel(widgets: &PieceMapWidgets, torrent: Option<&Torren
 
     widgets.stack.set_visible_child_name("content");
 
-    let short_name = if t.name.len() > 60 {
-        format!("{}…", &t.name[..60])
-    } else {
-        t.name.clone()
-    };
+    let short_name = crate::utils::truncate_chars(&t.name, 61);
     widgets.header_title.set_title(&short_name);
 
     widgets

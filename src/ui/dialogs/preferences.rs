@@ -100,11 +100,13 @@ fn smart_truncate_path(path: &str, max_length: usize) -> String {
     let start_len = available / 2;
     let end_len = available - start_len;
 
-    let start = &path[..start_len.min(path.len())];
-    let end = if path.len() > end_len {
-        &path[path.len() - end_len..]
+    // Po znakovima, ne bajtovima (ranije `&path[..n]` → pad na putanji sa č / ш)
+    let chars: Vec<char> = path.chars().collect();
+    let start: String = chars.iter().take(start_len).collect();
+    let end: String = if chars.len() > end_len {
+        chars[chars.len() - end_len..].iter().collect()
     } else {
-        ""
+        String::new()
     };
 
     format!("{}...{}", start, end)
