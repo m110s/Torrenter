@@ -67,7 +67,7 @@ pub fn create_limits_page_with_refs(
 
     let dl_entry = libadwaita::EntryRow::builder()
         .title("Download speed limit (KB/s)")
-        .text(&torrent.download_limit.to_string())
+        .text(torrent.download_limit.to_string())
         .sensitive(torrent.download_limit_enabled)
         .build();
 
@@ -79,7 +79,7 @@ pub fn create_limits_page_with_refs(
 
     let ul_entry = libadwaita::EntryRow::builder()
         .title("Upload speed limit (KB/s)")
-        .text(&torrent.upload_limit.to_string())
+        .text(torrent.upload_limit.to_string())
         .sensitive(torrent.upload_limit_enabled)
         .build();
 
@@ -115,20 +115,16 @@ pub fn create_limits_page_with_refs(
         };
 
         let transmission_url = transmission_url.to_string();
-        std::thread::spawn(move || {
-            if let Ok(rt) = tokio::runtime::Runtime::new() {
-                rt.block_on(async {
-                    if let Ok(mut client) = get_transmission_client(&transmission_url) {
-                        match client.set_torrent_speed_limits(torrent_id, dl_limit, ul_limit).await {
-                            // Lista odmah prikaže / skloni ikonicu limita (bez čekanja ciklusa od 2 s)
-                            Ok(_) => crate::ui::torrent_list::trigger_immediate_refresh(),
-                            Err(e) => eprintln!("Failed to set torrent speed limits: {}", e),
-                        }
-                        if let Some(session_id) = &client.session_id {
-                            update_client_session_id(&transmission_url, session_id.clone());
-                        }
-                    }
-                });
+        crate::TOKIO_RUNTIME.spawn(async move {
+            if let Ok(mut client) = get_transmission_client(&transmission_url) {
+                match client.set_torrent_speed_limits(torrent_id, dl_limit, ul_limit).await {
+                    // Lista odmah prikaže / skloni ikonicu limita (bez čekanja ciklusa od 2 s)
+                    Ok(_) => crate::ui::torrent_list::trigger_immediate_refresh(),
+                    Err(e) => eprintln!("Failed to set torrent speed limits: {}", e),
+                }
+                if let Some(session_id) = &client.session_id {
+                    update_client_session_id(&transmission_url, session_id.clone());
+                }
             }
         });
     };

@@ -436,51 +436,21 @@ impl TransmissionClient {
         }
     }
 
-    // AŽURIRANO: Dodana polja za tracker i file podatke + detaljni podaci za properties
-    pub async fn get_torrents(&mut self) -> anyhow::Result<Vec<TorrentInfo>> {
-        let mut arguments = HashMap::new();
-        arguments.insert(
-            "fields",
-            serde_json::json!([
-                "id",
-                "name",
-                "status",
-                "percentDone",
-                "rateDownload",
-                "rateUpload",
-                "totalSize",
-                "downloadedEver",
-                "uploadedEver",
-                "peers",
-                "hashString",
-                // Dodajemo tracker i file polja postepeno
-                "trackers",
-                "trackerStats",
-                "files",
-                "fileStats",
-                "wanted",
-                // Error handling
-                "error",
-                "errorString",
-                // Auto-resume labels
-                "labels"
-            ]),
-        );
-
+    /// Magnet link jednog torrenta (Transmission ga sam pravi, sa ispravnim enkodovanjem i trackerima)
+    pub async fn get_magnet_link(&mut self, id: i32) -> anyhow::Result<Option<String>> {
         let response = self
-            .make_request("torrent-get", serde_json::to_value(arguments)?)
+            .make_request("torrent-get", serde_json::json!({ "fields": ["id", "magnetLink"], "ids": [id] }))
             .await?;
-
-        if let Some(args) = response.arguments {
-            if let Some(torrents) = args.get("torrents") {
-                let torrent_list: Vec<TorrentInfo> = serde_json::from_value(torrents.clone())?;
-                Ok(torrent_list)
-            } else {
-                Ok(vec![])
-            }
-        } else {
-            Ok(vec![])
-        }
+        Ok(response
+            .arguments
+            .as_ref()
+            .and_then(|a| a.get("torrents"))
+            .and_then(|t| t.as_array())
+            .and_then(|t| t.first())
+            .and_then(|t| t.get("magnetLink"))
+            .and_then(|m| m.as_str())
+            .filter(|m| !m.is_empty())
+            .map(str::to_string))
     }
 
     // AŽURIRANA METODA: Dodana nova polja za timeline, ETA i SESSION DATA + addedDate + wanted/priorities

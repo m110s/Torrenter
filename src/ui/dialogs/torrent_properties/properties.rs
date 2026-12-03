@@ -98,7 +98,7 @@ pub fn show_torrent_properties(
     crate::ui::torrent_list::types::set_properties_open(true);
 
     let dialog = libadwaita::PreferencesDialog::builder()
-        .title(&format!("Properties - {}", truncate_name(&torrent.name, 40)))
+        .title(format!("Properties - {}", truncate_name(&torrent.name, 40)))
         .content_width(650)
         .content_height(870)
         .build();

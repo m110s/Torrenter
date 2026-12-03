@@ -103,7 +103,7 @@ fn create_peers_page_internal(
 
     let connected_row = libadwaita::ActionRow::builder()
         .title("Connected Peers")
-        .subtitle(&connected_peers.to_string())
+        .subtitle(connected_peers.to_string())
         .build();
 
     let peers_icon = gtk::Image::from_icon_name("network-transmit-symbolic");
@@ -114,7 +114,7 @@ fn create_peers_page_internal(
 
     let seeders_row = libadwaita::ActionRow::builder()
         .title("Seeders")
-        .subtitle(&seeders.to_string())
+        .subtitle(seeders.to_string())
         .build();
 
     let seed_icon = gtk::Image::from_icon_name("network-transmit-symbolic");
@@ -125,7 +125,7 @@ fn create_peers_page_internal(
 
     let leechers_row = libadwaita::ActionRow::builder()
         .title("Leechers")
-        .subtitle(&leechers.to_string())
+        .subtitle(leechers.to_string())
         .build();
 
     let leech_icon = gtk::Image::from_icon_name("network-transmit-symbolic");
@@ -190,7 +190,7 @@ fn create_peers_page_internal(
 
     // Kreiraj wrapper row za scroll container - OVO JE TITLE ROW!
     let scroll_row = libadwaita::ActionRow::builder()
-        .title(&format!("Peer List ({} total)", connected_peers))
+        .title(format!("Peer List ({} total)", connected_peers))
         .subtitle("Sorted by completion: Seeders first, then by progress")
         .build();
 
@@ -291,13 +291,13 @@ pub fn create_real_peer_list_with_references(
         };
 
         let peer_row = libadwaita::ActionRow::builder()
-            .title(&format!(
+            .title(format!(
                 "{} {} {}",
                 get_country_flag(address),
                 address,
                 safe_peer_client_name(client_name)
             ))
-            .subtitle(&format!(
+            .subtitle(format!(
                 "{} • ↓ {} • ↑ {}",
                 progress_text,
                 format_speed(*rate_to_client),

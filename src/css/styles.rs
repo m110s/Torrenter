@@ -8,7 +8,7 @@ static TOOLTIPS_HIDDEN: AtomicBool = AtomicBool::new(false);
 thread_local! {
     // Čuva referenku na aktivni provider dok je aktivan — uklanjanje zahteva istu referenku
     static TOOLTIP_HIDE_PROVIDER: std::cell::RefCell<Option<gtk::CssProvider>> =
-        std::cell::RefCell::new(None);
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Sakrije sve tooltipe na ekranu (dodaje CSS override)

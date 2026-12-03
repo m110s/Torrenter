@@ -65,7 +65,7 @@ pub fn update_piece_map_from_cache() {
     use crate::ui::torrent_list::types::{get_cached_torrent_info, get_selected_torrent_id};
 
     let selected_id = get_selected_torrent_id();
-    let torrent = selected_id.and_then(|id| get_cached_torrent_info(id));
+    let torrent = selected_id.and_then(get_cached_torrent_info);
 
     PIECE_MAP_WIDGETS.with(|w| {
         if let Some(ref widgets) = *w.borrow() {
@@ -393,7 +393,7 @@ fn update_drawing_height(area: &gtk::DrawingArea, scrolled: &gtk::ScrolledWindow
     let width = if available > 16.0 { available } else { 402.0 };
 
     let cols = ((width / step).floor() as usize).max(1);
-    let rows = (piece_count + cols - 1) / cols;
+    let rows = piece_count.div_ceil(cols);
     let height = (rows as f64 * step + 4.0) as i32;
 
     area.set_content_height(height.max(50));

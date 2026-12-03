@@ -233,7 +233,7 @@ pub fn create_information_page_with_refs(
 
     let progress_row = libadwaita::ActionRow::builder()
         .title("Progress")
-        .subtitle(&format!("{:.1}% complete", effective_progress * 100.0))
+        .subtitle(format!("{:.1}% complete", effective_progress * 100.0))
         .build();
 
     let progress_icon = gtk::Image::from_icon_name("view-continuous-symbolic");
@@ -266,7 +266,7 @@ pub fn create_information_page_with_refs(
 
     let download_speed_row = libadwaita::ActionRow::builder()
         .title("Download Speed")
-        .subtitle(&format_speed(torrent.rate_download))
+        .subtitle(format_speed(torrent.rate_download))
         .build();
 
     let dl_icon = gtk::Image::from_icon_name("network-transmit-symbolic");
@@ -276,7 +276,7 @@ pub fn create_information_page_with_refs(
 
     let upload_speed_row = libadwaita::ActionRow::builder()
         .title("Upload Speed")
-        .subtitle(&format_speed(torrent.rate_upload))
+        .subtitle(format_speed(torrent.rate_upload))
         .build();
 
     let ul_icon = gtk::Image::from_icon_name("network-transmit-symbolic");
@@ -349,7 +349,7 @@ pub fn create_information_page_with_refs(
 
     let total_uploaded_row = libadwaita::ActionRow::builder()
         .title("Total Uploaded")
-        .subtitle(&format_size(torrent.uploaded_ever))
+        .subtitle(format_size(torrent.uploaded_ever))
         .build();
 
     let total_ul_icon = gtk::Image::from_icon_name("go-up-symbolic");
@@ -370,12 +370,14 @@ pub fn create_information_page_with_refs(
     session_ratio_container.set_margin_start(12);
     session_ratio_container.set_margin_end(12);
 
-    let session_time_text = if let Some(activity_date) = torrent.activity_date {
+    // Isto kao osvežavanje (refresh.rs): od start_date; 0 = torrent nije pokretan → "Unknown"
+    // (ranije activity_date — 0 za torrent bez prenosa → "20790d", vreme od 1970)
+    let session_time_text = if let Some(start_date) = torrent.start_date.filter(|&d| d > 0) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64;
-        let session_duration = now - activity_date;
+        let session_duration = now - start_date;
         format_duration(session_duration)
     } else {
         "Unknown".to_string()
@@ -402,7 +404,7 @@ pub fn create_information_page_with_refs(
 
     let ratio_row = libadwaita::ActionRow::builder()
         .title("Share Ratio")
-        .subtitle(&format!("{:.2}", ratio))
+        .subtitle(format!("{:.2}", ratio))
         .build();
 
     let ratio_icon = gtk::Image::from_icon_name("view-dual-symbolic");

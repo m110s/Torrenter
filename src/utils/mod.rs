@@ -21,7 +21,7 @@ pub fn safe_peer_client_name(name: &str) -> String {
         .collect();
 
     // Zatim escape za markup
-    escape_markup(&cleaned.trim())
+    escape_markup(cleaned.trim())
 }
 
 /// Otvori folder u file manager-u preko `gtk::FileLauncher` (portal u Flatpak-u; ranije

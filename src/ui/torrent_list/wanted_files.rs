@@ -53,7 +53,7 @@ pub fn calculate_wanted_files_stats(torrent: &TorrentInfo) -> WantedFilesStats {
 pub fn should_show_wanted_size(torrent: &TorrentInfo) -> bool {
     // `wanted` (0/1 po fajlu) stiže i u lakom fetch-u — files lista nije potrebna
     if let Some(wanted_array) = &torrent.wanted {
-        return wanted_array.iter().any(|&wanted| wanted == 0);
+        return wanted_array.contains(&0);
     }
 
     false

@@ -114,23 +114,20 @@ fn create_trackers_page_internal(torrent: &TorrentInfo, transmission_url: &str) 
     let transmission_url_update = transmission_url.to_string();
     update_button.connect_clicked(move |_button| {
         let transmission_url = transmission_url_update.clone();
-        std::thread::spawn(move || {
-            let rt = tokio::runtime::Runtime::new().unwrap();
-            rt.block_on(async {
-                match get_transmission_client(&transmission_url) {
-                    Ok(mut client) => {
-                        if let Err(e) = client.set_torrent_action(torrent_id, "torrent-reannounce").await {
-                            eprintln!("Failed to reannounce torrent: {}", e);
-                        } else {
-                            println!("✅ Successfully updated trackers for torrent {}", torrent_id);
-                        }
-                        if let Some(session_id) = &client.session_id {
-                            update_client_session_id(&transmission_url, session_id.clone());
-                        }
+        crate::TOKIO_RUNTIME.spawn(async move {
+            match get_transmission_client(&transmission_url) {
+                Ok(mut client) => {
+                    if let Err(e) = client.set_torrent_action(torrent_id, "torrent-reannounce").await {
+                        eprintln!("Failed to reannounce torrent: {}", e);
+                    } else {
+                        println!("✅ Successfully updated trackers for torrent {}", torrent_id);
                     }
-                    Err(e) => eprintln!("Failed to update trackers: {}", e),
+                    if let Some(session_id) = &client.session_id {
+                        update_client_session_id(&transmission_url, session_id.clone());
+                    }
                 }
-            });
+                Err(e) => eprintln!("Failed to update trackers: {}", e),
+            }
         });
     });
 
@@ -223,7 +220,7 @@ fn create_trackers_page_internal(torrent: &TorrentInfo, transmission_url: &str) 
 
     // Kreiraj wrapper row za scroll container
     let scroll_row = libadwaita::ActionRow::builder()
-        .title(&format!("Tracker List ({} total)", tracker_count))
+        .title(format!("Tracker List ({} total)", tracker_count))
         .subtitle("Real-time tracker status - auto-refreshing every 3 seconds")
         .build();
 
@@ -390,8 +387,8 @@ pub fn create_real_tracker_list_with_checkboxes(
         };
 
         let tracker_row = libadwaita::ActionRow::builder()
-            .title(&format!("{} {}", status_emoji, extract_tracker_domain(announce)))
-            .subtitle(&format!(
+            .title(format!("{} {}", status_emoji, extract_tracker_domain(announce)))
+            .subtitle(format!(
                 "Last announce: {} • {} • Seeders: {} • Leechers: {}",
                 last_announce_text,
                 status_text,
@@ -435,8 +432,8 @@ pub fn create_basic_tracker_list_with_checkboxes(
         let tracker_id = tracker.get("id").and_then(|id| id.as_i64()).unwrap_or(index as i64) as i32;
 
         let tracker_row = libadwaita::ActionRow::builder()
-            .title(&extract_tracker_domain(announce))
-            .subtitle(&format!("URL: {}", announce))
+            .title(extract_tracker_domain(announce))
+            .subtitle(format!("URL: {}", announce))
             .build();
 
         let tracker_icon = gtk::Image::from_icon_name("network-server-symbolic");

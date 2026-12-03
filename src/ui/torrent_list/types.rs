@@ -34,22 +34,24 @@ pub fn set_properties_open(open: bool) {
 }
 
 // Global flag to prevent refresh while context menu is open
-lazy_static::lazy_static! {
-    pub static ref CONTEXT_MENU_OPEN: Arc<Mutex<bool>> = Arc::new(Mutex::new(false));
+pub static CONTEXT_MENU_OPEN: std::sync::LazyLock<Arc<Mutex<bool>>> =
+    std::sync::LazyLock::new(|| Arc::new(Mutex::new(false)));
 
-    // Progress sorting order tracking
-    pub static ref PROGRESS_SORTED_ORDER: Arc<Mutex<Vec<i32>>> = Arc::new(Mutex::new(Vec::new()));
+// Progress sorting order tracking
+pub static PROGRESS_SORTED_ORDER: std::sync::LazyLock<Arc<Mutex<Vec<i32>>>> =
+    std::sync::LazyLock::new(|| Arc::new(Mutex::new(Vec::new())));
 
-    // Visible torrent ID order (for keyboard navigation) — updated on every full rebuild
-    pub static ref VISIBLE_TORRENT_ORDER: Arc<Mutex<Vec<i32>>> = Arc::new(Mutex::new(Vec::new()));
+// Visible torrent ID order (for keyboard navigation) — updated on every full rebuild
+pub static VISIBLE_TORRENT_ORDER: std::sync::LazyLock<Arc<Mutex<Vec<i32>>>> =
+    std::sync::LazyLock::new(|| Arc::new(Mutex::new(Vec::new())));
 
-    // Cache of TorrentInfo by ID — updated on every refresh, used for Enter key (properties)
-    pub static ref TORRENT_INFO_CACHE: Arc<Mutex<HashMap<i32, crate::transmission::TorrentInfo>>> =
-        Arc::new(Mutex::new(HashMap::new()));
+// Cache of TorrentInfo by ID — updated on every refresh, used for Enter key (properties)
+pub static TORRENT_INFO_CACHE: std::sync::LazyLock<Arc<Mutex<HashMap<i32, crate::transmission::TorrentInfo>>>> =
+    std::sync::LazyLock::new(|| Arc::new(Mutex::new(HashMap::new())));
 
-    // Filter state — empty set means show all
-    pub static ref FILTER_STATE: Arc<Mutex<HashSet<u8>>> = Arc::new(Mutex::new(HashSet::new()));
-}
+// Filter state — empty set means show all
+pub static FILTER_STATE: std::sync::LazyLock<Arc<Mutex<HashSet<u8>>>> =
+    std::sync::LazyLock::new(|| Arc::new(Mutex::new(HashSet::new())));
 
 /// Returns true if torrent passes current filter (with labels support for pending).
 /// Empty filter = show all. Otherwise torrent status must match one of the selected groups.
@@ -63,18 +65,16 @@ pub fn torrent_matches_filter_with_labels(status: i32, labels: &[String]) -> boo
         let is_pending = status == 0 && has_pending_label(labels);
 
         // Queued filter (3) should also include pending torrents
-        if filter.contains(&3) {
-            if status == 3 || status == 5 || is_pending {
+        if filter.contains(&3)
+            && (status == 3 || status == 5 || is_pending) {
                 return true;
             }
-        }
 
         // Stopped filter (0) should EXCLUDE pending torrents
-        if filter.contains(&0) {
-            if status == 0 && !is_pending {
+        if filter.contains(&0)
+            && status == 0 && !is_pending {
                 return true;
             }
-        }
 
         // Other filters match by status (but exclude status 0 since we handled it above)
         if status != 0 {
@@ -128,10 +128,8 @@ pub fn update_torrent_info_cache(torrents: &[crate::transmission::TorrentInfo]) 
 pub type TorrentWidgetCache = Rc<RefCell<HashMap<i32, TorrentWidgetRefs>>>;
 
 // Global cache for bandwidth priority - updated on refresh
-lazy_static::lazy_static! {
-    pub static ref TORRENT_PRIORITY_CACHE: std::sync::Mutex<HashMap<i32, i32>> =
-        std::sync::Mutex::new(HashMap::new());
-}
+pub static TORRENT_PRIORITY_CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<i32, i32>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
 
 // Struct za čuvanje widget referenci - JEDNOSTAVAN pristup
 #[derive(Clone)]
@@ -349,8 +347,8 @@ pub fn should_rebuild_for_progress_order_change(
 
 // ===== PENDING QUEUE HELPER FUNCTIONS =====
 
-/// Pending label format: "pending:target:queue_position"
-/// Example: "pending:1:0" = target 1, queue position 0 (first in queue)
+// Pending label format: "pending:target:queue_position"
+// Example: "pending:1:0" = target 1, queue position 0 (first in queue)
 
 /// Checks if torrent has pending label
 pub fn has_pending_label(labels: &[String]) -> bool {

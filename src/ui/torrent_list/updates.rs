@@ -121,26 +121,25 @@ pub fn mark_daemon_result(result: &anyhow::Result<()>) {
 use std::sync::Mutex;
 use std::collections::HashMap;
 
-lazy_static::lazy_static! {
-    static ref REFRESH_TRIGGER: Mutex<Option<tokio::sync::mpsc::UnboundedSender<()>>> = Mutex::new(None);
+static REFRESH_TRIGGER: std::sync::LazyLock<Mutex<Option<tokio::sync::mpsc::UnboundedSender<()>>>> =
+    std::sync::LazyLock::new(|| Mutex::new(None));
 
-    // Veličine fajlova po torrentu (ne menjaju se) — za wanted statistiku bez teškog fetch-a
-    static ref FILE_LENGTHS_CACHE: Mutex<HashMap<i32, Vec<i64>>> = Mutex::new(HashMap::new());
+// Veličine fajlova po torrentu (ne menjaju se) — za wanted statistiku bez teškog fetch-a
+static FILE_LENGTHS_CACHE: std::sync::LazyLock<Mutex<HashMap<i32, Vec<i64>>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
-    // Poruka greške ako daemon nije mogao da se pokrene
-    static ref DAEMON_ERROR: Mutex<Option<String>> = Mutex::new(None);
+// Poruka greške ako daemon nije mogao da se pokrene
+static DAEMON_ERROR: std::sync::LazyLock<Mutex<Option<String>>> =
+    std::sync::LazyLock::new(|| Mutex::new(None));
 
-    // Track initial downloaded_ever/uploaded_ever for each torrent when app starts
-    // Key: torrent ID, Value: (initial_downloaded, initial_uploaded)
-    static ref TORRENT_SESSION_BASELINE: Mutex<HashMap<i32, (i64, i64)>> = Mutex::new(HashMap::new());
+// Track initial downloaded_ever/uploaded_ever for each torrent when app starts
+// Key: torrent ID, Value: (initial_downloaded, initial_uploaded)
+static TORRENT_SESSION_BASELINE: std::sync::LazyLock<Mutex<HashMap<i32, (i64, i64)>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
-    // Track app start time (for "Started" display - shows time from app start for active torrents)
-    static ref APP_START_TIME: Mutex<Option<i64>> = Mutex::new(None);
-
-    // Track initial seconds_downloading for each torrent (for session "Active" time)
-    // Key: torrent ID, Value: initial_seconds_downloading
-    static ref TORRENT_ACTIVE_TIME_BASELINE: Mutex<HashMap<i32, i64>> = Mutex::new(HashMap::new());
-}
+// Track app start time (for "Started" display - shows time from app start for active torrents)
+static APP_START_TIME: std::sync::LazyLock<Mutex<Option<i64>>> =
+    std::sync::LazyLock::new(|| Mutex::new(None));
 
 /// Public function to trigger immediate refresh after user actions (add, remove, pause, etc.)
 /// This bypasses the 2-second polling loop and updates UI instantly
@@ -492,7 +491,7 @@ async fn fetch_torrents_and_stats_async(
     let partial_ids: Vec<i32> = torrents
         .iter()
         .filter(|t| t.files.is_none())
-        .filter(|t| t.wanted.as_ref().is_some_and(|w| w.iter().any(|&x| x == 0)))
+        .filter(|t| t.wanted.as_ref().is_some_and(|w| w.contains(&0)))
         .map(|t| t.id)
         .collect();
     if !partial_ids.is_empty() {

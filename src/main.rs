@@ -1,6 +1,6 @@
 use gtk::prelude::*;
 use libadwaita::prelude::AdwDialogExt;
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use std::sync::{Arc, Mutex};
 
 // Module imports
@@ -20,10 +20,10 @@ use ui::build_ui;
 use utils::stop_daemon_if_started_by_us;
 
 // Trenutak pokretanja procesa (za merenje vremena do prve liste torrenta)
-pub static APP_LAUNCH: Lazy<std::time::Instant> = Lazy::new(std::time::Instant::now);
+pub static APP_LAUNCH: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
 
 // Global Tokio runtime - created once, reused everywhere
-pub static TOKIO_RUNTIME: Lazy<tokio::runtime::Runtime> = Lazy::new(|| {
+pub static TOKIO_RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -50,13 +50,12 @@ where
 }
 
 // Global client instance to reuse session - using Arc<Mutex> for thread safety
-lazy_static::lazy_static! {
-    static ref TRANSMISSION_CLIENT: Arc<Mutex<Option<transmission::TransmissionClient>>> =
-        Arc::new(Mutex::new(None));
+static TRANSMISSION_CLIENT: std::sync::LazyLock<Arc<Mutex<Option<transmission::TransmissionClient>>>> =
+    std::sync::LazyLock::new(|| Arc::new(Mutex::new(None)));
 
-    // Global storage for startup magnet link or torrent file path
-    static ref STARTUP_TORRENT_ARG: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
-}
+// Global storage for startup magnet link or torrent file path
+static STARTUP_TORRENT_ARG: std::sync::LazyLock<Arc<Mutex<Option<String>>>> =
+    std::sync::LazyLock::new(|| Arc::new(Mutex::new(None)));
 
 // Helper function to get or create client - make it public for modules
 pub fn get_transmission_client(url: &str) -> anyhow::Result<transmission::TransmissionClient> {
@@ -170,7 +169,7 @@ fn initialize_theme() {
 }
 
 fn main() -> anyhow::Result<()> {
-    Lazy::force(&APP_LAUNCH);
+    LazyLock::force(&APP_LAUNCH);
 
     // Initialize GTK
     gtk::init()?;

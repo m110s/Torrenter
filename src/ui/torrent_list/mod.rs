@@ -2,6 +2,7 @@
 mod context_menu;
 pub mod refresh; // CHANGED: made public
 mod row_creation;
+mod row_text;
 mod sections;
 pub mod types;
 mod updates;
@@ -18,3 +19,4 @@ pub use updates::{
 };
 pub use types::set_filter_state;
 pub use types::TorrentWidgetCache;
+

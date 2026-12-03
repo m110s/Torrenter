@@ -75,7 +75,7 @@ fn create_download_location_group(torrent: &TorrentInfo) -> libadwaita::Preferen
 
     let location_row = libadwaita::ActionRow::builder()
         .title(&display_path)
-        .subtitle(&format!("💾 Available Space: {}  •  Click to open folder", format_size(free_space)))
+        .subtitle(format!("💾 Available Space: {}  •  Click to open folder", format_size(free_space)))
         .subtitle_selectable(true)
         .build();
 
@@ -203,7 +203,7 @@ fn create_file_summary_group(torrent: &TorrentInfo) -> (libadwaita::PreferencesG
     };
 
     let file_info_row = libadwaita::ActionRow::builder()
-        .title(&format!("Total Size: {} • {:.1}% complete",
+        .title(format!("Total Size: {} • {:.1}% complete",
                        size_text,
                        effective_progress * 100.0))
         .subtitle(&downloaded_text)
@@ -274,8 +274,8 @@ pub fn get_free_space(path: &str) -> i64 {
             let stat = stat.assume_init();
 
             // Free space = free blocks * block size
-            let free_space = stat.f_bavail as i64 * stat.f_frsize as i64;
-            free_space
+            
+            stat.f_bavail as i64 * stat.f_frsize as i64
         } else {
             // Fallback - pokušaj sa parent direktorijumom
             if let Some(parent) = std::path::Path::new(path).parent() {

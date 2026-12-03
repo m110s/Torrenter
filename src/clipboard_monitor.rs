@@ -3,11 +3,15 @@ use std::sync::{Arc, Mutex};
 // Uklonjen unused import libadwaita::prelude::*
 
 // Global state za poslednji clipboard sadržaj
-lazy_static::lazy_static! {
-    static ref LAST_CLIPBOARD_CONTENT: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
-    static ref NOTIFICATION_SHOWN: Arc<Mutex<bool>> = Arc::new(Mutex::new(false));
-    static ref IGNORED_CONTENT: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));  // Sadržaj koji treba ignorisati
-}
+static LAST_CLIPBOARD_CONTENT: std::sync::LazyLock<Arc<Mutex<String>>> =
+    std::sync::LazyLock::new(|| Arc::new(Mutex::new(String::new())));
+static NOTIFICATION_SHOWN: std::sync::LazyLock<Arc<Mutex<bool>>> =
+    std::sync::LazyLock::new(|| Arc::new(Mutex::new(false)));
+static IGNORED_CONTENT: std::sync::LazyLock<Arc<Mutex<String>>> =
+    std::sync::LazyLock::new(|| Arc::new(Mutex::new(String::new())));  // Sadržaj koji treba ignorisati
+
+/// Koliko puta je provera clipboard-a odložena jer lista torrenta još nije učitana
+static LIST_WAIT_RETRIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 pub struct ClipboardMonitor {
     window: libadwaita::ApplicationWindow,
@@ -227,6 +231,28 @@ fn check_for_magnet_link(text: &str, revealer: &gtk::Revealer) {
         return;
     }
 
+    // Lista torrenta još nije učitana (provera pri pokretanju) — sačekaj je, da link za
+    // torrent koji već postoji ne ponudi dodavanje; najviše 5 × 2 s (lista može biti prazna)
+    let list_empty = crate::ui::torrent_list::types::TORRENT_INFO_CACHE
+        .lock()
+        .map(|c| c.is_empty())
+        .unwrap_or(false);
+    if list_empty && LIST_WAIT_RETRIES.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 5 {
+        if let Ok(mut last) = LAST_CLIPBOARD_CONTENT.lock() {
+            last.clear();
+        }
+        let text = text.to_string();
+        let revealer = revealer.clone();
+        gtk::glib::timeout_add_seconds_local_once(2, move || check_for_magnet_link(&text, &revealer));
+        return;
+    }
+
+    // Torrent sa ovim info-hash-om je već u listi (npr. "Copy Magnet Link" iz same
+    // aplikacije) — ne nudi ponovno dodavanje
+    if magnet_already_added(text) {
+        return;
+    }
+
     // Proveri da li je notifikacija već prikazana
     let already_shown = {
         let mut shown = NOTIFICATION_SHOWN.lock().unwrap();
@@ -343,4 +369,60 @@ pub fn setup_clipboard_monitoring(window: &libadwaita::ApplicationWindow) -> gtk
     monitor.start_monitoring();
 
     revealer
+}
+
+/// Info-hash iz magnet linka kao mala hex slova (40 znakova); podržava hex i base32 oblik
+fn magnet_info_hash(magnet: &str) -> Option<String> {
+    let start = magnet.to_ascii_lowercase().find("xt=urn:btih:")? + "xt=urn:btih:".len();
+    let hash: String = magnet[start..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+    match hash.len() {
+        40 if hash.chars().all(|c| c.is_ascii_hexdigit()) => Some(hash.to_ascii_lowercase()),
+        32 => base32_to_hex(&hash),
+        _ => None,
+    }
+}
+
+/// RFC 4648 base32 (32 znaka) → hex (40 znakova)
+fn base32_to_hex(s: &str) -> Option<String> {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let mut bits: u64 = 0;
+    let mut nbits = 0;
+    let mut out = String::with_capacity(40);
+    for c in s.to_ascii_uppercase().bytes() {
+        let v = ALPHABET.iter().position(|&a| a == c)? as u64;
+        bits = (bits << 5) | v;
+        nbits += 5;
+        if nbits >= 8 {
+            nbits -= 8;
+            out.push_str(&format!("{:02x}", (bits >> nbits) & 0xff));
+        }
+    }
+    (out.len() == 40).then_some(out)
+}
+
+fn magnet_already_added(magnet: &str) -> bool {
+    let Some(hash) = magnet_info_hash(magnet) else { return false };
+    crate::ui::torrent_list::types::TORRENT_INFO_CACHE
+        .lock()
+        .map(|cache| {
+            cache.values().any(|t| {
+                t.hash_string.as_deref().map(|h| h.eq_ignore_ascii_case(&hash)).unwrap_or(false)
+            })
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::magnet_info_hash;
+
+    #[test]
+    fn info_hash_hex_and_base32() {
+        let hex = "magnet:?xt=urn:btih:6465AAC05C6EB72D5D0664F3A831A12F6AD29A9F&dn=x";
+        assert_eq!(magnet_info_hash(hex).as_deref(), Some("6465aac05c6eb72d5d0664f3a831a12f6ad29a9f"));
+        // isti hash u base32 obliku
+        let b32 = "magnet:?xt=urn:btih:MRS2VQC4N23S2XIGMTZ2QMNBF5VNFGU7&dn=x";
+        assert_eq!(magnet_info_hash(b32).as_deref(), Some("6465aac05c6eb72d5d0664f3a831a12f6ad29a9f"));
+        assert_eq!(magnet_info_hash("magnet:?dn=nothing"), None);
+    }
 }

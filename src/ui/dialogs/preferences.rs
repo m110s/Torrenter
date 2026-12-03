@@ -69,8 +69,8 @@ fn get_free_space(path: &str) -> i64 {
 
         if libc::statvfs(c_path.as_ptr(), stat.as_mut_ptr()) == 0 {
             let stat = stat.assume_init();
-            let free_space = stat.f_bavail as i64 * stat.f_frsize as i64;
-            free_space
+            
+            stat.f_bavail as i64 * stat.f_frsize as i64
         } else {
             if let Some(parent) = std::path::Path::new(path).parent() {
                 if let Some(parent_str) = parent.to_str() {
@@ -463,14 +463,14 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
 
     let dl_speed_row = libadwaita::EntryRow::builder()
         .title("Download speed limit")
-        .text(&config.borrow().max_download_speed.to_string())
+        .text(config.borrow().max_download_speed.to_string())
         .build();
 
     let config_for_callback = config.clone();
     dl_speed_row.connect_changed(move |entry_row| {
         let text = entry_row.text();
         if let Ok(value) = text.parse::<u32>() {
-            if value >= 1 && value <= 999999 {
+            if (1..=999999).contains(&value) {
                 config_for_callback.borrow_mut().max_download_speed = value;
                 entry_row.remove_css_class("error");
             } else {
@@ -504,14 +504,14 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
 
     let ul_speed_row = libadwaita::EntryRow::builder()
         .title("Upload speed limit")
-        .text(&config.borrow().max_upload_speed.to_string())
+        .text(config.borrow().max_upload_speed.to_string())
         .build();
 
     let config_for_ul_callback = config.clone();
     ul_speed_row.connect_changed(move |entry_row| {
         let text = entry_row.text();
         if let Ok(value) = text.parse::<u32>() {
-            if value >= 1 && value <= 999999 {
+            if (1..=999999).contains(&value) {
                 config_for_ul_callback.borrow_mut().max_upload_speed = value;
                 entry_row.remove_css_class("error");
             } else {
@@ -842,7 +842,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
         // Apply speed limits (non-blocking, spawns on global runtime)
         {
             let config_borrow = config_clone.borrow();
-            apply_speed_limits_to_transmission(&*config_borrow);
+            apply_speed_limits_to_transmission(&config_borrow);
         }
     });
 

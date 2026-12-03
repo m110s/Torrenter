@@ -27,7 +27,7 @@ pub fn create_health_page(torrent: &TorrentInfo, transmission_url: &str) -> (lib
 
     let meta_row = libadwaita::ActionRow::builder()
         .title("Metadata fetch")
-        .subtitle(&metadata_subtitle(torrent))
+        .subtitle(metadata_subtitle(torrent))
         .build();
 
     let private_row = libadwaita::ActionRow::builder()
@@ -58,31 +58,31 @@ pub fn create_health_page(torrent: &TorrentInfo, transmission_url: &str) -> (lib
 
     let total_row = libadwaita::ActionRow::builder()
         .title("Total connected")
-        .subtitle(&total.to_string())
+        .subtitle(total.to_string())
         .build();
     let choking_row = libadwaita::ActionRow::builder()
         .title("Choking us")
-        .subtitle(&choking_subtitle(choking, total))
+        .subtitle(choking_subtitle(choking, total))
         .build();
     peer_group.add(&make_row_pair(total_row.clone(), choking_row.clone()));
 
     let downloading_row = libadwaita::ActionRow::builder()
         .title("Downloading from")
-        .subtitle(&downloading.to_string())
+        .subtitle(downloading.to_string())
         .build();
     let encrypted_row = libadwaita::ActionRow::builder()
         .title("Encrypted")
-        .subtitle(&encrypted.to_string())
+        .subtitle(encrypted.to_string())
         .build();
     peer_group.add(&make_row_pair(downloading_row.clone(), encrypted_row.clone()));
 
     let via_dht_row = libadwaita::ActionRow::builder()
         .title("Via DHT")
-        .subtitle(&via_dht.to_string())
+        .subtitle(via_dht.to_string())
         .build();
     let via_pex_row = libadwaita::ActionRow::builder()
         .title("Via PEX")
-        .subtitle(&via_pex.to_string())
+        .subtitle(via_pex.to_string())
         .build();
     peer_group.add(&make_row_pair(via_dht_row.clone(), via_pex_row.clone()));
 

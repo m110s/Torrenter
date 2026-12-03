@@ -282,7 +282,7 @@ pub fn update_info_widgets(widgets: &InfoWidgets, torrent: &crate::transmission:
         .set_subtitle(&format_size(torrent.uploaded_ever));
 
     // Session data - PRAVI SESSION CALCULATION
-    let session_text = if let Some(start_date) = torrent.start_date {
+    let session_text = if let Some(start_date) = torrent.start_date.filter(|&d| d > 0) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()

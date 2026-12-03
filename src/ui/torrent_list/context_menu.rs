@@ -366,29 +366,26 @@ pub fn show_torrent_context_menu(
 
         // ISPRAVKA: Koristi set_torrent_priority metodu
         let transmission_url = crate::config::transmission_url();
-        std::thread::spawn(move || {
-            let rt = tokio::runtime::Runtime::new().unwrap();
-            rt.block_on(async {
-                match get_transmission_client(&transmission_url) {
-                    Ok(mut client) => {
-                        if let Err(e) = client.set_torrent_priority(torrent_id, "high").await {
-                            eprintln!(
-                                "Failed to set high priority for torrent {}: {}",
-                                torrent_id, e
-                            );
-                        } else {
-                            println!("✅ Set high priority for torrent {}", torrent_id);
-                            // Trigger immediate UI refresh (thread-safe: Mutex + mpsc).
-                            // NE MainContext::spawn_local — sa ovog threada panikuje.
-                            super::trigger_immediate_refresh();
-                        }
-                        if let Some(session_id) = &client.session_id {
-                            update_client_session_id(&transmission_url, session_id.clone());
-                        }
+        crate::TOKIO_RUNTIME.spawn(async move {
+            match get_transmission_client(&transmission_url) {
+                Ok(mut client) => {
+                    if let Err(e) = client.set_torrent_priority(torrent_id, "high").await {
+                        eprintln!(
+                            "Failed to set high priority for torrent {}: {}",
+                            torrent_id, e
+                        );
+                    } else {
+                        println!("✅ Set high priority for torrent {}", torrent_id);
+                        // Trigger immediate UI refresh (thread-safe: Mutex + mpsc).
+                        // NE MainContext::spawn_local — sa ovog threada panikuje.
+                        super::trigger_immediate_refresh();
                     }
-                    Err(e) => eprintln!("Failed to create client: {}", e),
+                    if let Some(session_id) = &client.session_id {
+                        update_client_session_id(&transmission_url, session_id.clone());
+                    }
                 }
-            });
+                Err(e) => eprintln!("Failed to create client: {}", e),
+            }
         });
     });
     action_group.add_action(&priority_high_action);
@@ -400,29 +397,26 @@ pub fn show_torrent_context_menu(
         }
 
         let transmission_url = crate::config::transmission_url();
-        std::thread::spawn(move || {
-            let rt = tokio::runtime::Runtime::new().unwrap();
-            rt.block_on(async {
-                match get_transmission_client(&transmission_url) {
-                    Ok(mut client) => {
-                        if let Err(e) = client.set_torrent_priority(torrent_id, "normal").await {
-                            eprintln!(
-                                "Failed to set normal priority for torrent {}: {}",
-                                torrent_id, e
-                            );
-                        } else {
-                            println!("✅ Set normal priority for torrent {}", torrent_id);
-                            // Trigger immediate UI refresh (thread-safe: Mutex + mpsc).
-                            // NE MainContext::spawn_local — sa ovog threada panikuje.
-                            super::trigger_immediate_refresh();
-                        }
-                        if let Some(session_id) = &client.session_id {
-                            update_client_session_id(&transmission_url, session_id.clone());
-                        }
+        crate::TOKIO_RUNTIME.spawn(async move {
+            match get_transmission_client(&transmission_url) {
+                Ok(mut client) => {
+                    if let Err(e) = client.set_torrent_priority(torrent_id, "normal").await {
+                        eprintln!(
+                            "Failed to set normal priority for torrent {}: {}",
+                            torrent_id, e
+                        );
+                    } else {
+                        println!("✅ Set normal priority for torrent {}", torrent_id);
+                        // Trigger immediate UI refresh (thread-safe: Mutex + mpsc).
+                        // NE MainContext::spawn_local — sa ovog threada panikuje.
+                        super::trigger_immediate_refresh();
                     }
-                    Err(e) => eprintln!("Failed to create client: {}", e),
+                    if let Some(session_id) = &client.session_id {
+                        update_client_session_id(&transmission_url, session_id.clone());
+                    }
                 }
-            });
+                Err(e) => eprintln!("Failed to create client: {}", e),
+            }
         });
     });
     action_group.add_action(&priority_normal_action);
@@ -434,29 +428,26 @@ pub fn show_torrent_context_menu(
         }
 
         let transmission_url = crate::config::transmission_url();
-        std::thread::spawn(move || {
-            let rt = tokio::runtime::Runtime::new().unwrap();
-            rt.block_on(async {
-                match get_transmission_client(&transmission_url) {
-                    Ok(mut client) => {
-                        if let Err(e) = client.set_torrent_priority(torrent_id, "low").await {
-                            eprintln!(
-                                "Failed to set low priority for torrent {}: {}",
-                                torrent_id, e
-                            );
-                        } else {
-                            println!("✅ Set low priority for torrent {}", torrent_id);
-                            // Trigger immediate UI refresh (thread-safe: Mutex + mpsc).
-                            // NE MainContext::spawn_local — sa ovog threada panikuje.
-                            super::trigger_immediate_refresh();
-                        }
-                        if let Some(session_id) = &client.session_id {
-                            update_client_session_id(&transmission_url, session_id.clone());
-                        }
+        crate::TOKIO_RUNTIME.spawn(async move {
+            match get_transmission_client(&transmission_url) {
+                Ok(mut client) => {
+                    if let Err(e) = client.set_torrent_priority(torrent_id, "low").await {
+                        eprintln!(
+                            "Failed to set low priority for torrent {}: {}",
+                            torrent_id, e
+                        );
+                    } else {
+                        println!("✅ Set low priority for torrent {}", torrent_id);
+                        // Trigger immediate UI refresh (thread-safe: Mutex + mpsc).
+                        // NE MainContext::spawn_local — sa ovog threada panikuje.
+                        super::trigger_immediate_refresh();
                     }
-                    Err(e) => eprintln!("Failed to create client: {}", e),
+                    if let Some(session_id) = &client.session_id {
+                        update_client_session_id(&transmission_url, session_id.clone());
+                    }
                 }
-            });
+                Err(e) => eprintln!("Failed to create client: {}", e),
+            }
         });
     });
     action_group.add_action(&priority_low_action);
@@ -524,24 +515,21 @@ pub fn show_torrent_context_menu(
             *menu_open = false;
         }
         let transmission_url = crate::config::transmission_url();
-        std::thread::spawn(move || {
-            let rt = tokio::runtime::Runtime::new().unwrap();
-            rt.block_on(async {
-                match get_transmission_client(&transmission_url) {
-                    Ok(mut client) => {
-                        if let Err(e) = client
-                            .set_torrent_action(torrent_id, "torrent-reannounce")
-                            .await
-                        {
-                            eprintln!("Failed to reannounce torrent {}: {}", torrent_id, e);
-                        }
-                        if let Some(session_id) = &client.session_id {
-                            update_client_session_id(&transmission_url, session_id.clone());
-                        }
+        crate::TOKIO_RUNTIME.spawn(async move {
+            match get_transmission_client(&transmission_url) {
+                Ok(mut client) => {
+                    if let Err(e) = client
+                        .set_torrent_action(torrent_id, "torrent-reannounce")
+                        .await
+                    {
+                        eprintln!("Failed to reannounce torrent {}: {}", torrent_id, e);
                     }
-                    Err(e) => eprintln!("Failed to create client: {}", e),
+                    if let Some(session_id) = &client.session_id {
+                        update_client_session_id(&transmission_url, session_id.clone());
+                    }
                 }
-            });
+                Err(e) => eprintln!("Failed to create client: {}", e),
+            }
         });
     });
     action_group.add_action(&reannounce_action);
@@ -608,80 +596,27 @@ pub fn show_torrent_context_menu(
 // ISPRAVKA: Funkcija za kopiranje magnet linka - koristi idle_add_once umesto MainContext::invoke
 pub fn copy_magnet_link(torrent_id: i32, transmission_url: &str) {
     let transmission_url = transmission_url.to_string();
-    std::thread::spawn(move || {
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        rt.block_on(async {
-            match get_transmission_client(&transmission_url) {
-                Ok(mut client) => {
-                    // Koristi postojeću get_torrents metodu i filtriraj po ID-u
-                    match client.get_torrents().await {
-                        Ok(torrents) => {
-                            if let Some(torrent) = torrents.iter().find(|t| t.id == torrent_id) {
-                                if let Some(hash) = &torrent.hash_string {
-                                    if !hash.is_empty() {
-                                        // Kreiraj magnet link - jednostavno enkodiranje
-                                        let encoded_name = torrent
-                                            .name
-                                            .replace(" ", "%20")
-                                            .replace("&", "%26")
-                                            .replace("#", "%23")
-                                            .replace("?", "%3F")
-                                            .replace("=", "%3D")
-                                            .replace("+", "%2B")
-                                            .replace("[", "%5B")
-                                            .replace("]", "%5D")
-                                            .replace("(", "%28")
-                                            .replace(")", "%29");
-
-                                        let magnet_link = format!(
-                                            "magnet:?xt=urn:btih:{}&dn={}",
-                                            hash, encoded_name
-                                        );
-
-                                        let name_clone = torrent.name.clone();
-
-                                        // ISPRAVKA: Koristi idle_add_once umesto MainContext::invoke
-                                        gtk::glib::idle_add_once(move || {
-                                            if let Some(display) = gtk::gdk::Display::default() {
-                                                let clipboard = display.clipboard();
-                                                clipboard.set_text(&magnet_link);
-                                                println!(
-                                                    "✓ Magnet link copied to clipboard for: {}",
-                                                    name_clone
-                                                );
-                                            } else {
-                                                println!("⚠️ GTK clipboard not available");
-                                                println!(
-                                                    "🧲 Magnet link for '{}': {}",
-                                                    name_clone, magnet_link
-                                                );
-                                            }
-                                        });
-                                    } else {
-                                        eprintln!(
-                                            "❌ No hash available for torrent {}",
-                                            torrent_id
-                                        );
-                                    }
-                                } else {
-                                    eprintln!(
-                                        "❌ Hash string not available for torrent {}",
-                                        torrent_id
-                                    );
-                                }
-                            } else {
-                                eprintln!("❌ Torrent {} not found", torrent_id);
-                            }
-                        }
-                        Err(e) => eprintln!("❌ Failed to get torrents: {}", e),
+    crate::TOKIO_RUNTIME.spawn(async move {
+        let mut client = match get_transmission_client(&transmission_url) {
+            Ok(client) => client,
+            Err(e) => return eprintln!("❌ Failed to create client: {}", e),
+        };
+        // Samo polje magnetLink za ovaj torrent (ranije: peers / trackers / files SVIH torrenta
+        // + ručno sklapanje linka sa nepotpunim enkodovanjem imena)
+        match client.get_magnet_link(torrent_id).await {
+            Ok(Some(magnet_link)) => {
+                gtk::glib::idle_add_once(move || {
+                    if let Some(display) = gtk::gdk::Display::default() {
+                        display.clipboard().set_text(&magnet_link);
+                        println!("✓ Magnet link copied to clipboard (torrent {})", torrent_id);
                     }
-
-                    if let Some(session_id) = &client.session_id {
-                        update_client_session_id(&transmission_url, session_id.clone());
-                    }
-                }
-                Err(e) => eprintln!("❌ Failed to create client: {}", e),
+                });
             }
-        });
+            Ok(None) => eprintln!("❌ No magnet link for torrent {}", torrent_id),
+            Err(e) => eprintln!("❌ Failed to get magnet link: {}", e),
+        }
+        if let Some(session_id) = &client.session_id {
+            update_client_session_id(&transmission_url, session_id.clone());
+        }
     });
 }
