@@ -442,18 +442,12 @@ stackswitcher button image {
 }
 
 /* ========== TOOLTIPS ========== */
-/* Tamna accent boja sa belim tekstom */
+/* Boje su Adwaita podrazumevane (ranije tamna akcentna boja — sa žutom / zelenom
+   akcentnom bojom podloga je bila mutna); menja se samo oblik: veći radius i padding */
 tooltip {
-    background-color: shade(@accent_bg_color, 0.6);
-    color: white;
-    border: 1px solid alpha(@accent_bg_color, 0.8);
     border-radius: 10px;
     padding: 16px 16px;
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
-}
-
-tooltip label {
-    color: white;
 }
 
 /* Popover menu items - normal weight */
