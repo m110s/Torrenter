@@ -15,6 +15,14 @@ use super::torrent_list::{start_torrent_updates, TorrentWidgetCache};
 use crate::config::AppConfig;
 
 pub fn build_ui(app: &libadwaita::Application) {
+    // Aplikacija već radi (npr. sakrivena u tray-u, ili ponovo pokrenuta iz menija) —
+    // prikaži postojeći prozor umesto da praviš drugi
+    if let Some(existing) = app.windows().into_iter().next() {
+        existing.set_visible(true);
+        existing.present();
+        return;
+    }
+
     let config = Rc::new(RefCell::new(
         AppConfig::load().unwrap_or_else(|_| AppConfig::default()),
     ));
@@ -251,6 +259,12 @@ pub fn build_ui(app: &libadwaita::Application) {
                 eprintln!("Failed to save config on window close: {}", e);
             }
 
+            // Preferences › "Keep running in the tray": prozor se samo sakrije, torrenti idu dalje
+            if config.borrow().close_to_tray && crate::tray::is_running() {
+                notify_still_running(&app_clone);
+                return gtk::glib::Propagation::Stop;
+            }
+
             // Quit the application to trigger shutdown handler (which will stop daemon)
             app_clone.quit();
 
@@ -262,6 +276,11 @@ pub fn build_ui(app: &libadwaita::Application) {
     setup_actions(&window, config.clone());
 
     window.present();
+
+    // Tray ikonica (Preferences › General › "When the window is closed")
+    if config.borrow().close_to_tray {
+        crate::tray::start();
+    }
 
     // Check if there's a startup torrent argument (magnet link or .torrent file)
     // and auto-open the add torrent dialog with it
@@ -590,4 +609,17 @@ pub(crate) fn scroll_torrent_into_view(group: &gtk::Box, torrent_list: &gtk::Lis
             }
         }
     }
+}
+
+/// Jednom po pokretanju: obaveštenje da Torrenter radi i posle zatvaranja prozora
+fn notify_still_running(app: &libadwaita::Application) {
+    static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if SHOWN.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let notification = gtk::gio::Notification::new("Torrenter is still running");
+    notification.set_body(Some(
+        "Torrents keep downloading. Open the window or quit from the tray icon.",
+    ));
+    app.send_notification(Some("running-in-tray"), &notification);
 }

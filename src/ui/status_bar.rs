@@ -13,6 +13,11 @@ thread_local! {
     static TURTLE_SYNCING: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Da li je kornjača uključena (poslednje stanje iz daemona)
+pub fn alt_speed_enabled() -> Option<bool> {
+    ALT_SPEED.lock().ok().and_then(|a| a.map(|a| a.enabled))
+}
+
 pub fn store_alt_speed(alt: AltSpeed) {
     if let Ok(mut a) = ALT_SPEED.lock() {
         *a = Some(alt);

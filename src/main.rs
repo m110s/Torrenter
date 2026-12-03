@@ -10,6 +10,7 @@ mod css; // Vrati nazad na css
 mod transmission;
 mod ui;
 mod utils; // DODANO
+mod tray;
 
 /// App ID (D-Bus ime, .desktop, ikonica, GResource prefiks /io/github/m110s/Torrenter)
 pub const APP_ID: &str = "io.github.m110s.Torrenter";

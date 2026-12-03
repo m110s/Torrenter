@@ -454,6 +454,16 @@ impl TransmissionClient {
         }
     }
 
+    /// Proizvoljan RPC (npr. "torrent-stop" bez "ids" = svi torrenti)
+    pub async fn raw_request(&mut self, method: &str, arguments: serde_json::Value) -> anyhow::Result<()> {
+        let response = self.make_request(method, arguments).await?;
+        if response.result == "success" {
+            Ok(())
+        } else {
+            Err(anyhow::anyhow!("{}: {}", method, response.result))
+        }
+    }
+
     /// Kornjača: samo tri polja (session-get bez polja vraća desetine podešavanja)
     pub async fn get_alt_speed(&mut self) -> anyhow::Result<AltSpeed> {
         let response = self

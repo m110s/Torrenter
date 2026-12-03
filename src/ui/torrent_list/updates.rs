@@ -384,6 +384,11 @@ pub async fn update_torrent_list(
 
             crate::ui::status_bar::sync_turtle();
 
+            crate::tray::update(
+                format!("↓ {} · ↑ {}", format_speed(total_download_speed), format_speed(total_upload_speed)),
+                crate::ui::status_bar::alt_speed_enabled(),
+            );
+
             // Update status bar labels
             dl_speed_label
                 .borrow()

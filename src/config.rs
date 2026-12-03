@@ -37,6 +37,9 @@ pub struct AppConfig {
     // Interakcija: da li se properties otvara na single klik (default false = dupli klik)
     #[serde(default)]
     pub single_click_open: bool,
+
+    /// Zatvaranje prozora: false = izlaz, true = aplikacija ostaje u tray-u
+    pub close_to_tray: bool,
 }
 
 fn default_pex_enabled() -> bool {
@@ -90,6 +93,7 @@ impl Default for AppConfig {
             sort_criteria: "name".to_string(),
             sort_direction: "asc".to_string(),
             single_click_open: false, // Default: properties na dupli klik
+            close_to_tray: false,
         }
     }
 }

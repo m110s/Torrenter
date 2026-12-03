@@ -223,6 +223,37 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     interaction_group.add(&single_click_row);
     general_page.add(&interaction_group);
 
+    // Background — zatvaranje prozora: izlaz ili tray ikonica
+    let background_group = libadwaita::PreferencesGroup::new();
+    background_group.set_title("Background");
+    let close_row = libadwaita::SwitchRow::builder()
+        .title("Keep running in the tray")
+        .build();
+    let tray_available = crate::tray::is_available();
+    close_row.set_active(config.borrow().close_to_tray && tray_available);
+    if tray_available {
+        close_row.set_subtitle(
+            "Closing the window keeps torrents downloading — click the tray icon to open it again",
+        );
+    } else {
+        close_row.set_sensitive(false);
+        close_row.set_subtitle("Needs a system tray — on GNOME, the AppIndicator extension");
+    }
+    close_row.connect_active_notify({
+        let config = config.clone();
+        move |row| {
+            let to_tray = row.is_active();
+            config.borrow_mut().close_to_tray = to_tray;
+            if to_tray {
+                crate::tray::start();
+            } else {
+                crate::tray::stop();
+            }
+        }
+    });
+    background_group.add(&close_row);
+    general_page.add(&background_group);
+
     // Transmission Connection Group
     let connection_group = libadwaita::PreferencesGroup::new();
     connection_group.set_title("Connection");
