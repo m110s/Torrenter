@@ -11,6 +11,9 @@ mod transmission;
 mod ui;
 mod utils; // DODANO
 
+/// App ID (D-Bus ime, .desktop, ikonica, GResource prefiks /io/github/m110s/Torrenter)
+pub const APP_ID: &str = "io.github.m110s.Torrenter";
+
 use config::AppConfig;
 use css::load_css; // Vrati nazad na css::load_css
 use ui::build_ui;
@@ -182,13 +185,11 @@ fn main() -> anyhow::Result<()> {
     // Load CSS styles
     load_css();
 
-    // Register custom icon search path za dev build (filter ikona koja nije u temi).
-    // Installed build dobija ikonu preko install.sh u standardni hicolor/actions folder.
+    // Ikonice ugrađene u binarku (resources/torrenter.gresource.xml): ikonica aplikacije,
+    // limit brzine, filter — rade i bez instalacije i u Flatpak-u
     if let Some(display) = gtk::gdk::Display::default() {
         let icon_theme = gtk::IconTheme::for_display(&display);
-        icon_theme.add_search_path(concat!(env!("CARGO_MANIFEST_DIR"), "/icons"));
-        // Ikonice ugrađene u binarku (resources/torrenter.gresource.xml)
-        icon_theme.add_resource_path("/com/example/torrenter/icons");
+        icon_theme.add_resource_path("/io/github/m110s/Torrenter/icons");
     }
 
     // Initialize and apply saved theme
@@ -199,7 +200,7 @@ fn main() -> anyhow::Result<()> {
 
     // Create the application with HANDLES_OPEN flag to accept files/URIs
     let app = libadwaita::Application::builder()
-        .application_id("com.example.torrenter")
+        .application_id(APP_ID)
         .flags(gtk::gio::ApplicationFlags::HANDLES_OPEN)
         .build();
 

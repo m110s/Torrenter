@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gresources>
-  <!-- Icons built into the binary; IconTheme::add_resource_path("/com/example/torrenter/icons") -->
-  <gresource prefix="/com/example/torrenter/icons/scalable/actions">
+  <!-- Icons built into the binary; IconTheme::add_resource_path("/io/github/m110s/Torrenter/icons") -->
+  <gresource prefix="/io/github/m110s/Torrenter/icons/scalable/apps">
+    <file alias="io.github.m110s.Torrenter.svg">icons/scalable/apps/io.github.m110s.Torrenter.svg</file>
+  </gresource>
+  <gresource prefix="/io/github/m110s/Torrenter/icons/scalable/actions">
     <file alias="torrenter-speed-limit-symbolic.svg">icons/scalable/actions/torrenter-speed-limit-symbolic.svg</file>
+    <file alias="torrenter-filter-symbolic.svg">icons/scalable/actions/torrenter-filter-symbolic.svg</file>
   </gresource>
 </gresources>

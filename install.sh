@@ -21,18 +21,18 @@ cd "$(dirname "$SELF")"
 # ── Project ─────────────────────────────────────────────────────────────────
 
 NAME="Torrenter"
-APP_ID="com.example.torrenter"
+APP_ID="io.github.m110s.Torrenter"
 BIN="torrenter"                                     # target/release/$BIN
-DESKTOP="com.example.torrenter.desktop"
-ICON="torrenter.svg"
+DESKTOP="io.github.m110s.Torrenter.desktop"
+ICON="resources/icons/scalable/apps/io.github.m110s.Torrenter.svg"
 METAINFO=""                                         # "" when there is none
-# "source|path under icons/hicolor" — icons loaded from the theme at runtime
-EXTRA_ICONS=("icons/hicolor/scalable/actions/nautilus-search-filters-symbolic.svg|scalable/actions/nautilus-search-filters-symbolic.svg")
-OLD_IDS=()         # earlier app IDs whose installed files are removed
+EXTRA_ICONS=()     # "source|path under icons/hicolor" — icons loaded from the theme at runtime
+OLD_IDS=(com.example.torrenter)                     # earlier app IDs whose installed files are removed
 REQUIRES=(transmission-daemon)                      # runtime tools (warning only)
 # MIME types where the app becomes default only if none is set
 DEFAULT_FOR=(x-scheme-handler/magnet application/x-bittorrent)
-post_install() { :; }                               # project-specific last step
+# Filter icon installed into the theme by older versions (now built into the binary).
+post_install() { remove_file "$ICONS/scalable/actions/nautilus-search-filters-symbolic.svg"; }
 
 # ── Common part ─────────────────────────────────────────────────────────────
 
@@ -223,6 +223,19 @@ done
 
 cleanup_legacy
 refresh_all
+
+# Default-app entries that point to an older app ID move to the current one
+# (otherwise links and files keep opening a .desktop file that no longer exists).
+if [[ ${#OLD_IDS[@]} -gt 0 ]]; then
+    if [[ $EUID -eq 0 ]]; then MIMEAPPS="$REAL_HOME/.config/mimeapps.list"
+    else MIMEAPPS="${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list"; fi
+    for id in "${OLD_IDS[@]}"; do
+        if [[ -f "$MIMEAPPS" ]] && grep -qF "$id.desktop" "$MIMEAPPS"; then
+            as_user sed -i "s/\(^\|[=;]\)${id//./\\.}\.desktop/\1$APP_ID.desktop/g" "$MIMEAPPS"
+            echo "Default-app entries moved from $id to $APP_ID."
+        fi
+    done
+fi
 
 # Default app only for MIME types that have no default yet (never overrides a choice).
 if [[ ${#DEFAULT_FOR[@]} -gt 0 ]] && command -v xdg-mime >/dev/null; then
