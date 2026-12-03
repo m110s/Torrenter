@@ -7,3 +7,7 @@
 *.flatpak
 # temporary screenshot module
 /src/shot_tmp.rs
+
+# local notes (not published)
+/CLAUDE.md
+/MIME_HANDLERS.md
