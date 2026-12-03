@@ -189,6 +189,24 @@ pub struct SessionSettings {
     pub download_queue_enabled: bool,
     #[serde(rename = "download-queue-size")]
     pub download_queue_size: u32,
+    /// Kornjača: alternativni limiti brzine (KB/s)
+    #[serde(rename = "alt-speed-enabled", default)]
+    pub alt_speed_enabled: bool,
+    #[serde(rename = "alt-speed-down", default)]
+    pub alt_speed_down: u32,
+    #[serde(rename = "alt-speed-up", default)]
+    pub alt_speed_up: u32,
+}
+
+/// Stanje kornjače (alternativni limiti brzine) — čita se pri svakom osvežavanju liste
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub struct AltSpeed {
+    #[serde(rename = "alt-speed-enabled", default)]
+    pub enabled: bool,
+    #[serde(rename = "alt-speed-down", default)]
+    pub down: u32,
+    #[serde(rename = "alt-speed-up", default)]
+    pub up: u32,
 }
 
 /// Sva polja (lista + sidebar + Properties) — samo za pojedinačne torrente
@@ -434,6 +452,20 @@ impl TransmissionClient {
         } else {
             Err(anyhow::anyhow!("No arguments in port-test response"))
         }
+    }
+
+    /// Kornjača: samo tri polja (session-get bez polja vraća desetine podešavanja)
+    pub async fn get_alt_speed(&mut self) -> anyhow::Result<AltSpeed> {
+        let response = self
+            .make_request(
+                "session-get",
+                serde_json::json!({ "fields": ["alt-speed-enabled", "alt-speed-down", "alt-speed-up"] }),
+            )
+            .await?;
+        let args = response
+            .arguments
+            .ok_or_else(|| anyhow::anyhow!("No arguments in session-get response"))?;
+        Ok(serde_json::from_value(args)?)
     }
 
     /// Magnet link jednog torrenta (Transmission ga sam pravi, sa ispravnim enkodovanjem i trackerima)

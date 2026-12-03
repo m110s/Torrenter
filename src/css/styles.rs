@@ -247,6 +247,12 @@ progressbar.osd progress {
     color: #e66100;
 }
 
+/* Kornjača u statusnoj traci: uključena = akcentna boja */
+.turtle-button:checked {
+    color: @accent_color;
+    background-color: alpha(@accent_color, 0.12);
+}
+
 .limit-indicator:hover {
     background-color: alpha(#e66100, 0.1);
 }

@@ -7,5 +7,6 @@
   <gresource prefix="/io/github/m110s/Torrenter/icons/scalable/actions">
     <file alias="torrenter-speed-limit-symbolic.svg">icons/scalable/actions/torrenter-speed-limit-symbolic.svg</file>
     <file alias="torrenter-filter-symbolic.svg">icons/scalable/actions/torrenter-filter-symbolic.svg</file>
+    <file alias="torrenter-turtle-symbolic.svg">icons/scalable/actions/torrenter-turtle-symbolic.svg</file>
   </gresource>
 </gresources>

@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+// `serde(default)`: polje koje fali u config.json (npr. nova opcija posle nadogradnje)
+// dobija podrazumevanu vrednost — ranije je jedno polje koje fali bacalo CEO config
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppConfig {
     // Ograničenja brzine
     pub max_download_speed: u32,      // KB/s, 0 = unlimited
@@ -207,5 +210,20 @@ impl AppConfig {
             .unwrap_or_else(|| PathBuf::from("."))
             .join("torrenter")
             .join("config.json")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AppConfig;
+
+    #[test]
+    fn missing_fields_keep_the_rest() {
+        // Samo dva polja — ostala dobijaju podrazumevane vrednosti, postojeća ostaju
+        let cfg: AppConfig =
+            serde_json::from_str(r#"{ "theme": "dark", "max_upload_speed": 77 }"#).unwrap();
+        assert_eq!(cfg.theme, "dark");
+        assert_eq!(cfg.max_upload_speed, 77);
+        assert_eq!(cfg.transmission_url, AppConfig::default().transmission_url);
     }
 }

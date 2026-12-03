@@ -133,7 +133,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     // praznog prostora dole, a smanjuje se kad je prozor manji od sadržaja.
     let dialog = libadwaita::PreferencesDialog::builder()
         .title("Settings")
-        .content_width(514)
+        .content_width(560)
         .build();
 
     // General Page
@@ -462,7 +462,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     speed_group.add(&dl_speed_enabled);
 
     let dl_speed_row = libadwaita::EntryRow::builder()
-        .title("Download speed limit")
+        .title("Download speed limit (KB/s)")
         .text(config.borrow().max_download_speed.to_string())
         .build();
 
@@ -503,7 +503,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     speed_group.add(&ul_speed_enabled);
 
     let ul_speed_row = libadwaita::EntryRow::builder()
-        .title("Upload speed limit")
+        .title("Upload speed limit (KB/s)")
         .text(config.borrow().max_upload_speed.to_string())
         .build();
 
@@ -531,6 +531,51 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     // Dok vrednosti ne stignu grupe su neaktivne, a `loading` sprečava da programsko
     // postavljanje vrednosti pošalje RPC nazad daemonu.
     let loading = Rc::new(std::cell::Cell::new(true));
+
+    // Alternative Speed Limits (kornjača) — vrednosti su u daemonu (alt-speed-down / -up),
+    // uključuje se dugmetom kornjače u statusnoj traci
+    let alt_group = libadwaita::PreferencesGroup::new();
+    alt_group.set_title("Alternative Speed Limits");
+    alt_group.set_description(Some(
+        "Used while the turtle button in the status bar is on — e.g. while you watch something",
+    ));
+    alt_group.set_sensitive(false);
+    let alt_down_row = libadwaita::EntryRow::builder()
+        .title("Alternative download limit (KB/s)")
+        .input_purpose(gtk::InputPurpose::Digits)
+        .build();
+    let alt_up_row = libadwaita::EntryRow::builder()
+        .title("Alternative upload limit (KB/s)")
+        .input_purpose(gtk::InputPurpose::Digits)
+        .build();
+    for (row, key) in [(&alt_down_row, "alt-speed-down"), (&alt_up_row, "alt-speed-up")] {
+        let loading = loading.clone();
+        let pending: Debounce = Default::default();
+        row.connect_changed(move |entry| {
+            let text = entry.text();
+            match text.parse::<u32>() {
+                Ok(value) if (1..=999_999).contains(&value) => {
+                    entry.remove_css_class("error");
+                    if !loading.get() {
+                        debounce(&pending, move || {
+                            session_set("alternative speed limit", serde_json::json!({ key: value }));
+                            // tooltip kornjače dobija nove vrednosti
+                            crate::ui::torrent_list::trigger_immediate_refresh();
+                        });
+                    }
+                }
+                _ => {
+                    cancel_debounce(&pending);
+                    if !text.is_empty() {
+                        entry.add_css_class("error");
+                    }
+                }
+            }
+        });
+    }
+    alt_group.add(&alt_down_row);
+    alt_group.add(&alt_up_row);
+    downloading_page.add(&alt_group);
 
     // Queue Management Group
     let queue_group = libadwaita::PreferencesGroup::new();
@@ -768,6 +813,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
         let url = crate::config::transmission_url();
         let loading = loading.clone();
         let groups = [
+            alt_group.clone(),
             queue_group.clone(),
             encryption_group.clone(),
             port_group.clone(),
@@ -781,6 +827,8 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
         let port_forwarding_row = port_forwarding_row.clone();
         let max_peers_torrent_row = max_peers_torrent_row.clone();
         let max_peers_overall_row = max_peers_overall_row.clone();
+        let alt_down_row = alt_down_row.clone();
+        let alt_up_row = alt_up_row.clone();
 
         gtk::glib::spawn_future_local(async move {
             let result = crate::run_on_tokio(async move {
@@ -814,6 +862,8 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
                     port_forwarding_row.set_active(settings.port_forwarding_enabled);
                     max_peers_torrent_row.set_text(&settings.peer_limit_per_torrent.to_string());
                     max_peers_overall_row.set_text(&settings.peer_limit_global.to_string());
+                    alt_down_row.set_text(&settings.alt_speed_down.to_string());
+                    alt_up_row.set_text(&settings.alt_speed_up.to_string());
 
                     loading.set(false);
                     for group in &groups {

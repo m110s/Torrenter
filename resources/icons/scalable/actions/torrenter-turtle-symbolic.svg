@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Turtle: alternative (slow) speed limits -->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- oklop -->
+  <path fill="#2e3436" d="M1.5 10.2 C1.5 6.3 4 3.7 7 3.7 C10 3.7 12.5 6.3 12.5 10.2 Z"/>
+  <!-- ivica oklopa (odvojena tankim razmakom) -->
+  <rect fill="#2e3436" x="0.8" y="10.9" width="12.4" height="1.5" rx="0.75"/>
+  <!-- glava i vrat -->
+  <path fill="#2e3436" d="M12.3 9.6 L13.1 8.2 C13.5 7.4 14.4 7.1 15.1 7.6 C15.8 8.1 15.8 9.1 15.2 9.7 L13.9 10.9 L12.6 10.9 Z"/>
+  <!-- noge -->
+  <rect fill="#2e3436" x="2.4" y="11.5" width="2.4" height="2.8" rx="1"/>
+  <rect fill="#2e3436" x="9" y="11.5" width="2.4" height="2.8" rx="1"/>
+</svg>

@@ -382,6 +382,8 @@ pub async fn update_torrent_list(
                 total_upload_speed += torrent.rate_upload;
             }
 
+            crate::ui::status_bar::sync_turtle();
+
             // Update status bar labels
             dl_speed_label
                 .borrow()
@@ -534,6 +536,11 @@ async fn fetch_torrents_and_stats_async(
 
     // Get session stats for sidebar
     let session_stats = client.get_session_stats().await.ok();
+
+    // Kornjača (alternativni limiti) — dugme u statusnoj traci prati daemon
+    if let Ok(alt) = client.get_alt_speed().await {
+        crate::ui::status_bar::store_alt_speed(alt);
+    }
 
     // Update session ID if changed
     if let Some(session_id) = &client.session_id {
