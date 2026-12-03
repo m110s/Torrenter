@@ -305,12 +305,6 @@ pub fn update_torrent_widget_in_place(widget_refs: &TorrentWidgetRefs, torrent: 
         _ => "N",
     };
 
-    let limit_indicator = if torrent.download_limit_enabled || torrent.upload_limit_enabled {
-        "  •  <span color=\"#e01b24\">●</span>"
-    } else {
-        ""
-    };
-
     // Auto-resume indicator - pending queue icon (accent color)
     let auto_resume_indicator = if super::types::has_pending_label(&torrent.labels) {
         let accent = get_accent_color();
@@ -324,26 +318,26 @@ pub fn update_torrent_widget_in_place(widget_refs: &TorrentWidgetRefs, torrent: 
         let peer_info = get_detailed_peer_info(torrent);
         let eta_info = get_eta_info_with_wanted_support(torrent);
         format!(
-            "{} {}% of {}  •  ↓ {}  •  ↑ {}  •  {}  •  {}  •  {}{}{}",
-            circle, progress, size_text, dl_speed, ul_speed, peer_info, eta_info, priority_label, limit_indicator, auto_resume_indicator
+            "{} {}% of {}  •  ↓ {}  •  ↑ {}  •  {}  •  {}  •  {}{}",
+            circle, progress, size_text, dl_speed, ul_speed, peer_info, eta_info, priority_label, auto_resume_indicator
         )
     } else if torrent.status == 6 && torrent.rate_upload > 0 {
         let peer_info = get_detailed_peer_info(torrent);
         format!(
-            "{} {}% of {}  •  ↑ {}  •  {}  •  {}{}{}",
-            circle, progress, size_text, ul_speed, peer_info, priority_label, limit_indicator, auto_resume_indicator
+            "{} {}% of {}  •  ↑ {}  •  {}  •  {}{}",
+            circle, progress, size_text, ul_speed, peer_info, priority_label, auto_resume_indicator
         )
     } else if torrent.status == 0 {
         // Stopped - check if pending
         if super::types::has_pending_label(&torrent.labels) {
             // Pending: show like queued torrent
             format!(
-                "{} {}% of {}  •  Waiting to resume  •  {}{}{}",
-                circle, progress, size_text, priority_label, limit_indicator, auto_resume_indicator
+                "{} {}% of {}  •  Waiting to resume  •  {}{}",
+                circle, progress, size_text, priority_label, auto_resume_indicator
             )
         } else {
             // Regular stopped
-            format!("{} {}% of {}  •  Stopped  •  {}{}{}",circle, progress, size_text, priority_label, limit_indicator, auto_resume_indicator)
+            format!("{} {}% of {}  •  Stopped  •  {}{}",circle, progress, size_text, priority_label, auto_resume_indicator)
         }
     } else {
         let status_text = match torrent.status {
@@ -354,12 +348,13 @@ pub fn update_torrent_widget_in_place(widget_refs: &TorrentWidgetRefs, torrent: 
             _ => "Unknown",
         };
         format!(
-            "{} {}% of {}  •  {}  •  {}{}{}",
-            circle, progress, size_text, status_text, priority_label, limit_indicator, auto_resume_indicator
+            "{} {}% of {}  •  {}  •  {}{}",
+            circle, progress, size_text, status_text, priority_label, auto_resume_indicator
         )
     };
 
     widget_refs.subtitle_label.set_label(&subtitle);
+    update_limit_icon(&widget_refs.limit_icon, torrent);
 
     // Ažuriraj tooltip samo ako context menu nije otvoren
     let menu_open = super::types::CONTEXT_MENU_OPEN

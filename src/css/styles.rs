@@ -242,6 +242,11 @@ progressbar.osd progress {
     background-color: alpha(@accent_color, 0.1);
 }
 
+/* Ikonica limita brzine (torrent ima sopstveni limit) — narandžasta, u svetloj i tamnoj temi */
+.limit-indicator {
+    color: #e66100;
+}
+
 /* Stopiran torrent - bleđi prikaz */
 .torrent-stopped {
     opacity: 0.6;

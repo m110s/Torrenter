@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Speed limit indicator (gauge): torrent has its own speed limit -->
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <path fill="#2e3436" d="M1 11 A7 7 0 0 1 15 11 L13 11 A5 5 0 0 0 3 11 Z"/>
+  <path fill="#2e3436" d="M8.55 11.65 L12.26 7.98 L11.71 7.33 L7.45 10.35 Z"/>
+  <circle fill="#2e3436" cx="8" cy="11" r="1.7"/>
+</svg>

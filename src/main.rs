@@ -175,6 +175,10 @@ fn main() -> anyhow::Result<()> {
     // Initialize libadwaita
     libadwaita::init().expect("Failed to initialize libadwaita");
 
+    // Resursi ugrađeni u binarku (ikonice) — build.rs
+    gtk::gio::resources_register_include!("torrenter.gresource")
+        .expect("Failed to register built-in resources");
+
     // Load CSS styles
     load_css();
 
@@ -183,6 +187,8 @@ fn main() -> anyhow::Result<()> {
     if let Some(display) = gtk::gdk::Display::default() {
         let icon_theme = gtk::IconTheme::for_display(&display);
         icon_theme.add_search_path(concat!(env!("CARGO_MANIFEST_DIR"), "/icons"));
+        // Ikonice ugrađene u binarku (resources/torrenter.gresource.xml)
+        icon_theme.add_resource_path("/com/example/torrenter/icons");
     }
 
     // Initialize and apply saved theme

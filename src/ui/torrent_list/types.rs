@@ -141,6 +141,50 @@ pub struct TorrentWidgetRefs {
     pub subtitle_label: gtk::Label,
     pub progress_bar: gtk::ProgressBar,
     pub action_button: gtk::Button,
+    /// Ikonica brzinomera levo od pauze — torrent ima sopstveni limit brzine
+    pub limit_icon: gtk::Image,
+}
+
+/// Ikonica za torrent sa sopstvenim limitom brzine (ugrađena, resources/)
+pub const LIMIT_ICON_NAME: &str = "torrenter-speed-limit-symbolic";
+
+/// Da li torrent ima uključen sopstveni limit (preuzimanje ili slanje)
+pub fn has_speed_limit(torrent: &crate::transmission::TorrentInfo) -> bool {
+    torrent.download_limit_enabled || torrent.upload_limit_enabled
+}
+
+/// Tooltip ikonice limita: "Speed limit: ↓ 4200 KB/s · ↑ unlimited"
+pub fn speed_limit_tooltip(torrent: &crate::transmission::TorrentInfo) -> String {
+    let side = |enabled: bool, value: u32| {
+        if enabled { format!("{} KB/s", value) } else { "unlimited".to_string() }
+    };
+    format!(
+        "Speed limit: ↓ {} · ↑ {}",
+        side(torrent.download_limit_enabled, torrent.download_limit),
+        side(torrent.upload_limit_enabled, torrent.upload_limit),
+    )
+}
+
+/// Pravi ikonicu limita iste veličine kao dugmad u redu (32×32, ikonica 16 px)
+pub fn create_limit_icon(torrent: &crate::transmission::TorrentInfo) -> gtk::Image {
+    use gtk::prelude::*;
+    let icon = gtk::Image::from_icon_name(LIMIT_ICON_NAME);
+    icon.set_pixel_size(16);
+    icon.set_size_request(32, 32);
+    icon.set_valign(gtk::Align::Center);
+    icon.add_css_class("limit-indicator");
+    update_limit_icon(&icon, torrent);
+    icon
+}
+
+/// Vidljivost i tooltip ikonice limita prema trenutnom stanju torrenta
+pub fn update_limit_icon(icon: &gtk::Image, torrent: &crate::transmission::TorrentInfo) {
+    use gtk::prelude::*;
+    let limited = has_speed_limit(torrent);
+    icon.set_visible(limited);
+    if limited {
+        icon.set_tooltip_text(Some(&speed_limit_tooltip(torrent)));
+    }
 }
 
 // Struktura za wanted files statistike

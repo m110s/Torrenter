@@ -292,12 +292,6 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
         _ => "N",
     };
 
-    let limit_indicator = if torrent.download_limit_enabled || torrent.upload_limit_enabled {
-        "  •  <span color=\"#e01b24\">●</span>"
-    } else {
-        ""
-    };
-
     // Auto-resume indicator - pending queue icon (accent color)
     let auto_resume_indicator = if super::types::has_pending_label(&torrent.labels) {
         let accent = get_accent_color();
@@ -312,27 +306,27 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
             let peer_info = get_detailed_peer_info(torrent);
             let eta_info = get_eta_info_with_wanted_support(torrent);
             format!(
-                "{} {}% of {}  •  ↓ {}  •  ↑ {}  •  {}  •  {}  •  {}{}{}",
-                circle, progress, size_text, dl_speed, ul_speed, peer_info, eta_info, priority_label, limit_indicator, auto_resume_indicator
+                "{} {}% of {}  •  ↓ {}  •  ↑ {}  •  {}  •  {}  •  {}{}",
+                circle, progress, size_text, dl_speed, ul_speed, peer_info, eta_info, priority_label, auto_resume_indicator
             )
         } else if torrent.status == 6 && torrent.rate_upload > 0 {
             // Seeding with activity
             let peer_info = get_detailed_peer_info(torrent);
             format!(
-                "{} {}% of {}  •  ↑ {}  •  {}  •  {}{}{}",
-                circle, progress, size_text, ul_speed, peer_info, priority_label, limit_indicator, auto_resume_indicator
+                "{} {}% of {}  •  ↑ {}  •  {}  •  {}{}",
+                circle, progress, size_text, ul_speed, peer_info, priority_label, auto_resume_indicator
             )
         } else if torrent.status == 0 {
             // Stopped - check if pending
             if super::types::has_pending_label(&torrent.labels) {
                 // Pending: show like queued torrent
                 format!(
-                    "{} {}% of {}  •  Waiting to resume  •  {}{}{}",
-                    circle, progress, size_text, priority_label, limit_indicator, auto_resume_indicator
+                    "{} {}% of {}  •  Waiting to resume  •  {}{}",
+                    circle, progress, size_text, priority_label, auto_resume_indicator
                 )
             } else {
                 // Regular stopped
-                format!("{} {}% of {}  •  Stopped  •  {}{}{}",circle, progress, size_text, priority_label, limit_indicator, auto_resume_indicator)
+                format!("{} {}% of {}  •  Stopped  •  {}{}",circle, progress, size_text, priority_label, auto_resume_indicator)
             }
         } else {
             // Other states
@@ -344,8 +338,8 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
                 _ => "Unknown",
             };
             format!(
-                "{} {}% of {}  •  {}  •  {}{}{}",
-                circle, progress, size_text, status_text, priority_label, limit_indicator, auto_resume_indicator
+                "{} {}% of {}  •  {}  •  {}{}",
+                circle, progress, size_text, status_text, priority_label, auto_resume_indicator
             )
         };
 
@@ -646,6 +640,9 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
     });
     action_button.add_controller(right_click_gesture);
 
+    // Ikonica limita brzine (skrivena kad torrent nema sopstveni limit)
+    let limit_icon = create_limit_icon(torrent);
+    button_box.append(&limit_icon);
     button_box.append(&action_button);
 
     // Delete button
@@ -887,6 +884,7 @@ pub fn create_torrent_row(torrent: &TorrentInfo, widget_cache: TorrentWidgetCach
         subtitle_label: subtitle_label.clone(),
         progress_bar,
         action_button,
+        limit_icon,
     };
 
     widget_cache.borrow_mut().insert(torrent.id, widget_refs);

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <!-- Icons built into the binary; IconTheme::add_resource_path("/com/example/torrenter/icons") -->
+  <gresource prefix="/com/example/torrenter/icons/scalable/actions">
+    <file alias="torrenter-speed-limit-symbolic.svg">icons/scalable/actions/torrenter-speed-limit-symbolic.svg</file>
+  </gresource>
+</gresources>

@@ -119,10 +119,10 @@ pub fn create_limits_page_with_refs(
             if let Ok(rt) = tokio::runtime::Runtime::new() {
                 rt.block_on(async {
                     if let Ok(mut client) = get_transmission_client(&transmission_url) {
-                        if let Err(e) =
-                            client.set_torrent_speed_limits(torrent_id, dl_limit, ul_limit).await
-                        {
-                            eprintln!("Failed to set torrent speed limits: {}", e);
+                        match client.set_torrent_speed_limits(torrent_id, dl_limit, ul_limit).await {
+                            // Lista odmah prikaže / skloni ikonicu limita (bez čekanja ciklusa od 2 s)
+                            Ok(_) => crate::ui::torrent_list::trigger_immediate_refresh(),
+                            Err(e) => eprintln!("Failed to set torrent speed limits: {}", e),
                         }
                         if let Some(session_id) = &client.session_id {
                             update_client_session_id(&transmission_url, session_id.clone());
@@ -205,15 +205,17 @@ pub fn create_limits_page_with_refs(
 
     let legend_row = libadwaita::ActionRow::builder()
         .title("Speed limit active")
-        .subtitle("Shown in torrent list when per-torrent limit is enabled")
+        .subtitle("Shown next to the pause button when this torrent has its own limit")
         .build();
     legend_row.set_activatable(false);
 
-    let legend_label = gtk::Label::new(Some("●"));
-    legend_label.set_markup("<span color=\"#e01b24\">●</span>");
-    legend_label.set_valign(gtk::Align::Center);
-    legend_label.set_margin_end(8);
-    legend_row.add_suffix(&legend_label);
+    // Ista ikonica kao u listi torrenta
+    let legend_icon = gtk::Image::from_icon_name(crate::ui::torrent_list::types::LIMIT_ICON_NAME);
+    legend_icon.set_pixel_size(16);
+    legend_icon.set_valign(gtk::Align::Center);
+    legend_icon.set_margin_end(8);
+    legend_icon.add_css_class("limit-indicator");
+    legend_row.add_suffix(&legend_icon);
 
     legend_group.add(&legend_row);
     page.add(&legend_group);
