@@ -12,7 +12,13 @@ use crate::config::AppConfig;
 pub fn show_shortcuts_window(window: &libadwaita::ApplicationWindow) {
     let dialog = libadwaita::ShortcutsDialog::new();
 
+    // Mora da prati set_accels_for_action u window.rs (setup_actions)
     let general_section = libadwaita::ShortcutsSection::new(Some("General"));
+    general_section.add(libadwaita::ShortcutsItem::new("Add Torrent File", "<ctrl>o"));
+    general_section.add(libadwaita::ShortcutsItem::new("Add Magnet Link", "<ctrl><shift>o"));
+    general_section.add(libadwaita::ShortcutsItem::new("Preferences", "<ctrl>comma"));
+    general_section.add(libadwaita::ShortcutsItem::new("Keyboard Shortcuts", "<ctrl>question"));
+    general_section.add(libadwaita::ShortcutsItem::new("Main Menu", "F10"));
     general_section.add(libadwaita::ShortcutsItem::new("Quit", "<ctrl>q"));
     dialog.add(general_section);
 
@@ -34,6 +40,50 @@ pub fn show_shortcuts_window(window: &libadwaita::ApplicationWindow) {
     dialog.add(props_section);
 
     dialog.present(Some(window));
+}
+
+/// Glavni (hamburger) meni — isti u normalnom i collapsed header-u.
+/// Standardni `gio::Menu`: prečice (set_accels_for_action u window.rs) se same prikazuju desno.
+pub fn create_main_menu_button() -> gtk::MenuButton {
+    let menu = gtk::gio::Menu::new();
+
+    let add = gtk::gio::Menu::new();
+    add.append(Some("Add Torrent _File…"), Some("app.add-file"));
+    add.append(Some("Add _Magnet Link…"), Some("app.add-magnet"));
+    menu.append_section(None, &add);
+
+    let connection = gtk::gio::Menu::new();
+    connection.append(Some("_Reconnect"), Some("app.reconnect"));
+    menu.append_section(None, &connection);
+
+    let app_section = gtk::gio::Menu::new();
+    app_section.append(Some("_Preferences"), Some("app.settings"));
+    app_section.append(Some("_Keyboard Shortcuts"), Some("app.shortcuts"));
+    app_section.append(Some("_About Torrenter"), Some("app.about"));
+    menu.append_section(None, &app_section);
+
+    let quit = gtk::gio::Menu::new();
+    quit.append(Some("_Quit"), Some("app.quit"));
+    menu.append_section(None, &quit);
+
+    let menu_button = gtk::MenuButton::builder()
+        .icon_name("open-menu-symbolic")
+        .tooltip_text("Main menu")
+        .menu_model(&menu)
+        .primary(true) // F10 otvara meni
+        .build();
+
+    // Sakrij tooltip dok je meni otvoren
+    if let Some(popover) = menu_button.popover() {
+        let menu_button_weak = menu_button.downgrade();
+        popover.connect_visible_notify(move |popover| {
+            if let Some(btn) = menu_button_weak.upgrade() {
+                btn.set_has_tooltip(!popover.is_visible());
+            }
+        });
+    }
+
+    menu_button
 }
 
 /// Struktura koja drži reference na sve widgete u sidebar-u za ažuriranje
@@ -161,117 +211,7 @@ fn create_sidebar_header(
     header_bar.pack_start(&piece_map_btn);
 
     // Hamburger menu button (right)
-    let menu_button = gtk::MenuButton::builder()
-        .icon_name("open-menu-symbolic")
-        .tooltip_text("Main menu")
-        .build();
-
-    // Create custom popover for better styling
-    let popover = gtk::Popover::new();
-    let popover_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    popover_box.set_margin_top(8);
-    popover_box.set_margin_bottom(8);
-    popover_box.set_margin_start(4);
-    popover_box.set_margin_end(4);
-
-    // Menu items - hexpand za uniformnu širinu hover-a
-    let reconnect_btn = gtk::Button::builder()
-        .label("Reconnect")
-        .css_classes(["flat"])
-        .hexpand(true)
-        .build();
-    reconnect_btn.child().unwrap().set_halign(gtk::Align::Start);
-    reconnect_btn.connect_clicked({
-        let popover = popover.clone();
-        move |_| {
-            popover.popdown();
-            if let Some(app) = gtk::gio::Application::default() {
-                app.activate_action("reconnect", None);
-            }
-        }
-    });
-
-    let preferences_btn = gtk::Button::builder()
-        .label("Preferences")
-        .css_classes(["flat"])
-        .hexpand(true)
-        .build();
-    preferences_btn.child().unwrap().set_halign(gtk::Align::Start);
-    preferences_btn.connect_clicked({
-        let popover = popover.clone();
-        move |_| {
-            popover.popdown();
-            if let Some(app) = gtk::gio::Application::default() {
-                app.activate_action("settings", None);
-            }
-        }
-    });
-
-    let about_btn = gtk::Button::builder()
-        .label("About Torrenter")
-        .css_classes(["flat"])
-        .hexpand(true)
-        .build();
-    about_btn.child().unwrap().set_halign(gtk::Align::Start);
-    about_btn.connect_clicked({
-        let popover = popover.clone();
-        move |_| {
-            popover.popdown();
-            if let Some(app) = gtk::gio::Application::default() {
-                app.activate_action("about", None);
-            }
-        }
-    });
-
-    popover_box.append(&reconnect_btn);
-
-    // Separator ispod Reconnect
-    let sep1 = gtk::Separator::new(gtk::Orientation::Horizontal);
-    sep1.set_margin_top(4);
-    sep1.set_margin_bottom(4);
-    popover_box.append(&sep1);
-
-    // Shortcuts dugme
-    let shortcuts_btn = gtk::Button::builder()
-        .label("Shortcuts")
-        .css_classes(["flat"])
-        .hexpand(true)
-        .build();
-    shortcuts_btn.child().unwrap().set_halign(gtk::Align::Start);
-    shortcuts_btn.connect_clicked({
-        let popover = popover.clone();
-        let window = window.clone();
-        move |_| {
-            popover.popdown();
-            show_shortcuts_window(&window);
-        }
-    });
-    popover_box.append(&shortcuts_btn);
-
-    // Separator ispod Shortcuts
-    let sep2 = gtk::Separator::new(gtk::Orientation::Horizontal);
-    sep2.set_margin_top(4);
-    sep2.set_margin_bottom(4);
-    popover_box.append(&sep2);
-
-    popover_box.append(&preferences_btn);
-    popover_box.append(&about_btn);
-
-    popover.set_child(Some(&popover_box));
-    menu_button.set_popover(Some(&popover));
-
-    // Sakrij tooltip dok je popover otvoren
-    popover.connect_notify_local(Some("visible"), {
-        let menu_button = menu_button.clone();
-        move |popover, _| {
-            if popover.is_visible() {
-                menu_button.set_has_tooltip(false);
-            } else {
-                menu_button.set_has_tooltip(true);
-            }
-        }
-    });
-
+    let menu_button = create_main_menu_button();
     header_bar.pack_end(&menu_button);
 
     header_bar

@@ -11,10 +11,34 @@ pub fn show_add_dialog(window: &libadwaita::ApplicationWindow, _config: Rc<RefCe
     show_add_dialog_with_initial(window, _config, None)
 }
 
+/// Koji deo Add dijaloga dobija fokus (glavni meni: Add Torrent File / Add Magnet Link)
+#[derive(Clone, Copy)]
+pub enum AddFocus {
+    File,
+    Link,
+}
+
+/// Isti Add dijalog, sa fokusom na polju za link ili na dugmetu "Browse files"
+pub fn show_add_dialog_focused(
+    window: &libadwaita::ApplicationWindow,
+    _config: Rc<RefCell<AppConfig>>,
+    focus: AddFocus,
+) -> libadwaita::AlertDialog {
+    build_add_dialog(window, None, Some(focus))
+}
+
 pub fn show_add_dialog_with_initial(
     window: &libadwaita::ApplicationWindow,
     _config: Rc<RefCell<AppConfig>>,
     initial_value: Option<String>,
+) -> libadwaita::AlertDialog {
+    build_add_dialog(window, initial_value, None)
+}
+
+fn build_add_dialog(
+    window: &libadwaita::ApplicationWindow,
+    initial_value: Option<String>,
+    focus: Option<AddFocus>,
 ) -> libadwaita::AlertDialog {
     let dialog = libadwaita::AlertDialog::builder()
         .heading("Add Torrent")
@@ -200,6 +224,13 @@ pub fn show_add_dialog_with_initial(
     dialog.add_response("add", "Add");
     dialog.set_response_appearance("add", libadwaita::ResponseAppearance::Suggested);
 
+    // Fokus posle present-a (dijalog sam postavlja početni fokus)
+    let focus_target: Option<gtk::Widget> = match focus {
+        Some(AddFocus::Link) => Some(url_entry.clone().upcast()),
+        Some(AddFocus::File) => Some(browse_button.clone().upcast()),
+        None => None,
+    };
+
     dialog.connect_response(None, move |dialog, response| {
         if response == "add" {
             let url_text = url_entry.text();
@@ -280,5 +311,10 @@ pub fn show_add_dialog_with_initial(
     });
 
     dialog.present(Some(window));
+    if let Some(target) = focus_target {
+        gtk::glib::idle_add_local_once(move || {
+            target.grab_focus();
+        });
+    }
     dialog
 }

@@ -9,7 +9,8 @@ use super::dialogs::about::show_about_dialog;
 use super::dialogs::preferences::show_preferences;
 use super::header::{create_collapsed_header_bar, create_header_bar};
 use super::piece_map_panel::{build_piece_map_panel, register_piece_map_widgets, start_pieces_refresh_timer};
-use super::sidebar::create_sidebar;
+use super::dialogs::add_torrent::{show_add_dialog_focused, AddFocus};
+use super::sidebar::{create_sidebar, show_shortcuts_window};
 use super::status_bar::create_status_bar;
 use super::torrent_list::{start_torrent_updates, TorrentWidgetCache};
 use crate::config::AppConfig;
@@ -305,20 +306,59 @@ pub fn build_ui(app: &libadwaita::Application) {
 fn setup_actions(window: &libadwaita::ApplicationWindow, config: Rc<RefCell<AppConfig>>) {
     let app = window.application().unwrap();
 
+    // Prečice sa tastature ne otvaraju novi dijalog preko već otvorenog
+    let no_dialog = |window: &libadwaita::ApplicationWindow| window.visible_dialog().is_none();
+
+    // Add Torrent File / Add Magnet Link — isti Add dijalog, fokus na odgovarajućem delu
+    for (name, focus) in [("add-file", AddFocus::File), ("add-magnet", AddFocus::Link)] {
+        let action = gtk::gio::SimpleAction::new(name, None);
+        action.connect_activate({
+            let window = window.clone();
+            let config = config.clone();
+            move |_, _| {
+                if no_dialog(&window) {
+                    window.present();
+                    show_add_dialog_focused(&window, config.clone(), focus);
+                }
+            }
+        });
+        app.add_action(&action);
+    }
+
     // Settings action
     let settings_action = gtk::gio::SimpleAction::new("settings", None);
     settings_action.connect_activate({
         let window = window.clone();
         let config = config.clone();
-        move |_, _| show_preferences(&window, config.clone())
+        move |_, _| {
+            if no_dialog(&window) {
+                show_preferences(&window, config.clone())
+            }
+        }
     });
     app.add_action(&settings_action);
+
+    // Keyboard Shortcuts
+    let shortcuts_action = gtk::gio::SimpleAction::new("shortcuts", None);
+    shortcuts_action.connect_activate({
+        let window = window.clone();
+        move |_, _| {
+            if no_dialog(&window) {
+                show_shortcuts_window(&window)
+            }
+        }
+    });
+    app.add_action(&shortcuts_action);
 
     // About action
     let about_action = gtk::gio::SimpleAction::new("about", None);
     about_action.connect_activate({
         let window = window.clone();
-        move |_, _| show_about_dialog(&window)
+        move |_, _| {
+            if no_dialog(&window) {
+                show_about_dialog(&window)
+            }
+        }
     });
     app.add_action(&about_action);
 
@@ -352,7 +392,12 @@ fn setup_actions(window: &libadwaita::ApplicationWindow, config: Rc<RefCell<AppC
         }
     });
     app.add_action(&quit_action);
+    // Spisak u Keyboard Shortcuts dijalogu: sidebar.rs (show_shortcuts_window)
     app.set_accels_for_action("app.quit", &["<ctrl>q"]);
+    app.set_accels_for_action("app.add-file", &["<ctrl>o"]);
+    app.set_accels_for_action("app.add-magnet", &["<ctrl><shift>o"]);
+    app.set_accels_for_action("app.settings", &["<ctrl>comma"]);
+    app.set_accels_for_action("app.shortcuts", &["<ctrl>question"]);
 }
 
 thread_local! {
