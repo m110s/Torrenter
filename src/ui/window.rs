@@ -395,7 +395,7 @@ fn setup_actions(window: &libadwaita::ApplicationWindow, config: Rc<RefCell<AppC
     // Spisak u Keyboard Shortcuts dijalogu: sidebar.rs (show_shortcuts_window)
     app.set_accels_for_action("app.quit", &["<ctrl>q"]);
     app.set_accels_for_action("app.add-file", &["<ctrl>o"]);
-    app.set_accels_for_action("app.add-magnet", &["<ctrl><shift>o"]);
+    app.set_accels_for_action("app.add-magnet", &["<ctrl>u"]); // kao Transmission ("Open URL")
     app.set_accels_for_action("app.settings", &["<ctrl>comma"]);
     app.set_accels_for_action("app.shortcuts", &["<ctrl>question"]);
 }
