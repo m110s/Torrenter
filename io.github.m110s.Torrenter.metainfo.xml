@@ -54,6 +54,11 @@
     <content_attribute id="social-info">mild</content_attribute>
   </content_rating>
   <releases>
+    <release version="1.0.1" date="2026-12-04">
+      <description>
+        <p>The main menu now shows keyboard shortcuts and has Add Torrent File (Ctrl+O) and Add Magnet Link (Ctrl+U). Preferences (Ctrl+,), Keyboard Shortcuts (Ctrl+?) and the main menu (F10) can also be opened from the keyboard.</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-03">
       <description>
         <p>First public release.</p>
