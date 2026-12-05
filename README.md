@@ -78,6 +78,11 @@ A personal project, **vibe-coded with [Claude](https://claude.ai)**.
 
 Developed and tested on Arch Linux. It works for the author's everyday use; expect rough edges elsewhere.
 
+## Acknowledgements
+
+Some ideas for the interface and behavior come from [Fragments](https://apps.gnome.org/Fragments/)
+by Felix Häcker, a BitTorrent client for GNOME.
+
 ## License
 
 GPL-3.0-or-later — see [LICENSE](LICENSE).

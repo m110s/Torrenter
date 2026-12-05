@@ -13,5 +13,11 @@ pub fn show_about_dialog(window: &libadwaita::ApplicationWindow) {
         .comments("A modern BitTorrent client built with GTK and Rust")
         .build();
 
+    // Neke ideje za izgled i ponašanje (lista, svojstva torenta, gašenje) preuzete su iz Fragments-a.
+    about_dialog.add_acknowledgement_section(
+        Some("Inspired by"),
+        &["Fragments by Felix Häcker https://apps.gnome.org/Fragments/"],
+    );
+
     about_dialog.present(Some(window));
 }
