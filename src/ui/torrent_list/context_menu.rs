@@ -112,11 +112,15 @@ pub fn show_torrent_context_menu(
     crate::css::styles::hide_all_tooltips();
 
     // Connect to popover close event to reset flag i vraćanje tooltipa
-    popover.connect_closed(move |_| {
+    popover.connect_closed(move |popover| {
         if let Ok(mut menu_open) = CONTEXT_MENU_OPEN.lock() {
             *menu_open = false;
         }
         crate::css::styles::show_all_tooltips();
+        // Skini popover sa reda (ranije je svaki desni klik ostavljao po jedan popover kao
+        // dete reda). U idle-u — akcija izabrane stavke se izvršava posle "closed".
+        let popover = popover.clone();
+        gtk::glib::idle_add_local_once(move || popover.unparent());
     });
 
     // Setup actions
@@ -483,7 +487,8 @@ pub fn show_torrent_context_menu(
             *menu_open = false;
         }
 
-        // Selektuj ovaj torrent da piece map prikaže njegove podatke
+        // Izaberi ovaj torrent u listi da piece map prikaže njegove podatke
+        super::list_view::select_torrent(torrent_id);
         super::types::set_selected_torrent_id(torrent_id);
 
         // Otvori panel i odmah popuni podatke (za slučaj da je već otvoren)

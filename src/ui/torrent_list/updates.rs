@@ -158,97 +158,34 @@ pub fn trigger_sidebar_refresh() {
     trigger_immediate_refresh();
 }
 
-// Kontekst za ponovno iscrtavanje liste bez RPC-a (sort, filter, pretraga)
-struct ViewContext {
-    torrent_list: gtk::ListBox,
-    config: Rc<RefCell<AppConfig>>,
-    search_entry: gtk::SearchEntry,
-    widget_cache: TorrentWidgetCache,
-}
-
-thread_local! {
-    static VIEW_CONTEXT: RefCell<Option<ViewContext>> = const { RefCell::new(None) };
-    static LAST_TORRENTS: RefCell<Option<Vec<TorrentInfo>>> = const { RefCell::new(None) };
-}
-
-/// Sort, filter ili pretraga su promenjeni: odmah ponovo složi listu iz poslednjih
-/// podataka sa servera (bez čekanja na sledeći 2s fetch i bez RPC poziva).
+/// Sort, filter ili pretraga su promenjeni: odmah ponovo filtriraj / sortiraj listu
+/// (bez RPC poziva i bez čekanja na sledeći fetch)
 pub fn apply_view_change() {
-    let Some(torrents) = LAST_TORRENTS.with(|last| last.borrow().clone()) else {
-        // Još nema podataka (daemon se pokreće) — prvi fetch će primeniti nova podešavanja
-        return;
-    };
-    VIEW_CONTEXT.with(|ctx| {
-        if let Some(ctx) = ctx.borrow().as_ref() {
-            render_torrent_list(
-                torrents,
-                &ctx.torrent_list,
-                &ctx.config,
-                &ctx.search_entry,
-                &ctx.widget_cache,
-                true,
-            );
-        }
-    });
+    super::list_view::apply_view_change();
 }
 
-/// Pretraga + status filter + sortiranje + iscrtavanje (in-place ili full rebuild).
-fn render_torrent_list(
-    torrents: Vec<TorrentInfo>,
-    torrent_list: &gtk::ListBox,
-    config: &Rc<RefCell<AppConfig>>,
-    search_entry: &gtk::SearchEntry,
-    widget_cache: &TorrentWidgetCache,
-    force_rebuild: bool,
-) {
-    let (sort_criteria, sort_direction) = {
-        let c = config.borrow();
-        (
-            SortCriteria::from_string(&c.sort_criteria),
-            SortDirection::from_string(&c.sort_direction),
-        )
-    };
-
-    let search_query = search_entry.text().to_lowercase();
-    let filtered_torrents: Vec<TorrentInfo> = torrents
-        .into_iter()
-        .filter(|t| search_query.is_empty() || t.name.to_lowercase().contains(&search_query))
-        .filter(|t| super::types::torrent_matches_filter_with_labels(t.status, &t.labels))
-        .collect();
-
-    // Update torrent info cache (for keyboard Enter → properties)
-    super::types::update_torrent_info_cache(&filtered_torrents);
-
-    let force_rebuild = force_rebuild
-        || should_rebuild_for_progress_order_change(&filtered_torrents, &sort_criteria, &sort_direction);
-
-    // Obrisani (ili filtrirani) torrenti: ukloni samo njihove redove (bez full rebuild-a
-    // koji vraća scroll na vrh), pa nastavi sa in-place refresh-om ostatka
-    super::refresh::remove_vanished_rows(&filtered_torrents, widget_cache, torrent_list);
-    if !force_rebuild && super::refresh::try_in_place_refresh(&filtered_torrents, widget_cache) {
-        crate::ui::piece_map_panel::update_piece_map_from_cache();
-        return;
+/// Nova lista sa servera → keševi, ListView, obaveštenja o završetku, piece map
+fn render_torrent_list(torrents: &[TorrentInfo]) {
+    // Svi torrenti (ne samo vidljivi kroz filter): Enter → Properties, clipboard provera…
+    super::types::update_torrent_info_cache(torrents);
+    if let Ok(mut priority_cache) = super::types::TORRENT_PRIORITY_CACHE.lock() {
+        for torrent in torrents {
+            priority_cache.insert(torrent.id, torrent.bandwidth_priority);
+        }
     }
 
-    super::sections::full_rebuild_torrent_list(
-        torrent_list,
-        filtered_torrents,
-        widget_cache.clone(),
-        &sort_criteria,
-        &sort_direction,
-    );
+    super::list_view::update_torrents(torrents);
+    super::refresh::check_and_send_completion_notifications(torrents);
     crate::ui::piece_map_panel::update_piece_map_from_cache();
 }
 
 pub fn start_torrent_updates(
-    torrent_list: gtk::ListBox,
     config: Rc<RefCell<AppConfig>>,
     dl_speed_label: Rc<RefCell<gtk::Label>>,
     ul_speed_label: Rc<RefCell<gtk::Label>>,
     count_label: Rc<RefCell<gtk::Label>>,
-    search_entry: gtk::SearchEntry,
     sidebar_widgets: Rc<RefCell<SidebarWidgets>>,
-) -> TorrentWidgetCache {
+) {
     // Pokreni/proveri daemon u OS threadu (ne blokira GTK). Čim daemon odgovori na RPC,
     // odmah okini refresh — ne čekaj sledeći 2s tick.
     std::thread::spawn(|| {
@@ -259,8 +196,6 @@ pub fn start_torrent_updates(
         mark_daemon_result(&result);
     });
 
-    let widget_cache: TorrentWidgetCache = Rc::new(RefCell::new(std::collections::HashMap::new()));
-
     // Kanal za refresh okidače. Jedan consumer na GTK threadu izvršava fetch-ove
     // jedan za drugim — nema 50ms polling-a (GTK se budi samo kad stigne okidač),
     // nema preklapanja fetch-ova, a okidač poslat tokom fetch-a se ne gubi.
@@ -269,28 +204,16 @@ pub fn start_torrent_updates(
         *trigger = Some(refresh_sender);
     }
 
-    let widget_cache_for_return = widget_cache.clone();
-    VIEW_CONTEXT.with(|ctx| {
-        *ctx.borrow_mut() = Some(ViewContext {
-            torrent_list: torrent_list.clone(),
-            config: config.clone(),
-            search_entry: search_entry.clone(),
-            widget_cache: widget_cache.clone(),
-        })
-    });
     gtk::glib::spawn_future_local(async move {
         while refresh_receiver.recv().await.is_some() {
             // Više okidača dok je prethodni fetch trajao = jedan refresh
             while refresh_receiver.try_recv().is_ok() {}
 
             update_torrent_list(
-                torrent_list.clone(),
                 config.clone(),
                 dl_speed_label.clone(),
                 ul_speed_label.clone(),
                 count_label.clone(),
-                search_entry.clone(),
-                widget_cache.clone(),
                 sidebar_widgets.clone(),
             )
             .await;
@@ -312,18 +235,13 @@ pub fn start_torrent_updates(
 
     // Initial update
     trigger_immediate_refresh();
-
-    widget_cache_for_return
 }
 
 pub async fn update_torrent_list(
-    torrent_list: gtk::ListBox,
     config: Rc<RefCell<AppConfig>>,
     dl_speed_label: Rc<RefCell<gtk::Label>>,
     ul_speed_label: Rc<RefCell<gtk::Label>>,
     count_label: Rc<RefCell<gtk::Label>>,
-    search_entry: gtk::SearchEntry,
-    widget_cache: TorrentWidgetCache,
     sidebar_widgets: Rc<RefCell<SidebarWidgets>>,
 ) {
     let url = config.borrow().transmission_url.clone();
@@ -422,10 +340,7 @@ pub async fn update_torrent_list(
                 session_stats.as_ref(),
             );
 
-            // Poslednja lista sa servera — sort/filter/pretraga se primenjuju odmah iz nje
-            LAST_TORRENTS.with(|last| *last.borrow_mut() = Some(torrents.clone()));
-
-            render_torrent_list(torrents, &torrent_list, &config, &search_entry, &widget_cache, false);
+            render_torrent_list(&torrents);
         }
         Ok(Err(e)) => {
             // Check if error is connection refused - daemon is stopped

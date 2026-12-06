@@ -1,6 +1,4 @@
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -36,14 +34,6 @@ pub fn set_properties_open(open: bool) {
 // Global flag to prevent refresh while context menu is open
 pub static CONTEXT_MENU_OPEN: std::sync::LazyLock<Arc<Mutex<bool>>> =
     std::sync::LazyLock::new(|| Arc::new(Mutex::new(false)));
-
-// Progress sorting order tracking
-pub static PROGRESS_SORTED_ORDER: std::sync::LazyLock<Arc<Mutex<Vec<i32>>>> =
-    std::sync::LazyLock::new(|| Arc::new(Mutex::new(Vec::new())));
-
-// Visible torrent ID order (for keyboard navigation) — updated on every full rebuild
-pub static VISIBLE_TORRENT_ORDER: std::sync::LazyLock<Arc<Mutex<Vec<i32>>>> =
-    std::sync::LazyLock::new(|| Arc::new(Mutex::new(Vec::new())));
 
 // Cache of TorrentInfo by ID — updated on every refresh, used for Enter key (properties)
 pub static TORRENT_INFO_CACHE: std::sync::LazyLock<Arc<Mutex<HashMap<i32, crate::transmission::TorrentInfo>>>> =
@@ -124,25 +114,9 @@ pub fn update_torrent_info_cache(torrents: &[crate::transmission::TorrentInfo]) 
     }
 }
 
-// Local cache za widget reference - nije global!
-pub type TorrentWidgetCache = Rc<RefCell<HashMap<i32, TorrentWidgetRefs>>>;
-
 // Global cache for bandwidth priority - updated on refresh
 pub static TORRENT_PRIORITY_CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<i32, i32>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
-
-// Struct za čuvanje widget referenci - JEDNOSTAVAN pristup
-#[derive(Clone)]
-pub struct TorrentWidgetRefs {
-    pub group: gtk::Box,
-    pub title_label: gtk::Label,
-    pub subtitle_label: gtk::Label,
-    pub progress_bar: gtk::ProgressBar,
-    pub action_button: gtk::Button,
-    /// Dugme sa ikonicom brzinomera levo od pauze — torrent ima sopstveni limit brzine;
-    /// klik otvara Properties › Limits
-    pub limit_icon: gtk::Button,
-}
 
 /// Ikonica za torrent sa sopstvenim limitom brzine (ugrađena, resources/)
 pub const LIMIT_ICON_NAME: &str = "torrenter-speed-limit-symbolic";
@@ -162,43 +136,6 @@ pub fn speed_limit_tooltip(torrent: &crate::transmission::TorrentInfo) -> String
         side(torrent.download_limit_enabled, torrent.download_limit),
         side(torrent.upload_limit_enabled, torrent.upload_limit),
     )
-}
-
-/// Pravi dugme limita iste veličine kao pause / start / delete (32×32, ikonica 16 px);
-/// klik otvara Properties ovog torrenta na tabu Limits
-pub fn create_limit_icon(torrent: &crate::transmission::TorrentInfo) -> gtk::Button {
-    use gtk::prelude::*;
-    let button = gtk::Button::builder()
-        .icon_name(LIMIT_ICON_NAME)
-        .valign(gtk::Align::Center)
-        .width_request(32)
-        .height_request(32)
-        .build();
-    button.add_css_class("flat");
-    button.add_css_class("circular");
-    button.add_css_class("limit-indicator");
-    let torrent_id = torrent.id;
-    button.connect_clicked(move |b| {
-        if let Some(window) = b.root().and_downcast::<libadwaita::ApplicationWindow>() {
-            crate::ui::dialogs::torrent_properties::open_torrent_properties_on(
-                &window,
-                torrent_id,
-                crate::ui::dialogs::torrent_properties::PropertiesTab::Limits,
-            );
-        }
-    });
-    update_limit_icon(&button, torrent);
-    button
-}
-
-/// Vidljivost i tooltip ikonice limita prema trenutnom stanju torrenta
-pub fn update_limit_icon(icon: &gtk::Button, torrent: &crate::transmission::TorrentInfo) {
-    use gtk::prelude::*;
-    let limited = has_speed_limit(torrent);
-    icon.set_visible(limited);
-    if limited {
-        icon.set_tooltip_text(Some(&speed_limit_tooltip(torrent)));
-    }
 }
 
 // Struktura za wanted files statistike
@@ -245,103 +182,6 @@ impl SortDirection {
             "desc" => SortDirection::Descending,
             _ => SortDirection::Ascending,
         }
-    }
-}
-
-// Progress sorting order funkcije
-pub fn update_progress_sorted_order(
-    torrents: &[crate::transmission::TorrentInfo],
-    sort_criteria: &SortCriteria,
-    sort_direction: &SortDirection,
-) {
-    // Samo za Progress sortiranje
-    if *sort_criteria != SortCriteria::Progress {
-        if let Ok(mut order) = PROGRESS_SORTED_ORDER.lock() {
-            order.clear();
-        }
-        return;
-    }
-
-    if let Ok(mut order) = PROGRESS_SORTED_ORDER.lock() {
-        // Samo downloading torrents (status 4)
-        let mut downloading_torrents: Vec<_> = torrents.iter().filter(|t| t.status == 4).collect();
-
-        // Sortiramo po progress-u
-        downloading_torrents.sort_by(|a, b| {
-            let a_progress = super::wanted_files::get_effective_progress(a);
-            let b_progress = super::wanted_files::get_effective_progress(b);
-
-            // FALLBACK: Ako su oba na 100% (seeding), sortira po Finished Date
-            let comparison = if a_progress >= 1.0 && b_progress >= 1.0 {
-                let a_finished = a.done_date.unwrap_or(0);
-                let b_finished = b.done_date.unwrap_or(0);
-
-                // Noviji na vrh (veći timestamp = noviji = ide napred)
-                b_finished.cmp(&a_finished)
-            } else {
-                // Normalno progress sortiranje
-                a_progress
-                    .partial_cmp(&b_progress)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            };
-
-            match sort_direction {
-                SortDirection::Ascending => comparison,
-                SortDirection::Descending => comparison.reverse(),
-            }
-        });
-
-        // Sačuvaj sorted order ID-jeva
-        *order = downloading_torrents.iter().map(|t| t.id).collect();
-    }
-}
-
-pub fn should_rebuild_for_progress_order_change(
-    torrents: &[crate::transmission::TorrentInfo],
-    sort_criteria: &SortCriteria,
-    sort_direction: &SortDirection,
-) -> bool {
-    // Samo za Progress sortiranje
-    if *sort_criteria != SortCriteria::Progress {
-        return false;
-    }
-
-    if let Ok(saved_order) = PROGRESS_SORTED_ORDER.lock() {
-        // Samo downloading torrents (status 4)
-        let mut current_downloading: Vec<_> = torrents.iter().filter(|t| t.status == 4).collect();
-
-        // Sortiramo trenutne torrents po progress-u
-        current_downloading.sort_by(|a, b| {
-            let a_progress = super::wanted_files::get_effective_progress(a);
-            let b_progress = super::wanted_files::get_effective_progress(b);
-
-            // FALLBACK: Ako su oba na 100% (seeding), sortira po Finished Date
-            let comparison = if a_progress >= 1.0 && b_progress >= 1.0 {
-                let a_finished = a.done_date.unwrap_or(0);
-                let b_finished = b.done_date.unwrap_or(0);
-
-                // Noviji na vrh (veći timestamp = noviji = ide napred)
-                b_finished.cmp(&a_finished)
-            } else {
-                // Normalno progress sortiranje
-                a_progress
-                    .partial_cmp(&b_progress)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            };
-
-            match sort_direction {
-                SortDirection::Ascending => comparison,
-                SortDirection::Descending => comparison.reverse(),
-            }
-        });
-
-        // Dobij trenutni sorted order
-        let current_order: Vec<i32> = current_downloading.iter().map(|t| t.id).collect();
-
-        // Poredi redosledе
-        current_order != *saved_order
-    } else {
-        true // Ako ne možemo da proverimo, sigurnije je rebuild
     }
 }
 
