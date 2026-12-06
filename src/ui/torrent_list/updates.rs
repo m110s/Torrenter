@@ -369,8 +369,17 @@ pub async fn update_torrent_list(
             set_connection_banner(false);
 
             // === PENDING LOGIC ===
-            // Check if we should start any pending torrents
-            check_and_start_auto_resume(&url, &torrents, session_stats.as_ref()).await;
+            // Check if we should start any pending torrents. Šalje RPC (labele, start) — mora na
+            // TOKIO_RUNTIME: direktan await ovde (GTK executor) je pucao sa "no reactor running"
+            // čim treba nova konekcija, i to je gasilo petlju osvežavanja liste.
+            {
+                let url = url.clone();
+                let torrents = torrents.clone();
+                crate::run_on_tokio(async move {
+                    check_and_start_auto_resume(&url, &torrents, None).await;
+                })
+                .await;
+            }
 
             // Calculate total speeds and torrent count
             let mut total_download_speed = 0i64;
