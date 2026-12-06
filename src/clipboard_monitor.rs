@@ -88,7 +88,6 @@ fn create_notification_widget(window: &libadwaita::ApplicationWindow) -> gtk::Re
     // Ikonica magnet link-a
     let magnet_icon = gtk::Image::from_icon_name("insert-link-symbolic");
     magnet_icon.set_pixel_size(20);
-    magnet_icon.add_css_class("accent-color");
     notification_box.append(&magnet_icon);
 
     // Tekst sa dinamičkim skraćivanjem
