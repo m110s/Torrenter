@@ -500,11 +500,6 @@ popover.background button.flat label {
     font-weight: normal;
 }
 
-/* Clipboard notification - darker accent color background */
-.toolbar.osd {
-    background: shade(@accent_bg_color, 0.6);
-}
-
 /* Accent color for symbolic icons */
 .accent-color {
     color: @accent_color;
