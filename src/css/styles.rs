@@ -416,6 +416,22 @@ stackswitcher button image {
     padding: 0;
 }
 
+/* Properties › Peers: GtkListView koji izgleda kao boxed-list (pozadinu i zaobljene ivice
+   daje ScrolledWindow .card) — redovi bez hover-a, sa razdelnikom kao u boxed-list-u */
+listview.peer-list {
+    background: none;
+    color: inherit;
+}
+
+listview.peer-list > row {
+    padding: 2px;
+    border-bottom: 1px solid var(--card-shade-color);
+}
+
+listview.peer-list > row:last-child {
+    border-bottom: none;
+}
+
 /* Sort panel stilovi - NOVO */
 .sort-panel {
     background-color: @card_bg_color;

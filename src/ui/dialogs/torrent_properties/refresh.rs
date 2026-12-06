@@ -430,91 +430,21 @@ pub fn update_info_widgets(widgets: &InfoWidgets, torrent: &crate::transmission:
 }
 
 pub fn update_peers_widgets(widgets: &PeersWidgets, torrent: &crate::transmission::TorrentInfo) {
-    // Ažuriraj peer statistike
-    let (connected_peers, seeders, leechers) = if let Some(peers_array) = &torrent.peers {
-        let mut seeders = 0;
-        let mut leechers = 0;
-
-        for peer in peers_array {
-            if let Some(progress) = peer.get("progress").and_then(|p| p.as_f64()) {
-                if progress >= 1.0 {
-                    seeders += 1;
-                } else {
-                    leechers += 1;
-                }
-            }
-        }
-
-        (peers_array.len(), seeders, leechers)
-    } else {
-        (0, 0, 0)
-    };
+    let (connected_peers, seeders, leechers) = super::widgets::peer_counts(torrent);
 
     widgets
         .summary_connected
         .set_subtitle(&connected_peers.to_string());
     widgets.summary_seeders.set_subtitle(&seeders.to_string());
     widgets.summary_leechers.set_subtitle(&leechers.to_string());
+    widgets
+        .peer_list_title_row
+        .set_title(&format!("Peer List ({} total)", connected_peers));
 
-    // AŽURIRAJ POSTOJEĆI TITLE (pozicija 1)!
-    let peer_list_title = format!("Peer List ({} total)", connected_peers);
-    widgets.peer_list_title_row.set_title(&peer_list_title);
-
-    // Lista peer-ova (do 50 redova) pravi se iznova — samo dok je Peers tab vidljiv.
-    // Na drugim tabovima to bi bio uzaludan posao na svake 3 s; pri prelasku na Peers
-    // tab instant refresh (promena taba) odmah popuni listu svežim podacima.
-    if !widgets.peer_list_container.is_mapped() {
-        return;
-    }
-    let Some(peers_array) = &torrent.peers else {
-        return;
-    };
-
-    // Fokus se dira SAMO ako je na redu koji se sada uklanja: skloni ga pre brisanja (da GTK
-    // ne fokusira uklonjeni red), a posle ga vrati u novu listu. Ranije je fokus skidan
-    // bezuslovno (set_focus(None) na celom prozoru) — tasteri su tada išli prozoru, mimo
-    // dijaloga, pa Esc i Ctrl+PageUp/Down nisu radili posle refresh-a.
-    let root = widgets.peer_list_container.root();
-    let focus_in_list = root
-        .as_ref()
-        .and_then(|r| r.focus())
-        .is_some_and(|f| f.is_ancestor(&widgets.peer_list_container));
-    if focus_in_list {
-        if let Some(root) = root.as_ref() {
-            root.set_focus(None::<&gtk::Widget>);
-        }
-    }
-
-    // Očisti postojeće peer widget-e iz kontejnera
-    while let Some(child) = widgets.peer_list_container.first_child() {
-        widgets.peer_list_container.remove(&child);
-    }
-
-    if !peers_array.is_empty() {
-        // Isti kod kao pri otvaranju dijaloga (sortiranje, escape imena klijenta, izgled)
-        let (mut rows, mut bars) = (Vec::new(), Vec::new());
-        super::widgets::create_real_peer_list_with_references(
-            &widgets.peer_list_container,
-            peers_array,
-            &mut rows,
-            &mut bars,
-        );
-    } else {
-        // Nema peer-ova
-        let no_peers_row = libadwaita::ActionRow::builder()
-            .title("No active peers")
-            .subtitle("This torrent is not currently connected to any peers")
-            .build();
-
-        let info_icon = gtk::Image::from_icon_name("dialog-information-symbolic");
-        info_icon.set_pixel_size(20);
-        info_icon.add_css_class("status-icon");
-        no_peers_row.add_prefix(&info_icon);
-        widgets.peer_list_container.append(&no_peers_row);
-    }
-
-    if focus_in_list {
-        widgets.peer_list_container.child_focus(gtk::DirectionType::TabForward);
+    // ListView: menjaju se samo podaci stavki (vidljivi redovi osveže tekst), bez
+    // ponovnog pravljenja redova — pa i bez diranja fokusa i skrola
+    if let Some(peers) = &torrent.peers {
+        super::widgets::set_peer_list(widgets, peers);
     }
 }
 

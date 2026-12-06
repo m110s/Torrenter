@@ -42,14 +42,12 @@ pub struct PeersWidgets {
     pub summary_connected: libadwaita::ActionRow,
     pub summary_seeders: libadwaita::ActionRow,
     pub summary_leechers: libadwaita::ActionRow,
-    // DODANO: Reference za title row koji treba ažurirati
+    /// Naslovni red iznad liste ("Peer List (N total)")
     pub peer_list_title_row: libadwaita::ActionRow,
-    // Individual peer widget references za refresh
-    #[allow(dead_code)]
-    pub peer_rows: Vec<libadwaita::ActionRow>,
-    #[allow(dead_code)]
-    pub peer_progress_bars: Vec<gtk::ProgressBar>,
-    pub peer_list_container: gtk::ListBox,
+    /// Model GtkListView-a sa peer-ovima (stavke: DataObject<PeerData>)
+    pub peer_list_store: gtk::gio::ListStore,
+    /// "list" (ListView) ili "empty" ("No active peers")
+    pub peer_list_stack: gtk::Stack,
 }
 
 #[derive(Clone)]

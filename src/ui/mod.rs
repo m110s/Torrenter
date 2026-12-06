@@ -1,3 +1,4 @@
+pub mod data_object;
 pub mod dialogs;
 pub mod header;
 pub mod piece_map_panel;
