@@ -54,6 +54,11 @@
     <content_attribute id="social-info">mild</content_attribute>
   </content_rating>
   <releases>
+    <release version="1.0.3" date="2026-12-11">
+      <description>
+        <p>The torrent list no longer hides the first section header ("Downloading") after startup, after adding a torrent, or when moving to the first torrent with the arrow keys.</p>
+      </description>
+    </release>
     <release version="1.0.2" date="2026-12-06">
       <description>
         <p>The torrent list and the peer list in Properties are now GTK list views: rows are no longer rebuilt on every refresh, so scrolling stays in place and the selection follows the torrent when it moves to another section. The Peers tab shows all peers (previously up to 50). The clipboard banner uses the standard dark style. Fixed a bug where the torrent list could stop refreshing after the pending-queue check.</p>
