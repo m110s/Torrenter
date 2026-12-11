@@ -10,7 +10,7 @@
 //! Selekcija je prava selekcija ListView-a; globalni `SELECTED_TORRENT_ID` je prati.
 
 use gtk::prelude::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -35,6 +35,9 @@ struct TorrentListView {
     search_entry: gtk::SearchEntry,
     sort: Rc<RefCell<(SortCriteria, SortDirection)>>,
     search: Rc<RefCell<String>>,
+    /// Skrol koji treba zadržati kroz sledeći layout (vrednost, generacija) — vidi `restore_scroll`
+    pending_scroll: Rc<Cell<Option<(f64, u64)>>>,
+    scroll_generation: Cell<u64>,
 }
 
 thread_local! {
@@ -138,6 +141,19 @@ pub fn create_torrent_list(
         .child(&list_view)
         .build();
 
+    // Dok važi `pending_scroll`, svako pomeranje skrola iz layout-a se vraća (vidi `restore_scroll`)
+    let pending_scroll: Rc<Cell<Option<(f64, u64)>>> = Rc::new(Cell::new(None));
+    if let Some(adj) = list_view.vadjustment() {
+        let pending = pending_scroll.clone();
+        adj.connect_value_changed(move |adj| {
+            if let Some((value, _)) = pending.get() {
+                if (adj.value() - value).abs() > 0.5 {
+                    adj.set_value(value);
+                }
+            }
+        });
+    }
+
     // Lista ili placeholder (prazan model)
     let stack = gtk::Stack::new();
     stack.add_named(&scrolled, Some("list"));
@@ -164,6 +180,8 @@ pub fn create_torrent_list(
             search_entry,
             sort,
             search,
+            pending_scroll,
+            scroll_generation: Cell::new(0),
         }))
     });
 
@@ -243,8 +261,7 @@ pub fn update_torrents(torrents: &[TorrentInfo]) {
 
     // Skrol ostaje na istom mestu kad se redosled promeni (ListView inače prati "anchor" red —
     // npr. izabrani torrent koji pređe u drugu sekciju odvuče prikaz za sobom)
-    let adjustment = view.list_view.vadjustment();
-    let saved_scroll = adjustment.as_ref().map(|adj| adj.value());
+    let saved_scroll = view.list_view.vadjustment().map(|adj| adj.value());
     let order_before = visible_order(&view);
 
     let current_ids: HashSet<i32> = torrents.iter().map(|t| t.id).collect();
@@ -298,7 +315,7 @@ pub fn update_torrents(torrents: &[TorrentInfo]) {
     view.sorter.changed(gtk::SorterChange::Different);
 
     if visible_order(&view) != order_before {
-        restore_scroll(adjustment, saved_scroll);
+        restore_scroll(&view, saved_scroll);
     }
 }
 
@@ -313,8 +330,7 @@ fn visible_order(view: &TorrentListView) -> Vec<i32> {
 /// Sort, filter ili pretraga su promenjeni (header): odmah ponovo filtriraj / sortiraj
 pub fn apply_view_change() {
     let Some(view) = view() else { return };
-    let adjustment = view.list_view.vadjustment();
-    let saved_scroll = adjustment.as_ref().map(|adj| adj.value());
+    let saved_scroll = view.list_view.vadjustment().map(|adj| adj.value());
 
     *view.sort.borrow_mut() = read_sort(&view.config);
     *view.search.borrow_mut() = view.search_entry.text().to_lowercase();
@@ -322,20 +338,45 @@ pub fn apply_view_change() {
     view.section_sorter.changed(gtk::SorterChange::Different);
     view.sorter.changed(gtk::SorterChange::Different);
 
-    restore_scroll(adjustment, saved_scroll);
+    restore_scroll(&view, saved_scroll);
 }
 
-/// Vrati skrol: odmah i posle layout-a (idle) — ListView pri layout-u pomera prikaz za
-/// "anchor" redom (npr. izabranim torrentom koji je prešao u drugu sekciju)
-fn restore_scroll(adjustment: Option<gtk::Adjustment>, value: Option<f64>) {
-    let (Some(adj), Some(value)) = (adjustment, value) else { return };
-    let restore = move |adj: &gtk::Adjustment| {
-        if (adj.value() - value).abs() > 0.5 {
-            adj.set_value(value);
+/// Zadrži skrol na `value` i kroz sledeći layout. ListView pri layout-u pomera prikaz tako da
+/// "anchor" red ostane na mestu: kad se prazna lista popuni, ili se iznad prvog reda pojavi nov
+/// torrent / sekcija, prikaz ode naniže i zaglavlje prve sekcije ("Downloading") ostane skriveno.
+/// `idle` ne pomaže — izvrši se pre layout-a. Zato `value_changed` handler (iz
+/// `create_torrent_list`) vraća svaku promenu dok ne prođu dva frame-a (layout je između).
+fn restore_scroll(view: &TorrentListView, value: Option<f64>) {
+    let (Some(adj), Some(value)) = (view.list_view.vadjustment(), value) else { return };
+    let generation = view.scroll_generation.get().wrapping_add(1);
+    view.scroll_generation.set(generation);
+    view.pending_scroll.set(Some((value, generation)));
+    if (adj.value() - value).abs() > 0.5 {
+        adj.set_value(value);
+    }
+
+    // Tick callback-i rade samo dok je prozor prikazan (u tray-u čekaju) — tada se i layout čeka
+    let pending = view.pending_scroll.clone();
+    let frames = Cell::new(0u8);
+    view.list_view.add_tick_callback(move |_, _| {
+        frames.set(frames.get() + 1);
+        if frames.get() < 2 {
+            return gtk::glib::ControlFlow::Continue;
         }
-    };
-    restore(&adj);
-    gtk::glib::idle_add_local_once(move || restore(&adj));
+        if pending.get().is_some_and(|(_, g)| g == generation) {
+            pending.set(None);
+        }
+        gtk::glib::ControlFlow::Break
+    });
+}
+
+/// Skroluj do reda; za prvi red skroz na vrh — `scroll_to` poravna sam red, pa bi zaglavlje
+/// prve sekcije ostalo skriveno
+fn scroll_to_position(view: &TorrentListView, pos: u32) {
+    view.list_view.scroll_to(pos, gtk::ListScrollFlags::NONE, None);
+    if pos == 0 {
+        restore_scroll(view, Some(0.0));
+    }
 }
 
 /// ↑ / ↓ iz tastature (bilo gde u prozoru): pomeri selekciju i skroluj do reda
@@ -354,7 +395,7 @@ pub fn move_selection(down: bool) -> bool {
         current.saturating_sub(1)
     };
     view.selection.set_selected(new);
-    view.list_view.scroll_to(new, gtk::ListScrollFlags::NONE, None);
+    scroll_to_position(&view, new);
     true
 }
 
@@ -370,6 +411,6 @@ pub fn select_torrent(id: i32) {
     });
     if let Some(pos) = position {
         view.selection.set_selected(pos);
-        view.list_view.scroll_to(pos, gtk::ListScrollFlags::NONE, None);
+        scroll_to_position(&view, pos);
     }
 }
