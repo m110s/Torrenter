@@ -2,8 +2,9 @@
 //!
 //! Model: `ListStore` (jedna `DataObject<TorrentInfo>` stavka po torrentu, ista stavka živi
 //! dok torrent postoji) → `FilterListModel` (pretraga + status filter) → `SortListModel`
-//! (section sorter = sekcija, sorter = izabrani kriterijum) → `SingleSelection` → `ListView`
-//! sa zaglavljima sekcija (header factory).
+//! (section sorter = sekcija, sorter = izabrani kriterijum) → `SingleSelection` → `ListView`.
+//! Zaglavlje sekcije je deo reda prvog torrenta u sekciji (`SECTION_STARTS`), ne header
+//! ListView-a — vidi komentar u `TorrentRow::new`.
 //!
 //! Osvežavanje (na 2 s) samo zameni podatke postojećih stavki — vidljivi redovi osveže tekst,
 //! nijedan red se ne pravi iznova. Sort / filter / pretraga = `changed()` na sorteru / filteru.
@@ -42,6 +43,12 @@ struct TorrentListView {
 
 thread_local! {
     static VIEW: RefCell<Option<Rc<TorrentListView>>> = const { RefCell::new(None) };
+    /// Torrenti koji počinju sekciju u trenutnom prikazu: ID → `section_rank`
+    static SECTION_STARTS: RefCell<HashMap<i32, u8>> = RefCell::new(HashMap::new());
+}
+
+fn section_header(id: i32) -> Option<&'static str> {
+    SECTION_STARTS.with(|s| s.borrow().get(&id).map(|&rank| section_title(rank)))
 }
 
 fn view() -> Option<Rc<TorrentListView>> {
@@ -107,7 +114,6 @@ pub fn create_torrent_list(
     selection.set_can_unselect(false);
 
     let list_view = gtk::ListView::new(Some(selection.clone()), Some(row_factory()));
-    list_view.set_header_factory(Some(&header_factory()));
     list_view.add_css_class("background");
     list_view.add_css_class("torrent-list");
 
@@ -210,46 +216,21 @@ fn row_factory() -> gtk::SignalListItemFactory {
     factory.connect_setup(|_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
         let row = TorrentRow::new(item);
-        item.set_child(Some(&row.group));
+        item.set_child(Some(&row.root));
 
         let row_for_selected = row.clone();
         item.connect_selected_notify(move |item| row_for_selected.set_selected(item.is_selected()));
 
         let item_weak = item.downgrade();
         bind_list_item(item, move |obj| {
-            obj.with(|t: &TorrentInfo| row.update(t));
+            obj.with(|t: &TorrentInfo| {
+                row.update(t);
+                row.set_header(section_header(t.id));
+            });
             if let Some(item) = item_weak.upgrade() {
                 row.set_selected(item.is_selected());
             }
         });
-    });
-    factory
-}
-
-/// Zaglavlje sekcije ("Downloading", "Seeding"…) — isti label kao ranije
-fn header_factory() -> gtk::SignalListItemFactory {
-    let factory = gtk::SignalListItemFactory::new();
-    factory.connect_setup(|_, header| {
-        let Some(header) = header.downcast_ref::<gtk::ListHeader>() else { return };
-        let label = gtk::Label::builder()
-            .halign(gtk::Align::Start)
-            .margin_start(16)
-            .margin_end(12)
-            .margin_top(8)
-            .margin_bottom(4)
-            .build();
-        label.add_css_class("section-header-text");
-        header.set_child(Some(&label));
-    });
-    factory.connect_bind(|_, header| {
-        let Some(header) = header.downcast_ref::<gtk::ListHeader>() else { return };
-        let Some(label) = header.child().and_downcast::<gtk::Label>() else { return };
-        let rank = header
-            .item()
-            .and_downcast::<DataObject>()
-            .map(|o| o.with(section_rank))
-            .unwrap_or(u8::MAX);
-        label.set_label(section_title(rank));
     });
     factory
 }
@@ -265,7 +246,6 @@ pub fn update_torrents(torrents: &[TorrentInfo]) {
     let order_before = visible_order(&view);
 
     let current_ids: HashSet<i32> = torrents.iter().map(|t| t.id).collect();
-    let mut section_moved = Vec::new();
     let mut added = Vec::new();
     {
         let mut items = view.items.borrow_mut();
@@ -284,12 +264,7 @@ pub fn update_torrents(torrents: &[TorrentInfo]) {
 
         for torrent in torrents {
             match items.get(&torrent.id) {
-                Some(obj) => {
-                    if obj.with(section_rank) != section_rank(torrent) {
-                        section_moved.push(obj.clone());
-                    }
-                    obj.set(torrent.clone());
-                }
+                Some(obj) => obj.set(torrent.clone()),
                 None => {
                     let obj = DataObject::new(torrent.clone());
                     items.insert(torrent.id, obj.clone());
@@ -303,16 +278,9 @@ pub fn update_torrents(torrents: &[TorrentInfo]) {
         view.store.splice(view.store.n_items(), 0, &added);
     }
 
-    // Torrent koji je prešao u drugu sekciju: "zameni" stavku samom sobom — ListView tako
-    // ponovo proveri granice sekcija oko nje (zaglavlja), a selekcija ostaje na njoj
-    for obj in &section_moved {
-        if let Some(pos) = view.store.find(obj) {
-            view.store.splice(pos, 1, std::slice::from_ref(obj));
-        }
-    }
-
     view.filter.changed(gtk::FilterChange::Different);
     view.sorter.changed(gtk::SorterChange::Different);
+    refresh_section_headers(&view);
 
     if visible_order(&view) != order_before {
         restore_scroll(&view, saved_scroll);
@@ -337,13 +305,42 @@ pub fn apply_view_change() {
     view.filter.changed(gtk::FilterChange::Different);
     view.section_sorter.changed(gtk::SorterChange::Different);
     view.sorter.changed(gtk::SorterChange::Different);
+    refresh_section_headers(&view);
 
     restore_scroll(&view, saved_scroll);
 }
 
+/// Ko počinje koju sekciju posle filtriranja / sortiranja; redovi čije se zaglavlje
+/// promenilo (pojavilo, nestalo, drugi naslov) se ponovo prikažu
+fn refresh_section_headers(view: &TorrentListView) {
+    let mut starts = HashMap::new();
+    let mut previous = None;
+    for pos in 0..view.selection.n_items() {
+        let Some(obj) = view.selection.item(pos).and_downcast::<DataObject>() else { continue };
+        let (id, rank) = obj.with(|t: &TorrentInfo| (t.id, section_rank(t)));
+        if previous != Some(rank) {
+            starts.insert(id, rank);
+        }
+        previous = Some(rank);
+    }
+    let old = SECTION_STARTS.with(|s| s.replace(starts.clone()));
+    let changed: HashSet<i32> = old
+        .keys()
+        .chain(starts.keys())
+        .filter(|id| old.get(id) != starts.get(id))
+        .copied()
+        .collect();
+    let items = view.items.borrow();
+    for id in changed {
+        if let Some(obj) = items.get(&id) {
+            obj.notify_changed();
+        }
+    }
+}
+
 /// Zadrži skrol na `value` i kroz sledeći layout. ListView pri layout-u pomera prikaz tako da
 /// "anchor" red ostane na mestu: kad se prazna lista popuni, ili se iznad prvog reda pojavi nov
-/// torrent / sekcija, prikaz ode naniže i zaglavlje prve sekcije ("Downloading") ostane skriveno.
+/// torrent, prikaz ode naniže za taj red.
 /// `idle` ne pomaže — izvrši se pre layout-a. Zato `value_changed` handler (iz
 /// `create_torrent_list`) vraća svaku promenu dok ne prođu dva frame-a (layout je između).
 fn restore_scroll(view: &TorrentListView, value: Option<f64>) {
@@ -370,13 +367,9 @@ fn restore_scroll(view: &TorrentListView, value: Option<f64>) {
     });
 }
 
-/// Skroluj do reda; za prvi red skroz na vrh — `scroll_to` poravna sam red, pa bi zaglavlje
-/// prve sekcije ostalo skriveno
+/// Skroluj do reda (zaglavlje sekcije je deo reda, pa se vidi i ono)
 fn scroll_to_position(view: &TorrentListView, pos: u32) {
     view.list_view.scroll_to(pos, gtk::ListScrollFlags::NONE, None);
-    if pos == 0 {
-        restore_scroll(view, Some(0.0));
-    }
 }
 
 /// ↑ / ↓ iz tastature (bilo gde u prozoru): pomeri selekciju i skroluj do reda

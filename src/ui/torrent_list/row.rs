@@ -23,7 +23,10 @@ use super::wanted_files::*;
 type Current = Rc<RefCell<Option<TorrentInfo>>>;
 
 pub struct TorrentRow {
-    pub group: gtk::Box,
+    /// Dete ListView reda: zaglavlje sekcije (samo kod prvog torrenta u sekciji) + kartica
+    pub root: gtk::Box,
+    header_label: gtk::Label,
+    group: gtk::Box,
     status_icon: gtk::Image,
     title_label: gtk::Label,
     subtitle_label: gtk::Label,
@@ -41,8 +44,35 @@ impl TorrentRow {
     pub fn new(item: &gtk::ListItem) -> Rc<Self> {
         let current: Current = Rc::new(RefCell::new(None));
 
+        // Zaglavlje sekcije ("Downloading", "Seeding"…) je deo reda prvog torrenta u sekciji,
+        // ne poseban header ListView-a: ListView pamti mesto skrola kao "sidro" = red i
+        // pomeraj u njemu, a kad je na vrhu prikaza header, sidro postane red ispod njega
+        // poravnat na vrh — pa svaki sledeći raspored (npr. promena teksta u prvom redu kad
+        // torrent krene) sakrije zaglavlje i pomeri listu. Ovako je zaglavlje unutar reda.
+        let header_label = gtk::Label::builder()
+            .halign(gtk::Align::Start)
+            .margin_start(16)
+            .margin_end(12)
+            .margin_top(8)
+            // 4 kao ranije + 4 = razmak koji su davali padding header-a i reda
+            .margin_bottom(8)
+            .visible(false)
+            .build();
+        header_label.add_css_class("section-header-text");
+        // Klik na zaglavlje ne bira torrent ispod njega (ListView bi ga tretirao kao klik na red)
+        let header_click = gtk::GestureClick::new();
+        header_click.set_button(0);
+        header_click.connect_pressed(|gesture, _, _, _| {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+        });
+        header_label.add_controller(header_click);
+
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root.append(&header_label);
+
         let group = gtk::Box::new(gtk::Orientation::Vertical, 0);
         group.add_css_class("torrent-container");
+        root.append(&group);
 
         // Glavni horizontalni red: ikonica statusa, tekst, dugmad
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -222,6 +252,8 @@ impl TorrentRow {
         group.append(&progress_bar);
 
         Rc::new(Self {
+            root,
+            header_label,
             group,
             status_icon,
             title_label,
@@ -231,6 +263,19 @@ impl TorrentRow {
             limit_icon,
             current,
         })
+    }
+
+    /// Zaglavlje sekcije iznad kartice (`None` = torrent nije prvi u svojoj sekciji)
+    pub fn set_header(&self, title: Option<&str>) {
+        match title {
+            Some(title) => {
+                if self.header_label.label() != title {
+                    self.header_label.set_label(title);
+                }
+                self.header_label.set_visible(true);
+            }
+            None => self.header_label.set_visible(false),
+        }
     }
 
     /// Prikaz izabranog reda: okvir i podloga u akcentnoj boji (CSS `.torrent-container.selected`)

@@ -61,6 +61,11 @@ impl DataObject {
         self.emit_by_name::<()>("changed", &[]);
     }
 
+    /// Javlja redu da ponovo prikaže stavku iako se podaci nisu promenili (npr. zaglavlje sekcije)
+    pub fn notify_changed(&self) {
+        self.emit_by_name::<()>("changed", &[]);
+    }
+
     pub fn connect_changed<F: Fn(&Self) + 'static>(&self, f: F) -> glib::SignalHandlerId {
         self.connect_local("changed", false, move |values| {
             if let Ok(obj) = values[0].get::<Self>() {

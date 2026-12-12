@@ -433,12 +433,6 @@ listview.torrent-list > row:selected:hover {
     padding: 2px;
 }
 
-/* Zaglavlje sekcije ("Downloading"…): bez Adwaita razmaka za listview header —
-   razmak daje label (.section-header-text), kao ranije u redu ListBox-a */
-listview.torrent-list > header {
-    padding: 2px;
-}
-
 /* Properties › Peers: GtkListView koji izgleda kao boxed-list (pozadinu i zaobljene ivice
    daje ScrolledWindow .card) — redovi bez hover-a, sa razdelnikom kao u boxed-list-u */
 listview.peer-list {
