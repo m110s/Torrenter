@@ -54,6 +54,11 @@
     <content_attribute id="social-info">mild</content_attribute>
   </content_rating>
   <releases>
+    <release version="1.0.4" date="2026-12-12">
+      <description>
+        <p>The torrent list no longer scrolls by itself when a torrent starts downloading: section headers are now part of the first row of each section, so the "Downloading" header stays visible.</p>
+      </description>
+    </release>
     <release version="1.0.3" date="2026-12-11">
       <description>
         <p>The torrent list no longer hides the first section header ("Downloading") after startup, after adding a torrent, or when moving to the first torrent with the arrow keys.</p>
