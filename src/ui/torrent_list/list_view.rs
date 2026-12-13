@@ -253,6 +253,7 @@ pub fn update_torrents(torrents: &[TorrentInfo]) {
         // Nestali torrenti (obrisani)
         let removed: Vec<i32> = items.keys().filter(|id| !current_ids.contains(id)).copied().collect();
         if !removed.is_empty() {
+            release_list_focus(&view.list_view);
             for id in &removed {
                 if let Some(obj) = items.remove(id) {
                     if let Some(pos) = view.store.find(&obj) {
@@ -284,6 +285,16 @@ pub fn update_torrents(torrents: &[TorrentInfo]) {
 
     if visible_order(&view) != order_before {
         restore_scroll(&view, saved_scroll);
+    }
+}
+
+/// Pre uklanjanja stavki: skini fokus sa liste. Fokus je često u redu obrisanog torrenta
+/// (Remove dijalog ga vrati na dugme za brisanje, ili je red kliknut pa pritisnut Delete);
+/// kad taj red nestane, ListView skroluje na početak liste umesto da ostane na izabranom. Tastatura za listu je na prozoru (↑/↓, Enter, Delete), pa fokus ne treba.
+fn release_list_focus(list_view: &gtk::ListView) {
+    let Some(window) = list_view.root().and_downcast::<gtk::Window>() else { return };
+    if gtk::prelude::GtkWindowExt::focus(&window).is_some_and(|f| f.is_ancestor(list_view)) {
+        gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
     }
 }
 
