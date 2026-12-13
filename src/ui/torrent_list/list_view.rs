@@ -366,6 +366,7 @@ fn restore_scroll(view: &TorrentListView, value: Option<f64>) {
     // Tick callback-i rade samo dok je prozor prikazan (u tray-u čekaju) — tada se i layout čeka
     let pending = view.pending_scroll.clone();
     let frames = Cell::new(0u8);
+    let adj = adj.clone();
     view.list_view.add_tick_callback(move |_, _| {
         frames.set(frames.get() + 1);
         if frames.get() < 2 {
@@ -373,9 +374,22 @@ fn restore_scroll(view: &TorrentListView, value: Option<f64>) {
         }
         if pending.get().is_some_and(|(_, g)| g == generation) {
             pending.set(None);
+            sync_anchor(&adj);
         }
         gtk::glib::ControlFlow::Break
     });
+}
+
+/// Uskladi ListView-ov "anchor" sa trenutnim skrolom. Dok je skrol vraćan iz `value_changed`
+/// usred layout-a, ListView-ov handler je blokiran pa anchor ostaje stari red — npr. izabrani
+/// torrent koji se spustio red niže. Pri sledećem layout-u (osvežavanje bez promene redosleda)
+/// prikaz bi skočio za njim. Pomeranje za 1 px i nazad (van layout-a, u tick callback-u)
+/// izazove ListView-ov handler, koji anchor postavi na red koji je sada na tom mestu.
+fn sync_anchor(adj: &gtk::Adjustment) {
+    let value = adj.value();
+    let nudge = if value >= 1.0 { value - 1.0 } else { value + 1.0 };
+    adj.set_value(nudge);
+    adj.set_value(value);
 }
 
 /// Skroluj do reda (zaglavlje sekcije je deo reda, pa se vidi i ono)
