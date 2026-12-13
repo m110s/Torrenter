@@ -54,6 +54,11 @@
     <content_attribute id="social-info">mild</content_attribute>
   </content_rating>
   <releases>
+    <release version="1.0.5" date="2026-12-13">
+      <description>
+        <p>The torrent list stays on the selected torrent after removing a torrent from the middle of the list, instead of scrolling back to the top.</p>
+      </description>
+    </release>
     <release version="1.0.4" date="2026-12-12">
       <description>
         <p>The torrent list no longer scrolls by itself when a torrent starts downloading: section headers are now part of the first row of each section, so the "Downloading" header stays visible.</p>
