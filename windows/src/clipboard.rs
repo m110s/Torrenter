@@ -10,7 +10,6 @@ use crate::{AppView, rpc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::*;
 use torrenter_core::magnet::{display_name, is_magnet_link, magnet_info_hash, normalize_magnet};
-use torrenter_core::truncate_chars;
 
 impl AppView {
     pub fn check_clipboard(&mut self, cx: &mut Context<Self>) {
@@ -60,7 +59,8 @@ impl AppView {
 
     pub fn render_clipboard_banner(&self, cx: &mut Context<Self>) -> AnyElement {
         // Tekst ostaje i dok se baner zatvara (clip_offer je tada već None)
-        let label = format!("Add magnet link \"{}\"", truncate_chars(&display_name(&self.clip_shown), 50));
+        // Linux: label max_width_chars(50), skraćivanje u sredini
+        let label = format!("Add magnet link \"{}\"", ellipsize_middle(&display_name(&self.clip_shown), 32));
         // Adwaita .toolbar.osd: tamna podloga, svetao tekst (u obe teme)
         let osd = hsla(0., 0., 0.1, 0.9);
         // U samoj listi iznad torrenta (Linux: GtkRevealer SlideDown), gura listu na dole
@@ -72,7 +72,8 @@ impl AppView {
             .child(
                 div()
                     .id("clipboard-banner")
-                    .max_w(s(640.))
+                    // Uzak prozor: baner se skuplja (tekst se dodatno skraćuje), ne izlazi van liste
+                    .min_w_0()
                     .min_h(s(48.))
                     .flex()
                     .items_center()
@@ -107,5 +108,33 @@ impl AppView {
                     ),
             )
             .into_any_element()
+    }
+}
+
+/// „početak…kraj“ (GTK EllipsizeMode::Middle) — najviše `max` znakova
+fn ellipsize_middle(text: &str, max: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max {
+        return text.to_string();
+    }
+    let keep = max.saturating_sub(1);
+    let head = keep.div_ceil(2);
+    let tail = keep - head;
+    let mut out: String = chars[..head].iter().collect();
+    out.push('…');
+    out.extend(&chars[chars.len() - tail..]);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ellipsize_middle;
+
+    #[test]
+    fn middle_ellipsis() {
+        assert_eq!(ellipsize_middle("short", 32), "short");
+        let s = ellipsize_middle("The Man with the Bag 2026 1080p WEB-DL HEVC x265 5.1 BONE", 32);
+        assert_eq!(s.chars().count(), 32);
+        assert!(s.starts_with("The Man with the") && s.ends_with("5.1 BONE"));
     }
 }
