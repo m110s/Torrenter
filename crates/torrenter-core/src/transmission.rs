@@ -254,9 +254,6 @@ const TORRENT_DETAIL_FIELDS: &[&str] = &[
     "uploadLimited",
     "error",
     "errorString",
-    // Male oznake stanja u redu (Windows: Stalled, Fetching metadata)
-    "isStalled",
-    "metadataPercentComplete",
     "labels",
     "sizeWhenDone",
     "leftUntilDone",
@@ -307,6 +304,9 @@ const TORRENT_LIGHT_FIELDS: &[&str] = &[
     "leftUntilDone",
     // Mali niz 0/1 po fajlu — da li torrent ima preskočene fajlove (✴️ oznaka)
     "wanted",
+    // Oznake stanja u redu (Windows: Stalled, Fetching metadata)
+    "isStalled",
+    "metadataPercentComplete",
 ];
 
 /// What `add_paused` adds
