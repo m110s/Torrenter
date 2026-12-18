@@ -71,6 +71,7 @@ impl AddForm {
             .justify_center()
             .gap(s(8.))
             .rounded(px(12.))
+            .bg(f.card)
             .border(px(3.))
             .border_dashed()
             .border_color(f.text3.opacity(0.3))
@@ -136,8 +137,8 @@ impl Render for AddForm {
                 "From URL or Magnet Link",
                 Some("Paste a torrent URL or magnet link below"),
                 None,
-                vec![div().p(s(4.)).child(crate::widgets::text_input(&self.link, &f, window, cx).cleanable(true).prefix(glyph(icon::LINK).text_color(f.text2))).into_any_element()],
-                false,
+                vec![div().p(s(12.)).child(crate::widgets::text_input(&self.link, &f, window, cx).cleanable(true).prefix(glyph(icon::LINK).text_color(f.text2))).into_any_element()],
+                true,
             ))
             .child(group(
                 &f,
@@ -176,7 +177,8 @@ pub fn open(view: WeakEntity<AppView>, initial: Initial, window: &mut Window, cx
         let view = view.clone();
         let _ = form_cancel;
         dialog
-            .bg(f.card)
+            // Kao Properties / Preferences: siva podloga, svetlije površine (Windows Settings)
+            .bg(f.chrome_solid)
             .title("Add Torrent")
             .w(px(520.))
             .child(form.clone())

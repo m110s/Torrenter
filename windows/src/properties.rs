@@ -1286,7 +1286,7 @@ pub fn open(app_refresh: tokio::sync::mpsc::UnboundedSender<()>, torrent: Torren
     let view = cx.new(|cx| PropertiesView::new(torrent, tab, app_refresh, session_base, app_start, window, cx));
     window.open_dialog(cx, move |dialog, _, cx| {
         dialog
-            .bg(fluent(cx).card)
+            .bg(fluent(cx).chrome_solid)
             .title(title.clone())
             .w(px(650.))
             .on_ok(|_, _, _| false)

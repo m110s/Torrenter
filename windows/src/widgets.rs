@@ -151,8 +151,31 @@ pub fn section_title(text: impl Into<SharedString>) -> Div {
     div().pt_3().pb_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(text.into())
 }
 
-/// Tabovi sidebara (kao AdwInlineViewSwitcher u Linux verziji): puna širina,
-/// grupa visoka 40 px (3 px padding + 34 px tab), ikonica u accent boji.
+/// WinUI: trajanje razvlačenja crtice izabrane stavke (ComboBoxItemScaleAnimationDuration)
+const PILL_DURATION: std::time::Duration = std::time::Duration::from_millis(167);
+
+/// Accent crtica ispod izabrane stavke (WinUI SelectorBarItemPill): 3 px visoka,
+/// pri izboru se razvuče sa 4 na 16 px (ScaleX 1 → 4, KeySpline 0,0,0,1).
+/// `key` je različit za svaki izbor → animacija kreće iznova kad se izbor promeni.
+fn selection_pill(f: &Fluent, key: String) -> impl IntoElement {
+    div()
+        .absolute()
+        .bottom(px(2.))
+        .left_0()
+        .right_0()
+        .flex()
+        .justify_center()
+        .child(
+            div().h(px(3.)).rounded_full().bg(f.accent).with_animation(
+                ElementId::Name(key.into()),
+                Animation::new(PILL_DURATION).with_easing(ease_out_quint()),
+                |d, delta| d.w(s(4. + 12. * delta)),
+            ),
+        )
+}
+
+/// Tabovi dijaloga (Properties, Preferences) kao WinUI SelectorBar, razvučen na punu
+/// širinu: ikonica + tekst bez podloge, izabrani = primarni tekst + accent crtica.
 pub fn view_switcher(
     id: impl Into<SharedString>,
     f: &Fluent,
@@ -166,34 +189,34 @@ pub fn view_switcher(
         .w_full()
         .flex()
         .h(s(40.))
-        .p(px(3.))
-        .gap(px(3.))
-        .rounded(px(9.))
-        .bg(f.text1.opacity(0.07))
+        .gap(s(4.))
         .children(items.iter().enumerate().map(|(ix, (ch, label))| {
             let on_select = on_select.clone();
             let is_sel = ix == selected;
+            let color = if is_sel { f.text1 } else { f.text2 };
             div()
                 .id(SharedString::from(format!("{id}-{ix}")))
+                .relative()
                 .flex_1()
                 .h_full()
+                .px(s(12.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .gap_2()
-                .rounded(px(6.))
+                .gap(s(8.))
+                .rounded(px(4.))
                 .cursor_pointer()
-                .font_weight(FontWeight::BOLD)
-                .when(is_sel, |d| d.bg(f.card).shadow_xs())
-                .when(!is_sel, |d| d.hover(|s| s.bg(f.subtle_hover)))
-                .child(glyph(*ch).text_color(f.accent))
+                .text_color(color)
+                .hover(|st| st.bg(f.subtle_hover))
+                .child(glyph(*ch).text_color(color))
                 .child(label.to_string())
+                .when(is_sel, |d| d.child(selection_pill(f, format!("{id}-pill-{ix}"))))
                 .on_click(move |_, window, cx| on_select(ix, window, cx))
         }))
 }
 
-/// AdwToggleGroup bez ikonica (Preferences › Appearance: Light / Auto / Dark):
-/// isti izgled kao `view_switcher` — puna širina, 40 px
+/// Jedan izbor od nekoliko vrednosti (Light / Auto / Dark, Sort By, Direction) kao
+/// WinUI (Community Toolkit) Segmented, razvučen na punu širinu.
 pub fn toggle_group(
     id: impl Into<SharedString>,
     f: &Fluent,
@@ -201,33 +224,57 @@ pub fn toggle_group(
     selected: usize,
     on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> Div {
-    let id: SharedString = id.into();
-    let on_select = Rc::new(on_select);
+    segmented_with(id.into(), f, labels, |ix| ix == selected, on_select)
+}
+
+/// Isti Segmented sa višestrukim izborom (filter; Toolkit: SelectionMode="Multiple")
+pub fn toggle_group_multi(
+    id: impl Into<SharedString>,
+    f: &Fluent,
+    labels: &[&str],
+    is_on: impl Fn(usize) -> bool,
+    on_click: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    segmented_with(id.into(), f, labels, is_on, on_click)
+}
+
+/// Segmented: siva podloga sa ivicom; izabrana stavka = kartica + accent crtica
+fn segmented_with(
+    id: SharedString,
+    f: &Fluent,
+    labels: &[&str],
+    is_on: impl Fn(usize) -> bool,
+    on_click: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    let on_click = Rc::new(on_click);
     div()
         .w_full()
         .flex()
-        .h(s(40.))
-        .p(px(3.))
-        .gap(px(3.))
-        .rounded(px(9.))
-        .bg(f.text1.opacity(0.07))
+        .p(px(2.))
+        .gap(px(2.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(f.stroke)
+        .bg(f.subtle_pressed)
         .children(labels.iter().enumerate().map(|(ix, label)| {
-            let on_select = on_select.clone();
-            let is_sel = ix == selected;
+            let on_click = on_click.clone();
+            let is_sel = is_on(ix);
             div()
                 .id(SharedString::from(format!("{id}-{ix}")))
+                .relative()
                 .flex_1()
-                .h_full()
+                .h(s(32.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.))
+                .rounded(px(4.))
                 .cursor_pointer()
-                .font_weight(FontWeight::BOLD)
-                .when(is_sel, |d| d.bg(f.card).shadow_xs())
-                .when(!is_sel, |d| d.hover(|s| s.bg(f.subtle_hover)))
+                .text_color(if is_sel { f.text1 } else { f.text2 })
+                .when(is_sel, |d| d.bg(f.card).border_1().border_color(f.stroke))
+                .when(!is_sel, |d| d.hover(|st| st.bg(f.subtle_hover)))
                 .child(label.to_string())
-                .on_click(move |_, window, cx| on_select(ix, window, cx))
+                .when(is_sel, |d| d.child(selection_pill(f, format!("{id}-pill-{ix}"))))
+                .on_click(move |_, window, cx| on_click(ix, window, cx))
         }))
 }
 

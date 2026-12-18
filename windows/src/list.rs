@@ -4,7 +4,7 @@
 
 use crate::fluent::{Fluent, glyph, glyph_sized, icon, s};
 use crate::icons::{self, Svg};
-use crate::widgets::{Tip as _, card, menu_item, toggle_group};
+use crate::widgets::{Tip as _, card, menu_item, toggle_group, toggle_group_multi};
 use crate::{AppView, Connection};
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -316,43 +316,26 @@ impl AppView {
 
     /// Filter: VIŠESTRUKI izbor (Linux: multi-toggle-group). All = nijedan status
     pub fn render_filter_panel(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
-        let all = self.filter.is_empty();
-        let item = |id: &'static str, label: &'static str, on: bool| {
-            div()
-                .id(id)
-                .flex_1()
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .cursor_pointer()
-                .font_weight(FontWeight::BOLD)
-                .when(on, |d| d.bg(f.card).shadow_xs())
-                .when(!on, |d| d.hover(|s| s.bg(f.subtle_hover)))
-                .child(label)
-        };
-        let mut row = div()
-            .w_full()
-            .flex()
-            .h(s(40.))
-            .p(px(3.))
-            .gap(px(3.))
-            .rounded(px(9.))
-            .bg(f.text1.opacity(0.07))
-            .child(item("filter-all", "All", all).on_click(cx.listener(|this, _, _, cx| {
-                this.filter.clear();
-                this.view_changed(cx);
-            })));
-        for (value, label) in FILTERS {
-            let on = self.filter.contains(&value);
-            row = row.child(item(label, label, on).on_click(cx.listener(move |this, _, _, cx| {
-                if !this.filter.remove(&value) {
-                    this.filter.insert(value);
-                }
-                this.view_changed(cx);
-            })));
-        }
+        let mut labels = vec!["All"];
+        labels.extend(FILTERS.iter().map(|(_, l)| *l));
+        let filter = &self.filter;
+        let view = cx.weak_entity();
+        let row = toggle_group_multi(
+            "filter",
+            f,
+            &labels,
+            |ix| if ix == 0 { filter.is_empty() } else { filter.contains(&FILTERS[ix - 1].0) },
+            move |ix, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    if ix == 0 {
+                        this.filter.clear();
+                    } else if !this.filter.remove(&FILTERS[ix - 1].0) {
+                        this.filter.insert(FILTERS[ix - 1].0);
+                    }
+                    this.view_changed(cx);
+                });
+            },
+        );
         panel(f, "Select Options", row)
     }
 
