@@ -35,6 +35,15 @@ pub fn set_properties_open(open: bool) {
 pub static CONTEXT_MENU_OPEN: std::sync::LazyLock<Arc<Mutex<bool>>> =
     std::sync::LazyLock::new(|| Arc::new(Mutex::new(false)));
 
+/// Zaglavlje sekcije u redu njenog prvog torrenta
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SectionHeader {
+    pub rank: u8,
+    /// Torrenta u sekciji (posle pretrage i filtera)
+    pub count: usize,
+    pub collapsed: bool,
+}
+
 /// Traka napretka kao mapa delova: id torrenta u preuzimanju → udeo preuzetih delova po
 /// odseku (`torrenter_core::live::fetch_piece_bars`, puni se pri svakom osvežavanju)
 pub static PIECE_BARS: std::sync::LazyLock<Mutex<HashMap<i32, Vec<f32>>>> =

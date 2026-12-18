@@ -126,6 +126,28 @@ progressbar.osd progress {
     100% { opacity: 1.0; }
 }
 
+/* Zaglavlje sekcije sa strelicom i brojem (klik sklapa / otvara sekciju) */
+.section-header .section-header-text {
+    margin: 0;
+}
+.section-header image {
+    opacity: 0.6;
+}
+.section-header:hover image,
+.section-header:hover .section-header-text {
+    opacity: 1;
+}
+.section-count {
+    font-size: 0.8em;
+    font-weight: 600;
+    min-width: 12px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background-color: alpha(currentColor, 0.1);
+    border: 1px solid alpha(currentColor, 0.15);
+    opacity: 0.8;
+}
+
 /* Oznaka stanja posle imena torrenta (Error / Verifying / Fetching metadata / Stalled) */
 .status-badge {
     font-size: 0.8em;

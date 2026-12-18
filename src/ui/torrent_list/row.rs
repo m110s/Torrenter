@@ -6,7 +6,7 @@
 
 use gtk::prelude::*;
 use libadwaita::prelude::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::transmission::TorrentInfo;
@@ -24,7 +24,11 @@ type Current = Rc<RefCell<Option<TorrentInfo>>>;
 pub struct TorrentRow {
     /// Dete ListView reda: zaglavlje sekcije (samo kod prvog torrenta u sekciji) + kartica
     pub root: gtk::Box,
+    header: gtk::Box,
+    header_chevron: gtk::Image,
     header_label: gtk::Label,
+    header_count: gtk::Label,
+    header_rank: Rc<Cell<u8>>,
     group: gtk::Box,
     status_icon: gtk::Image,
     title_label: gtk::Label,
@@ -52,26 +56,45 @@ impl TorrentRow {
         // pomeraj u njemu, a kad je na vrhu prikaza header, sidro postane red ispod njega
         // poravnat na vrh — pa svaki sledeći raspored (npr. promena teksta u prvom redu kad
         // torrent krene) sakrije zaglavlje i pomeri listu. Ovako je zaglavlje unutar reda.
-        let header_label = gtk::Label::builder()
+        // Zaglavlje: strelica (sklopi / otvori sekciju), naslov, broj torrenta u sekciji
+        let header_chevron = gtk::Image::from_icon_name("pan-down-symbolic");
+        header_chevron.set_pixel_size(16);
+        let header_label = gtk::Label::builder().halign(gtk::Align::Start).build();
+        header_label.add_css_class("section-header-text");
+        let header_count = gtk::Label::builder().valign(gtk::Align::Center).build();
+        header_count.add_css_class("section-count");
+        header_count.add_css_class("numeric");
+        let header = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(6)
             .halign(gtk::Align::Start)
-            .margin_start(16)
+            // Naslov ostaje gde je bio pre strelice: 16 + 16 (CSS) − strelica i razmak
+            .margin_start(10)
             .margin_end(12)
-            .margin_top(8)
-            // 4 kao ranije + 4 = razmak koji su davali padding header-a i reda
-            .margin_bottom(8)
+            .margin_top(16)
+            .margin_bottom(12)
             .visible(false)
             .build();
-        header_label.add_css_class("section-header-text");
-        // Klik na zaglavlje ne bira torrent ispod njega (ListView bi ga tretirao kao klik na red)
+        header.add_css_class("section-header");
+        header.set_cursor_from_name(Some("pointer"));
+        header.append(&header_chevron);
+        header.append(&header_label);
+        header.append(&header_count);
+        // Klik na zaglavlje sklapa / otvara sekciju i ne bira torrent ispod njega
+        let header_rank: Rc<Cell<u8>> = Rc::new(Cell::new(0));
         let header_click = gtk::GestureClick::new();
         header_click.set_button(0);
-        header_click.connect_pressed(|gesture, _, _, _| {
+        let rank_for_click = header_rank.clone();
+        header_click.connect_pressed(move |gesture, _, _, _| {
             gesture.set_state(gtk::EventSequenceState::Claimed);
+            if gesture.current_button() == 1 {
+                super::list_view::toggle_section(rank_for_click.get());
+            }
         });
-        header_label.add_controller(header_click);
+        header.add_controller(header_click);
 
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root.append(&header_label);
+        root.append(&header);
 
         let group = gtk::Box::new(gtk::Orientation::Vertical, 0);
         group.add_css_class("torrent-container");
@@ -281,7 +304,11 @@ impl TorrentRow {
 
         Rc::new(Self {
             root,
+            header,
+            header_chevron,
             header_label,
+            header_count,
+            header_rank,
             group,
             status_icon,
             title_label,
@@ -296,16 +323,31 @@ impl TorrentRow {
         })
     }
 
-    /// Zaglavlje sekcije iznad kartice (`None` = torrent nije prvi u svojoj sekciji)
-    pub fn set_header(&self, title: Option<&str>) {
-        match title {
-            Some(title) => {
+    /// Zaglavlje sekcije iznad kartice (`None` = torrent nije prvi u svojoj sekciji).
+    /// Sklopljena sekcija: red njenog prvog torrenta prikazuje samo zaglavlje.
+    pub fn set_header(&self, header: Option<SectionHeader>) {
+        match header {
+            Some(h) => {
+                let title = super::sections::section_title(h.rank);
                 if self.header_label.label() != title {
                     self.header_label.set_label(title);
                 }
-                self.header_label.set_visible(true);
+                self.header_count.set_label(&h.count.to_string());
+                self.header_chevron.set_icon_name(Some(if h.collapsed {
+                    "pan-end-symbolic"
+                } else {
+                    "pan-down-symbolic"
+                }));
+                self.header_rank.set(h.rank);
+                // Sklopljena sekcija: bez razmaka za karticu ispod zaglavlja
+                self.header.set_margin_bottom(if h.collapsed { 0 } else { 12 });
+                self.header.set_visible(true);
+                self.group.set_visible(!h.collapsed);
             }
-            None => self.header_label.set_visible(false),
+            None => {
+                self.header.set_visible(false);
+                self.group.set_visible(true);
+            }
         }
     }
 

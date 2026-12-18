@@ -20,7 +20,7 @@ use crate::transmission::TorrentInfo;
 use crate::ui::data_object::{bind_list_item, DataObject};
 
 use super::row::TorrentRow;
-use super::sections::{compare_torrents, section_rank, section_title};
+use super::sections::{compare_torrents, section_rank};
 use super::types::*;
 
 struct TorrentListView {
@@ -36,6 +36,10 @@ struct TorrentListView {
     search_entry: gtk::SearchEntry,
     sort: Rc<RefCell<(SortCriteria, SortDirection)>>,
     search: Rc<RefCell<String>>,
+    /// Sklopljene sekcije (`section_rank`, čuva se u config-u)
+    collapsed: Rc<RefCell<HashSet<u8>>>,
+    /// Prvi torrent svake sklopljene sekcije — ostaje u listi da bi se videlo zaglavlje
+    collapsed_reps: Rc<RefCell<HashSet<i32>>>,
     /// Skrol koji treba zadržati kroz sledeći layout (vrednost, generacija) — vidi `restore_scroll`
     pending_scroll: Rc<Cell<Option<(f64, u64)>>>,
     scroll_generation: Cell<u64>,
@@ -43,12 +47,18 @@ struct TorrentListView {
 
 thread_local! {
     static VIEW: RefCell<Option<Rc<TorrentListView>>> = const { RefCell::new(None) };
-    /// Torrenti koji počinju sekciju u trenutnom prikazu: ID → `section_rank`
-    static SECTION_STARTS: RefCell<HashMap<i32, u8>> = RefCell::new(HashMap::new());
+    /// Torrenti koji počinju sekciju u trenutnom prikazu: ID → zaglavlje
+    static SECTION_STARTS: RefCell<HashMap<i32, SectionHeader>> = RefCell::new(HashMap::new());
 }
 
-fn section_header(id: i32) -> Option<&'static str> {
-    SECTION_STARTS.with(|s| s.borrow().get(&id).map(|&rank| section_title(rank)))
+fn section_header(id: i32) -> Option<SectionHeader> {
+    SECTION_STARTS.with(|s| s.borrow().get(&id).copied())
+}
+
+/// Pretraga + status filter (bez sklapanja sekcija)
+fn matches_view(t: &TorrentInfo, query: &str) -> bool {
+    (query.is_empty() || t.name.to_lowercase().contains(query))
+        && torrent_matches_filter_with_labels(t.status, &t.labels)
 }
 
 fn view() -> Option<Rc<TorrentListView>> {
@@ -67,13 +77,20 @@ pub fn create_torrent_list(
     let sort = Rc::new(RefCell::new(read_sort(&config)));
     let search: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
 
+    let collapsed: Rc<RefCell<HashSet<u8>>> =
+        Rc::new(RefCell::new(config.borrow().collapsed_sections.iter().copied().collect()));
+    let collapsed_reps: Rc<RefCell<HashSet<i32>>> = Rc::default();
+
     let search_for_filter = search.clone();
+    let collapsed_for_filter = collapsed.clone();
+    let reps_for_filter = collapsed_reps.clone();
     let filter = gtk::CustomFilter::new(move |obj| {
         let Some(obj) = obj.downcast_ref::<DataObject>() else { return false };
         let query = search_for_filter.borrow();
         obj.with(|t: &TorrentInfo| {
-            (query.is_empty() || t.name.to_lowercase().contains(query.as_str()))
-                && torrent_matches_filter_with_labels(t.status, &t.labels)
+            matches_view(t, &query)
+                && (!collapsed_for_filter.borrow().contains(&section_rank(t))
+                    || reps_for_filter.borrow().contains(&t.id))
         })
     });
     let filter_model = gtk::FilterListModel::new(Some(store.clone()), Some(filter.clone()));
@@ -186,6 +203,8 @@ pub fn create_torrent_list(
             search_entry,
             sort,
             search,
+            collapsed,
+            collapsed_reps,
             pending_scroll,
             scroll_generation: Cell::new(0),
         }))
@@ -279,13 +298,85 @@ pub fn update_torrents(torrents: &[TorrentInfo]) {
         view.store.splice(view.store.n_items(), 0, &added);
     }
 
+    let counts = update_collapsed_reps(&view);
     view.filter.changed(gtk::FilterChange::Different);
     view.sorter.changed(gtk::SorterChange::Different);
-    refresh_section_headers(&view);
+    refresh_section_headers(&view, &counts);
+    keep_selection_visible(&view);
 
     if visible_order(&view) != order_before {
         restore_scroll(&view, saved_scroll);
     }
+}
+
+/// Za svaku sklopljenu sekciju izaberi torrent koji bi bio prvi u njoj (on nosi zaglavlje)
+/// i prebroj torrente po sekcijama (posle pretrage i filtera, uključujući sklopljene)
+fn update_collapsed_reps(view: &TorrentListView) -> HashMap<u8, usize> {
+    let query = view.search.borrow().clone();
+    let (criteria, direction) = &*view.sort.borrow();
+    let collapsed = view.collapsed.borrow();
+    let mut counts: HashMap<u8, usize> = HashMap::new();
+    let mut reps: HashMap<u8, TorrentInfo> = HashMap::new();
+    for obj in view.items.borrow().values() {
+        obj.with(|t: &TorrentInfo| {
+            if !matches_view(t, &query) {
+                return;
+            }
+            let rank = section_rank(t);
+            *counts.entry(rank).or_default() += 1;
+            if collapsed.contains(&rank) {
+                let first = reps.get(&rank).is_none_or(|r| {
+                    compare_torrents(t, r, criteria, direction).then(t.id.cmp(&r.id)).is_lt()
+                });
+                if first {
+                    reps.insert(rank, t.clone());
+                }
+            }
+        });
+    }
+    *view.collapsed_reps.borrow_mut() = reps.values().map(|t| t.id).collect();
+    counts
+}
+
+/// Red sklopljene sekcije (samo zaglavlje) se ne bira: pomeri izbor na najbliži pravi torrent
+fn keep_selection_visible(view: &TorrentListView) {
+    let n = view.selection.n_items();
+    let current = view.selection.selected();
+    if current == gtk::INVALID_LIST_POSITION || !is_header_only(view, current) {
+        return;
+    }
+    let target = (current + 1..n).find(|&p| !is_header_only(view, p))
+        .or_else(|| (0..current).rev().find(|&p| !is_header_only(view, p)));
+    if let Some(pos) = target {
+        view.selection.set_selected(pos);
+    }
+}
+
+/// Da li je na poziciji red sklopljene sekcije (vidi se samo zaglavlje)
+fn is_header_only(view: &TorrentListView, pos: u32) -> bool {
+    view.selection
+        .item(pos)
+        .and_downcast::<DataObject>()
+        .is_some_and(|o| view.collapsed_reps.borrow().contains(&o.with(|t: &TorrentInfo| t.id)))
+}
+
+/// Klik na zaglavlje sekcije: sklopi / otvori je (pamti se u config-u)
+pub fn toggle_section(rank: u8) {
+    let Some(view) = view() else { return };
+    {
+        let mut collapsed = view.collapsed.borrow_mut();
+        if !collapsed.remove(&rank) {
+            collapsed.insert(rank);
+        }
+        let mut sorted: Vec<u8> = collapsed.iter().copied().collect();
+        sorted.sort_unstable();
+        let mut config = view.config.borrow_mut();
+        config.collapsed_sections = sorted;
+        if let Err(e) = config.save() {
+            eprintln!("Failed to save collapsed sections: {}", e);
+        }
+    }
+    apply_view_change();
 }
 
 /// Pre uklanjanja stavki: skini fokus sa liste. Fokus je često u redu obrisanog torrenta
@@ -313,24 +404,34 @@ pub fn apply_view_change() {
 
     *view.sort.borrow_mut() = read_sort(&view.config);
     *view.search.borrow_mut() = view.search_entry.text().to_lowercase();
+    let counts = update_collapsed_reps(&view);
     view.filter.changed(gtk::FilterChange::Different);
     view.section_sorter.changed(gtk::SorterChange::Different);
     view.sorter.changed(gtk::SorterChange::Different);
-    refresh_section_headers(&view);
+    refresh_section_headers(&view, &counts);
+    keep_selection_visible(&view);
 
     restore_scroll(&view, saved_scroll);
 }
 
 /// Ko počinje koju sekciju posle filtriranja / sortiranja; redovi čije se zaglavlje
 /// promenilo (pojavilo, nestalo, drugi naslov) se ponovo prikažu
-fn refresh_section_headers(view: &TorrentListView) {
+fn refresh_section_headers(view: &TorrentListView, counts: &HashMap<u8, usize>) {
     let mut starts = HashMap::new();
     let mut previous = None;
+    let collapsed = view.collapsed.borrow();
     for pos in 0..view.selection.n_items() {
         let Some(obj) = view.selection.item(pos).and_downcast::<DataObject>() else { continue };
         let (id, rank) = obj.with(|t: &TorrentInfo| (t.id, section_rank(t)));
         if previous != Some(rank) {
-            starts.insert(id, rank);
+            starts.insert(
+                id,
+                SectionHeader {
+                    rank,
+                    count: counts.get(&rank).copied().unwrap_or(0),
+                    collapsed: collapsed.contains(&rank),
+                },
+            );
         }
         previous = Some(rank);
     }
@@ -405,13 +506,19 @@ pub fn move_selection(down: bool) -> bool {
         return false;
     }
     let current = view.selection.selected();
+    // Redovi sklopljenih sekcija (samo zaglavlje) se preskaču
     let new = if current == gtk::INVALID_LIST_POSITION {
-        if down { 0 } else { n - 1 }
+        if down {
+            (0..n).find(|&p| !is_header_only(&view, p))
+        } else {
+            (0..n).rev().find(|&p| !is_header_only(&view, p))
+        }
     } else if down {
-        (current + 1).min(n - 1)
+        (current + 1..n).find(|&p| !is_header_only(&view, p))
     } else {
-        current.saturating_sub(1)
+        (0..current).rev().find(|&p| !is_header_only(&view, p))
     };
+    let Some(new) = new else { return true };
     view.selection.set_selected(new);
     scroll_to_position(&view, new);
     true
