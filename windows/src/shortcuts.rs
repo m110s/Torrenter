@@ -30,9 +30,17 @@ const SECTIONS: &[(&str, &[(&str, Keys)])] = &[
         "Torrent List",
         &[
             ("Navigate Up / Down", Keys::Label("↑ ↓")),
+            ("Properties", Keys::Strokes(&["enter"])),
             ("Remove Torrent", Keys::Strokes(&["delete"])),
             ("Remove Torrent and Data", Keys::Strokes(&["shift-delete"])),
             ("Send to Pending", Keys::Label("Right-click ⏸")),
+        ],
+    ),
+    (
+        "Properties",
+        &[
+            ("Next Tab", Keys::Strokes(&["ctrl-pagedown"])),
+            ("Previous Tab", Keys::Strokes(&["ctrl-pageup"])),
         ],
     ),
 ];

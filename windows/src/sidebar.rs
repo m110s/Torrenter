@@ -3,24 +3,11 @@
 
 use crate::AppView;
 use crate::fluent::{Fluent, glyph, icon, s};
-use crate::widgets::{Tip as _, card};
-use gpui_kit::prelude::FluentBuilder as _;
+use crate::widgets::{Tip as _, card, cell, pairs};
 use gpui_kit::*;
 use torrenter_core::transmission::TorrentInfo;
 use torrenter_core::wanted::*;
 use torrenter_core::{format_duration, format_size, format_speed, format_time_ago};
-
-/// Jedna ćelija: ikonica, naslov, vrednost (Linux: ActionRow sa prefiksom)
-struct Cell {
-    icon: char,
-    title: &'static str,
-    value: String,
-    tooltip: Option<String>,
-}
-
-fn cell(icon: char, title: &'static str, value: impl Into<String>) -> Cell {
-    Cell { icon, title, value: value.into(), tooltip: None }
-}
 
 impl AppView {
     pub fn render_sidebar(&self, f: &Fluent, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
@@ -182,36 +169,4 @@ fn speed(bytes: i64) -> String {
 
 fn section(f: &Fluent, title: &str) -> Div {
     div().pt(s(8.)).pb(s(2.)).font_weight(FontWeight::BOLD).text_color(f.text1).child(title.to_string())
-}
-
-/// Kartica sa redovima od po dve ćelije (Linux: dva ActionRow-a jedan pored drugog)
-fn pairs(f: &Fluent, rows: Vec<[Cell; 2]>) -> Div {
-    let count = rows.len();
-    card(f).overflow_hidden().children(rows.into_iter().enumerate().map(|(i, row)| {
-        div()
-            .flex()
-            .when(i + 1 < count, |d| d.border_b_1().border_color(f.divider))
-            .children(row.into_iter().enumerate().map(|(j, c)| {
-                div()
-                    .id(SharedString::from(format!("cell-{}-{}", c.title, j)))
-                    .flex_1()
-                    .min_w_0()
-                    .px(s(12.))
-                    .py(s(9.))
-                    .flex()
-                    .items_center()
-                    .gap(s(12.))
-                    .when_some(c.tooltip.clone(), |d, t| d.tip(t))
-                    .child(glyph(c.icon).text_color(f.accent))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(div().truncate().child(c.title))
-                            .child(div().text_xs().text_color(f.text2).truncate().child(c.value)),
-                    )
-            }))
-    }))
 }

@@ -1,0 +1,183 @@
+//! Properties texts and parsed lists without UI (Info status, Peers, Trackers, Health),
+//! taken from the GTK Properties tabs. Used by the Windows version.
+
+use crate::transmission::TorrentInfo;
+
+/// Status as in Properties › Info
+pub fn status_text(status: i32) -> &'static str {
+    match status {
+        0 => "Stopped",
+        1 => "Check waiting",
+        2 => "Checking",
+        3 => "Download waiting",
+        4 => "Downloading",
+        5 => "Seed waiting",
+        6 => "Seeding",
+        _ => "Unknown",
+    }
+}
+
+/// One peer for the Peers list
+#[derive(Clone, Debug)]
+pub struct Peer {
+    pub address: String,
+    pub client_name: String,
+    pub progress: f64,
+    pub rate_to_client: i64,
+    pub rate_to_peer: i64,
+}
+
+impl Peer {
+    pub fn is_seeder(&self) -> bool {
+        self.progress >= 1.0
+    }
+
+    /// 🟢 complete, 🟠 ≥ 50 %, 🟡 > 0, ⚪ 0
+    pub fn circle(&self) -> &'static str {
+        if self.is_seeder() {
+            "🟢"
+        } else if self.progress >= 0.5 {
+            "🟠"
+        } else if self.progress > 0.0 {
+            "🟡"
+        } else {
+            "⚪"
+        }
+    }
+}
+
+/// Peers sorted: seeders first, then by progress (descending)
+pub fn peers(torrent: &TorrentInfo) -> Vec<Peer> {
+    let mut list: Vec<Peer> = torrent
+        .peers
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .map(|p| Peer {
+            address: p.get("address").and_then(|a| a.as_str()).unwrap_or("Unknown").to_string(),
+            client_name: p.get("clientName").and_then(|c| c.as_str()).filter(|c| !c.is_empty()).unwrap_or("Unknown Client").to_string(),
+            progress: p.get("progress").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            rate_to_client: p.get("rateToClient").and_then(|v| v.as_i64()).unwrap_or(0),
+            rate_to_peer: p.get("rateToPeer").and_then(|v| v.as_i64()).unwrap_or(0),
+        })
+        .collect();
+    list.sort_by(|a, b| {
+        b.is_seeder()
+            .cmp(&a.is_seeder())
+            .then(b.progress.partial_cmp(&a.progress).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    list
+}
+
+/// One tracker for the Trackers list
+#[derive(Clone, Debug)]
+pub struct Tracker {
+    pub id: i32,
+    pub announce: String,
+    pub working: bool,
+    pub last_announce_time: i64,
+    pub seeders: i64,
+    pub leechers: i64,
+}
+
+pub fn trackers(torrent: &TorrentInfo) -> Vec<Tracker> {
+    if let Some(stats) = torrent.tracker_stats.as_deref().filter(|s| !s.is_empty()) {
+        return stats
+            .iter()
+            .map(|t| Tracker {
+                id: t.get("id").and_then(|v| v.as_i64()).unwrap_or(-1) as i32,
+                announce: t.get("announce").and_then(|v| v.as_str()).unwrap_or("Unknown").to_string(),
+                working: t.get("lastAnnounceSucceeded").and_then(|v| v.as_bool()).unwrap_or(false),
+                last_announce_time: t.get("lastAnnounceTime").and_then(|v| v.as_i64()).unwrap_or(0),
+                seeders: t.get("seederCount").and_then(|v| v.as_i64()).unwrap_or(0).max(0),
+                leechers: t.get("leecherCount").and_then(|v| v.as_i64()).unwrap_or(0).max(0),
+            })
+            .collect();
+    }
+    torrent
+        .trackers
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .map(|t| Tracker {
+            id: t.get("id").and_then(|v| v.as_i64()).unwrap_or(-1) as i32,
+            announce: t.get("announce").and_then(|v| v.as_str()).unwrap_or("Unknown").to_string(),
+            working: false,
+            last_announce_time: 0,
+            seeders: 0,
+            leechers: 0,
+        })
+        .collect()
+}
+
+/// Host of an announce URL (`udp://tracker.example.org:1337/announce` → `tracker.example.org`)
+pub fn tracker_domain(url: &str) -> String {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    let host = rest.split('/').next().unwrap_or(rest);
+    host.rsplit_once(':').filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit())).map(|(h, _)| h).unwrap_or(host).to_string()
+}
+
+/// Health › Metadata fetch. Transmission sends 0 for metadataPercentComplete of finished torrents.
+pub fn metadata_text(torrent: &TorrentInfo) -> String {
+    if torrent.percent_done >= 1.0 || torrent.metadata_percent_complete >= 1.0 {
+        "Complete ✅".to_string()
+    } else if torrent.metadata_percent_complete > 0.0 {
+        format!("{:.0}% ⏳", torrent.metadata_percent_complete * 100.0)
+    } else {
+        "Fetching… ⏳".to_string()
+    }
+}
+
+/// Health › Peer Analysis
+#[derive(Default, Clone, Copy, Debug)]
+pub struct PeerAnalysis {
+    pub total: usize,
+    pub choking: usize,
+    pub downloading: usize,
+    pub encrypted: usize,
+    pub via_dht: usize,
+    pub via_pex: usize,
+}
+
+pub fn analyze_peers(torrent: &TorrentInfo) -> PeerAnalysis {
+    let Some(peers) = &torrent.peers else { return PeerAnalysis::default() };
+    let flag = |p: &serde_json::Value, key: &str| p.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
+    let mut a = PeerAnalysis { total: peers.len(), ..Default::default() };
+    for p in peers {
+        a.choking += flag(p, "clientIsChoked") as usize;
+        a.downloading += flag(p, "isDownloadingFrom") as usize;
+        a.encrypted += flag(p, "isEncrypted") as usize;
+        if let Some(flags) = p.get("flagStr").and_then(|v| v.as_str()) {
+            a.via_dht += flags.contains('H') as usize;
+            a.via_pex += flags.contains('X') as usize;
+        }
+    }
+    a
+}
+
+/// „Choking us“: ⚠️ when every connected peer chokes us
+pub fn choking_text(a: &PeerAnalysis) -> String {
+    if a.total > 0 && a.choking == a.total { format!("{} ⚠️", a.choking) } else { a.choking.to_string() }
+}
+
+pub fn encryption_text(mode: &str) -> String {
+    match mode {
+        "required" => "Required 🔒".to_string(),
+        "preferred" => "Preferred".to_string(),
+        "tolerated" => "Tolerated".to_string(),
+        other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn domain() {
+        assert_eq!(tracker_domain("udp://tracker.example.org:1337/announce"), "tracker.example.org");
+        assert_eq!(tracker_domain("https://t.example.com/a/announce"), "t.example.com");
+        assert_eq!(tracker_domain("http://[::1]:80/announce"), "[::1]");
+        assert_eq!(tracker_domain("plain"), "plain");
+    }
+}

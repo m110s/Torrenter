@@ -10,7 +10,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     menu::{ContextMenuExt as _, PopupMenu},
     spinner::Spinner,
-    Sizable as _,
+    Sizable as _, WindowExt as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -66,18 +66,20 @@ impl AppView {
         self.visible(cx).iter().map(|t| t.id).collect()
     }
 
-    pub fn render_list(&self, f: &Fluent, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_list(&self, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let visible = self.visible(cx);
         if visible.is_empty() {
             return self.render_placeholder(f).into_any_element();
         }
+        // Tooltip reda ispod miša ne sme preko otvorenog dijaloga (dupli klik → Properties)
+        let tips = !window.has_active_dialog(cx);
         let mut rows: Vec<AnyElement> = Vec::with_capacity(visible.len());
         let mut last_rank = None;
         for (ix, t) in visible.iter().enumerate() {
             let rank = section_rank(t);
             let header = (last_rank != Some(rank)).then(|| section_title(rank));
             last_rank = Some(rank);
-            rows.push(self.render_row(ix, t, header, f, cx));
+            rows.push(self.render_row(ix, t, header, tips, f, cx));
         }
         let view = cx.weak_entity();
         div()
@@ -118,7 +120,7 @@ impl AppView {
             .child(div().text_color(f.text2).text_center().child(text))
     }
 
-    fn render_row(&self, ix: usize, t: &TorrentInfo, header: Option<&str>, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(&self, ix: usize, t: &TorrentInfo, header: Option<&str>, tips: bool, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
         let id = t.id;
         let selected = self.selected == Some(id);
         let pending = has_pending_label(&t.labels);
@@ -139,9 +141,14 @@ impl AppView {
             .when(!selected, |d| d.hover(|s| s.bg(f.subtle_hover)))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _, window, cx| {
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                     this.list_focus.focus(window, cx);
+                    let was_selected = this.selected == Some(id);
                     this.select(id, cx);
+                    // Dupli klik (ili jedan na već izabran, ako je tako podešeno) → Properties
+                    if e.click_count >= 2 || (this.single_click_open && was_selected && e.click_count == 1) {
+                        this.open_properties(id, crate::properties::Tab::Info, window, cx);
+                    }
                 }),
             )
             .on_mouse_down(
@@ -151,7 +158,7 @@ impl AppView {
                     this.select(id, cx);
                 }),
             )
-            .tip(tooltip_text(t))
+            .when(tips, |d| d.tip(tooltip_text(t)))
             .child(
                 div()
                     .flex()
@@ -174,7 +181,7 @@ impl AppView {
                             )
                             .child(subtitle(t, f)),
                     )
-                    .child(self.row_buttons(t, f, cx)),
+                    .child(self.row_buttons(t, tips, f, cx)),
             )
             .child(progress_bar(progress, if stopped { f.text3 } else { accent }, f))
             .when(stopped, |d| d.opacity(0.65));
@@ -200,7 +207,7 @@ impl AppView {
     }
 
     /// Ikonica limita (klik — kasnije Properties › Limits), ⏸ / ▶, kanta
-    fn row_buttons(&self, t: &TorrentInfo, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
+    fn row_buttons(&self, t: &TorrentInfo, tips: bool, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
         let id = t.id;
         let limited = t.download_limit_enabled || t.upload_limit_enabled;
         let running = t.status != 0;
@@ -224,7 +231,15 @@ impl AppView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .tip(speed_limit_tooltip(t))
+                        .rounded_full()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(LIMIT_COLOR).opacity(0.1)))
+                        .when(tips, |d| d.tip(format!("{}\nClick to change", speed_limit_tooltip(t))))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.select(id, cx);
+                            this.open_properties(id, crate::properties::Tab::Limits, window, cx);
+                        }))
                         .child(img(icons::image(Svg::SpeedLimit, rgb(LIMIT_COLOR).into())).size(s(16.))),
                 )
             })
@@ -285,6 +300,8 @@ impl AppView {
             .item(menu_item("High Priority").checked(priority == 1).on_click(act(|this, t, w, cx| this.set_priority(t.id, 1, w, cx))))
             .item(menu_item("Normal Priority").checked(priority == 0).on_click(act(|this, t, w, cx| this.set_priority(t.id, 0, w, cx))))
             .item(menu_item("Low Priority").checked(priority == -1).on_click(act(|this, t, w, cx| this.set_priority(t.id, -1, w, cx))))
+            .separator()
+            .item(menu_item("Properties").on_click(act(|this, t, w, cx| this.open_properties(t.id, crate::properties::Tab::Info, w, cx))))
             .separator()
             .item(menu_item("Remove…").on_click(act(|this, t, w, cx| this.ask_remove(t.id, false, w, cx))))
             .item(menu_item("Remove with Data…").on_click(act(|this, t, w, cx| this.ask_remove(t.id, true, w, cx))))

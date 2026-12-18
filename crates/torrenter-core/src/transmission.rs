@@ -440,6 +440,15 @@ impl TransmissionClient {
         Ok(None)
     }
 
+    /// Free space where `path` is (RPC `free-space`; works for a remote daemon and on Windows)
+    pub async fn free_space(&mut self, path: &str) -> anyhow::Result<i64> {
+        let response = self.make_request("free-space", serde_json::json!({ "path": path })).await?;
+        response
+            .arguments
+            .and_then(|a| a.get("size-bytes").and_then(|v| v.as_i64()))
+            .ok_or_else(|| anyhow::anyhow!("free-space: {}", response.result))
+    }
+
     pub async fn port_test(&mut self) -> anyhow::Result<bool> {
         let response = self
             .make_request("port-test", serde_json::Value::Null)

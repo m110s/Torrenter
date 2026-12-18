@@ -60,11 +60,12 @@ For testing: `TT_THEME=dark|light` overrides the theme.
       seeders / leechers, speed limit indicator, Start / Stop, Remove; right-click menu
       (Send to Pending, Open Folder, Copy Magnet Link, priority, Remove)
 - [x] Search (Ctrl+F), filter (several statuses at once), sort (saved)
-- [x] Keyboard: ↑ / ↓, Delete, Shift+Delete, Ctrl+O, Ctrl+U, Ctrl+?, Ctrl+Q
+- [x] Keyboard: ↑ / ↓, Enter, Delete, Shift+Delete, Ctrl+O, Ctrl+U, Ctrl+?, Ctrl+Q
 - [x] Status bar: alternative speed limits (turtle), speeds, connection
 - [x] Add Torrent (link, magnet, `.torrent` file), Remove Torrent, Keyboard Shortcuts, About
+- [x] Properties (Info, Peers, Trackers, Files with folders, Limits, Health): double click, Enter,
+      right-click menu, or the speed limit icon (opens Limits); Ctrl+PageUp / PageDown
 - [x] Own daemon (start, Reconnect, close on exit); installer with the daemon (GitHub Actions)
-- [ ] Properties (Info, Peers, Trackers, Files, Limits, Health)
 - [ ] Piece map
 - [ ] Preferences
 - [ ] Clipboard banner for magnet links

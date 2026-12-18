@@ -60,6 +60,12 @@ pub mod icon {
     pub const STOP: char = '\u{E71A}';
     pub const SAVE: char = '\u{E74E}';
     pub const ERROR: char = '\u{E783}';
+    pub const HEALTH: char = '\u{E95E}';
+    pub const NETWORK: char = '\u{E968}';
+    pub const PICTURE: char = '\u{E91B}';
+    pub const ZIP: char = '\u{F012}';
+    pub const DISC: char = '\u{E958}';
+    pub const LOCK: char = '\u{E72E}';
 }
 
 /// Colors the component theme has no slot for.

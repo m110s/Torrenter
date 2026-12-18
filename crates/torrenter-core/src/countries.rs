@@ -1,5 +1,5 @@
-// countries.rs - Realna IP geolokacija za sve zemlje
-// Zasnovano na RIPE/IANA/ARIN/APNIC/LACNIC/AFRINIC podacima
+//! Country flag for a peer IP (approximate, by registry ranges: RIPE / ARIN / APNIC / LACNIC / AFRINIC)
+//!
 
 pub fn get_country_flag(ip: &str) -> &'static str {
     // Parse IP address to check specific ranges

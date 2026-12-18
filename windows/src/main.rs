@@ -14,6 +14,7 @@ mod add;
 mod fluent;
 mod icons;
 mod list;
+mod properties;
 mod remove;
 mod rpc;
 mod shell;
@@ -42,7 +43,7 @@ use widgets::{Tip as _, menu_item};
 
 actions!(
     torrenter,
-    [AddFile, AddMagnet, Reconnect, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData]
+    [AddFile, AddMagnet, Reconnect, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData, OpenProperties]
 );
 
 /// Adwaita HeaderBar
@@ -82,6 +83,8 @@ pub struct AppView {
     /// (downloaded_ever, uploaded_ever) pri prvom viđenju — „Session“ vrednosti
     pub baseline: HashMap<i32, (i64, i64)>,
     pub app_start: i64,
+    /// Preferences › Open properties with single click (klik na već izabran torrent)
+    pub single_click_open: bool,
     refresh_tx: tokio::sync::mpsc::UnboundedSender<()>,
     pub list_scroll: ScrollHandle,
     pub list_focus: FocusHandle,
@@ -126,6 +129,7 @@ impl AppView {
             sort_open: false,
             baseline: HashMap::new(),
             app_start,
+            single_click_open: cfg.single_click_open,
             refresh_tx,
             list_scroll: ScrollHandle::new(),
             list_focus,
@@ -496,6 +500,16 @@ impl AppView {
         add::open(cx.entity().downgrade(), initial, window, cx);
     }
 
+    /// Properties izabranog / datog torrenta (dupli klik, Enter, meni, ikonica limita)
+    pub fn open_properties(&mut self, id: i32, tab: properties::Tab, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let Some(t) = self.torrents.iter().find(|t| t.id == id).cloned() else { return };
+        let base = self.baseline.get(&id).copied().unwrap_or((t.downloaded_ever, t.uploaded_ever));
+        properties::open(self.refresh_tx.clone(), t, tab, base, self.app_start, window, cx);
+    }
+
     pub fn ask_remove(&mut self, id: i32, with_data: bool, window: &mut Window, cx: &mut Context<Self>) {
         if window.has_active_dialog(cx) {
             return;
@@ -693,6 +707,11 @@ impl Render for AppView {
                                     this.ask_remove(id, false, window, cx);
                                 }
                             }))
+                            .on_action(cx.listener(|this, _: &OpenProperties, window, cx| {
+                                if let Some(id) = this.selected {
+                                    this.open_properties(id, properties::Tab::Info, window, cx);
+                                }
+                            }))
                             .on_action(cx.listener(|this, _: &RemoveSelectedWithData, window, cx| {
                                 if let Some(id) = this.selected {
                                     this.ask_remove(id, true, window, cx);
@@ -812,7 +831,9 @@ fn main() {
             KeyBinding::new("down", SelectNext, Some(LIST_CONTEXT)),
             KeyBinding::new("delete", RemoveSelected, Some(LIST_CONTEXT)),
             KeyBinding::new("shift-delete", RemoveSelectedWithData, Some(LIST_CONTEXT)),
+            KeyBinding::new("enter", OpenProperties, Some(LIST_CONTEXT)),
         ]);
+        properties::bind_keys(cx);
         let dark = wants_dark(cx.window_appearance());
         let mica = fluent::mica_supported();
         fluent::apply(dark, mica, 14., cx);

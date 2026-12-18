@@ -1,0 +1,1298 @@
+//! Properties (Linux: dialogs/torrent_properties/): tabovi Info, Peers, Trackers, Files,
+//! Limits, Health. Otvara se duplim klikom / Enter-om / iz menija; klik na ikonicu limita
+//! otvara tab Limits. Detalji torrenta se osvežavaju na 3 s (i odmah posle izmene),
+//! dok je dijalog otvoren. Ctrl+PageUp / Ctrl+PageDown menjaju tab.
+//!
+//! Files: stablo foldera (torrenter_core::file_tree) — klik na folder ulazi u njega,
+//! strelica nazad izlazi (Linux: push_subpage). Wanted stanje menja samo korisnik;
+//! osvežavanje donosi samo napredak.
+
+use crate::fluent::{Fluent, fluent, glyph, icon, s};
+use crate::icons::{self, Svg};
+use crate::rpc;
+use crate::widgets::{Tip as _, card, cell, group, pairs, row, row_title, view_switcher};
+use gpui_kit::component::{
+    Disableable as _, WindowExt as _,
+    button::{Button, ButtonVariants as _},
+    checkbox::Checkbox,
+    input::{Input, InputEvent, InputState},
+    notification::Notification,
+    scroll::ScrollableElement as _,
+    switch::Switch,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use std::collections::HashSet;
+use std::time::Duration;
+use torrenter_core::config::AppConfig;
+use torrenter_core::details::{self, PeerAnalysis};
+use torrenter_core::file_tree::{Check, FileTree, file_name};
+use torrenter_core::transmission::{SessionSettings, TorrentInfo};
+use torrenter_core::wanted::*;
+use torrenter_core::{format_duration, format_size, format_speed, format_time_ago};
+
+actions!(properties, [NextTab, PrevTab]);
+
+pub const CONTEXT: &str = "Properties";
+const REFRESH_INTERVAL: Duration = Duration::from_secs(3);
+/// Linux .limit-indicator
+const LIMIT_COLOR: u32 = 0xe66100;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Info = 0,
+    Limits = 4,
+}
+
+const TABS: [(char, &str); 6] = [
+    (icon::INFO, "Info"),
+    (icon::PEOPLE, "Peers"),
+    (icon::NETWORK, "Trackers"),
+    (icon::FOLDER, "Files"),
+    (icon::SPEED_MEDIUM, "Limits"),
+    (icon::HEALTH, "Health"),
+];
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("ctrl-pagedown", NextTab, Some(CONTEXT)),
+        KeyBinding::new("ctrl-pageup", PrevTab, Some(CONTEXT)),
+    ]);
+}
+
+/// Health › Session Config: jednom pri otvaranju (port-test pita spoljni server)
+enum Session {
+    Loading,
+    Loaded(SessionSettings, bool),
+    Unavailable,
+}
+
+pub struct PropertiesView {
+    id: i32,
+    torrent: TorrentInfo,
+    /// Osvežavanje liste u glavnom prozoru (posle izmene)
+    app_refresh: tokio::sync::mpsc::UnboundedSender<()>,
+    /// (downloaded_ever, uploaded_ever) kad ga je aplikacija prvi put videla — „Session“
+    session_base: (i64, i64),
+    app_start: i64,
+    tab: usize,
+    /// Torrent je obrisan dok je dijalog otvoren
+    gone: bool,
+    // Files
+    tree: Option<FileTree>,
+    folder: Vec<String>,
+    free_space: Option<i64>,
+    // Trackers
+    trackers_selected: HashSet<i32>,
+    tracker_url: Entity<InputState>,
+    adding_tracker: bool,
+    tracker_busy: Option<String>,
+    // Limits
+    dl_on: bool,
+    ul_on: bool,
+    dl_input: Entity<InputState>,
+    ul_input: Entity<InputState>,
+    limit_generation: u64,
+    // Health
+    session: Session,
+    refresh_tx: tokio::sync::mpsc::UnboundedSender<()>,
+    focus: FocusHandle,
+    page_scroll: ScrollHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl PropertiesView {
+    fn new(
+        torrent: TorrentInfo,
+        tab: Tab,
+        app_refresh: tokio::sync::mpsc::UnboundedSender<()>,
+        session_base: (i64, i64),
+        app_start: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let number = |value: u32, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| InputState::new(window, cx).placeholder("KB/s").default_value(value.to_string()))
+        };
+        let dl_input = number(torrent.download_limit.max(1), window, cx);
+        let ul_input = number(torrent.upload_limit.max(1), window, cx);
+        let tracker_url = cx.new(|cx| InputState::new(window, cx).placeholder("Announce URL"));
+        let subscriptions = vec![
+            cx.subscribe_in(&dl_input, window, |this, _, e: &InputEvent, _, cx| {
+                if matches!(e, InputEvent::Change) {
+                    this.schedule_limits(cx);
+                }
+            }),
+            cx.subscribe_in(&ul_input, window, |this, _, e: &InputEvent, _, cx| {
+                if matches!(e, InputEvent::Change) {
+                    this.schedule_limits(cx);
+                }
+            }),
+            cx.subscribe_in(&tracker_url, window, |this, _, e: &InputEvent, window, cx| match e {
+                InputEvent::PressEnter { .. } => this.add_tracker(window, cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            }),
+        ];
+        let (refresh_tx, refresh_rx) = tokio::sync::mpsc::unbounded_channel();
+        let focus = cx.focus_handle();
+        // Dijalog pri otvaranju fokusira sebe — fokus u prikaz posle toga (Ctrl+PageUp/Down)
+        let handle = focus.clone();
+        window.defer(cx, move |window, cx| handle.focus(window, cx));
+
+        let mut this = Self {
+            id: torrent.id,
+            dl_on: torrent.download_limit_enabled,
+            ul_on: torrent.upload_limit_enabled,
+            tree: None,
+            torrent,
+            app_refresh,
+            session_base,
+            app_start,
+            tab: tab as usize,
+            gone: false,
+            folder: Vec::new(),
+            free_space: None,
+            trackers_selected: HashSet::new(),
+            tracker_url,
+            adding_tracker: false,
+            tracker_busy: None,
+            dl_input,
+            ul_input,
+            limit_generation: 0,
+            session: Session::Loading,
+            refresh_tx,
+            focus,
+            page_scroll: ScrollHandle::new(),
+            _subscriptions: subscriptions,
+        };
+        this.rebuild_tree();
+        this.start_refresh(refresh_rx, window, cx);
+        this.load_session(window, cx);
+        this
+    }
+
+    // ── Osvežavanje ─────────────────────────────────────────────────────────
+
+    fn start_refresh(&mut self, mut rx: tokio::sync::mpsc::UnboundedReceiver<()>, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.id;
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let result = rpc::call(move |mut c| async move {
+                    let r = match tokio::time::timeout(Duration::from_secs(5), c.get_torrent_details(id)).await {
+                        Ok(r) => r,
+                        Err(_) => Err(anyhow::anyhow!("Transmission did not respond within 5 s")),
+                    };
+                    (c, r)
+                })
+                .await;
+                let need_space = match this.update(cx, |this, cx| this.apply(result, cx)) {
+                    Ok(dir) => dir,
+                    Err(_) => break,
+                };
+                if let Some(dir) = need_space {
+                    let space = rpc::call(move |mut c| async move {
+                        let r = c.free_space(&dir).await;
+                        (c, r)
+                    })
+                    .await;
+                    if this
+                        .update(cx, |this, cx| {
+                            this.free_space = space.ok();
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                let closed = {
+                    let timer = cx.background_executor().timer(REFRESH_INTERVAL);
+                    let trigger = rx.recv();
+                    futures::pin_mut!(timer, trigger);
+                    matches!(futures::future::select(timer, trigger).await, futures::future::Either::Right((None, _)))
+                };
+                if closed {
+                    break;
+                }
+                while rx.try_recv().is_ok() {}
+            }
+        })
+        .detach();
+    }
+
+    /// Novi detalji; vraća folder za `free-space` kad prostor još nije poznat
+    fn apply(&mut self, result: Result<Option<TorrentInfo>, String>, cx: &mut Context<Self>) -> Option<String> {
+        match result {
+            Ok(Some(t)) => {
+                let files_changed = t.files.as_ref().map(|f| f.len()) != self.torrent.files.as_ref().map(|f| f.len());
+                self.torrent = t;
+                self.gone = false;
+                if files_changed || self.tree.is_none() {
+                    self.rebuild_tree();
+                } else if let Some(tree) = &mut self.tree {
+                    tree.apply_server_data(&self.torrent);
+                }
+            }
+            Ok(None) => self.gone = true,
+            Err(e) => eprintln!("⚠️ Properties refresh failed: {}", e),
+        }
+        cx.notify();
+        if self.free_space.is_none() { self.torrent.download_dir.clone() } else { None }
+    }
+
+    fn rebuild_tree(&mut self) {
+        self.tree = self.torrent.files.as_ref().filter(|f| !f.is_empty()).map(|_| FileTree::from_torrent(&self.torrent));
+        if let Some(tree) = &self.tree {
+            if tree.folder(&self.folder).is_none() {
+                self.folder.clear();
+            }
+        }
+    }
+
+    fn refresh_now(&self) {
+        let _ = self.refresh_tx.send(());
+        let _ = self.app_refresh.send(());
+    }
+
+    fn load_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            let result = rpc::call(|mut c| async move {
+                let settings = match tokio::time::timeout(Duration::from_secs(5), c.get_session_settings()).await {
+                    Ok(r) => r,
+                    Err(_) => Err(anyhow::anyhow!("timeout")),
+                };
+                let r = match settings {
+                    Ok(s) => {
+                        let open = tokio::time::timeout(Duration::from_secs(15), c.port_test())
+                            .await
+                            .ok()
+                            .and_then(|r| r.ok())
+                            .unwrap_or(false);
+                        Ok((s, open))
+                    }
+                    Err(e) => Err(e),
+                };
+                (c, r)
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                this.session = match result {
+                    Ok((s, open)) => Session::Loaded(s, open),
+                    Err(_) => Session::Unavailable,
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// RPC iz dijaloga: greška kao obaveštenje, pa osvežavanje dijaloga i liste
+    fn rpc_action<T: Send + 'static>(
+        &mut self,
+        what: &'static str,
+        fut: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let result = fut.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Err(e) = result {
+                    eprintln!("❌ {}: {}", what, e);
+                    window.push_notification(Notification::error(format!("{}: {}", what, e)), cx);
+                }
+                this.refresh_now();
+            });
+        })
+        .detach();
+    }
+
+    fn set_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
+        if self.tab != tab {
+            self.tab = tab;
+            self.page_scroll.set_offset(point(px(0.), px(0.)));
+        }
+        cx.notify();
+    }
+
+    // ── Files ───────────────────────────────────────────────────────────────
+
+    fn send_wanted(&mut self, changes: Vec<(Vec<usize>, bool)>, window: &mut Window, cx: &mut Context<Self>) {
+        let changes: Vec<(Vec<usize>, bool)> = changes.into_iter().filter(|(ix, _)| !ix.is_empty()).collect();
+        if changes.is_empty() {
+            return;
+        }
+        cx.notify();
+        let id = self.id;
+        self.rpc_action(
+            "Change files",
+            rpc::call(move |mut c| async move {
+                let mut result = Ok(());
+                for (indices, wanted) in changes {
+                    if let Err(e) = c.set_files_wanted(id, indices, wanted).await {
+                        result = Err(e);
+                    }
+                }
+                (c, result)
+            }),
+            window,
+            cx,
+        );
+    }
+
+    fn files_op(&mut self, op: fn(&mut FileTree) -> Vec<(Vec<usize>, bool)>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tree) = &mut self.tree else { return };
+        let changes = op(tree);
+        self.send_wanted(changes, window, cx);
+    }
+
+    // ── Trackers ────────────────────────────────────────────────────────────
+
+    fn reannounce(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.id;
+        self.rpc_action(
+            "Update tracker",
+            rpc::call(move |mut c| async move {
+                let r = c.set_torrent_action(id, "torrent-reannounce").await;
+                (c, r)
+            }),
+            window,
+            cx,
+        );
+    }
+
+    fn add_tracker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let url = self.tracker_url.read(cx).value().trim().to_string();
+        if url.is_empty() {
+            return;
+        }
+        self.tracker_url.update(cx, |input, cx| input.set_value("", window, cx));
+        self.adding_tracker = false;
+        let id = self.id;
+        self.rpc_action(
+            "Add tracker",
+            rpc::call(move |mut c| async move {
+                let mut r = c.add_tracker(id, &url).await;
+                if r.is_ok() {
+                    r = c.set_torrent_action(id, "torrent-reannounce").await;
+                }
+                (c, r)
+            }),
+            window,
+            cx,
+        );
+    }
+
+    fn remove_trackers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<i32> = self.trackers_selected.drain().filter(|id| *id >= 0).collect();
+        if ids.is_empty() {
+            return;
+        }
+        self.tracker_busy = Some(format!("Removing {} tracker{}…", ids.len(), if ids.len() == 1 { "" } else { "s" }));
+        cx.notify();
+        let id = self.id;
+        cx.spawn_in(window, async move |this, cx| {
+            let result = rpc::call(move |mut c| async move {
+                let mut r = Ok(());
+                for tracker in ids {
+                    if let Err(e) = c.remove_tracker(id, tracker).await {
+                        r = Err(e);
+                        break;
+                    }
+                }
+                // Posle uklanjanja odmah announce na preostale (kao Linux)
+                let _ = c.set_torrent_action(id, "torrent-reannounce").await;
+                (c, r)
+            })
+            .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.tracker_busy = None;
+                if let Err(e) = result {
+                    window.push_notification(Notification::error(format!("Remove tracker: {}", e)), cx);
+                }
+                this.refresh_now();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // ── Limits ──────────────────────────────────────────────────────────────
+
+    fn limit_value(input: &Entity<InputState>, cx: &App) -> Option<u32> {
+        input.read(cx).value().trim().parse::<u32>().ok().filter(|v| *v >= 1)
+    }
+
+    /// Polje: posle 500 ms bez kucanja (inače svaki taster = RPC)
+    fn schedule_limits(&mut self, cx: &mut Context<Self>) {
+        self.limit_generation += 1;
+        let generation = self.limit_generation;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.limit_generation == generation {
+                    this.apply_limits(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn apply_limits(&mut self, cx: &mut Context<Self>) {
+        let dl = Self::limit_value(&self.dl_input, cx);
+        let ul = Self::limit_value(&self.ul_input, cx);
+        // Uključen limit sa neispravnom vrednošću: ne šalji (polje je označeno)
+        if (self.dl_on && dl.is_none()) || (self.ul_on && ul.is_none()) {
+            return;
+        }
+        let (dl, ul) = (dl.filter(|_| self.dl_on), ul.filter(|_| self.ul_on));
+        let id = self.id;
+        cx.spawn(async move |this, cx| {
+            let result = rpc::call(move |mut c| async move {
+                let r = c.set_torrent_speed_limits(id, dl, ul).await;
+                (c, r)
+            })
+            .await;
+            if let Err(e) = result {
+                eprintln!("❌ Failed to set torrent speed limits: {}", e);
+            }
+            // Lista odmah pokaže / skloni ikonicu limita
+            let _ = this.update(cx, |this, _| this.refresh_now());
+        })
+        .detach();
+    }
+}
+
+impl Render for PropertiesView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let f = fluent(cx).clone();
+        // Linux: 650 × 870, a nikad viši od prozora
+        let height = (f32::from(window.viewport_size().height) - 140.).clamp(320., 820.);
+        let this = cx.entity().downgrade();
+        let page = match self.tab {
+            0 => self.info_page(&f),
+            1 => self.peers_page(&f),
+            2 => self.trackers_page(&f, cx),
+            3 => self.files_page(&f, cx),
+            4 => self.limits_page(&f, cx),
+            _ => self.health_page(&f),
+        };
+        div()
+            .key_context(CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &NextTab, _, cx| this.set_tab((this.tab + 1) % TABS.len(), cx)))
+            .on_action(cx.listener(|this, _: &PrevTab, _, cx| this.set_tab((this.tab + TABS.len() - 1) % TABS.len(), cx)))
+            .h(px(height))
+            .w_full()
+            .flex()
+            .flex_col()
+            .font_family(crate::fluent::ui_font())
+            .child(div().pb(s(12.)).child(view_switcher("props-tabs", &f, &TABS, self.tab, move |ix, _, cx| {
+                let _ = this.update(cx, |this, cx| this.set_tab(ix, cx));
+            })))
+            .when(self.gone, |d| {
+                d.child(
+                    div()
+                        .mb(s(12.))
+                        .px(s(12.))
+                        .py(s(8.))
+                        .rounded(px(8.))
+                        .bg(f.critical.opacity(0.12))
+                        .text_color(f.critical)
+                        .child("This torrent is no longer in Transmission"),
+                )
+            })
+            .child(
+                // Scrollbar u desnoj margini dijaloga: ne prekriva kartice (kao MKV Preferences)
+                div().relative().flex_1().min_h_0().mr(s(-12.)).child(
+                    div()
+                        .id(("props-page", self.tab))
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.page_scroll)
+                        .child(div().flex().flex_col().gap(s(24.)).pb(s(12.)).pr(s(12.)).children(page)),
+                )
+                .vertical_scrollbar(&self.page_scroll),
+            )
+    }
+}
+
+// ── Tabovi ───────────────────────────────────────────────────────────────────
+
+impl PropertiesView {
+    fn info_page(&self, f: &Fluent) -> Vec<AnyElement> {
+        let t = &self.torrent;
+        let stats = calculate_wanted_files_stats(t);
+        let wanted = should_show_wanted_size(t);
+        let progress = get_effective_progress(t);
+        let size = if wanted { format!("{} ✴️", format_size(stats.wanted_total_size)) } else { format_size(t.total_size) };
+        let downloaded = if wanted { format!("{} ✴️", format_size(stats.wanted_downloaded)) } else { format_size(t.downloaded_ever) };
+        let (d0, u0) = self.session_base;
+        let ratio = t.upload_ratio.filter(|r| *r >= 0.0).unwrap_or(if stats.wanted_downloaded > 0 {
+            t.uploaded_ever as f64 / stats.wanted_downloaded as f64
+        } else {
+            0.0
+        });
+        let now = crate::now();
+        let session_time = t.start_date.filter(|d| *d > 0).map(|d| format_duration(now - d.max(self.app_start))).unwrap_or_else(|| "Unknown".into());
+        let eta = match t.eta {
+            Some(eta) if eta >= 0 => format_eta(eta),
+            _ if progress >= 1.0 => "Complete".to_string(),
+            _ if t.rate_download > 0 => format_eta((stats.wanted_total_size - stats.wanted_downloaded).max(0) / t.rate_download),
+            _ => "Unknown".to_string(),
+        };
+        let added = t.added_date.or(t.date_created).filter(|d| *d > 0).map(format_time_ago).unwrap_or_else(|| "Unknown".into());
+        let started = if progress >= 1.0 {
+            match t.done_date.filter(|d| *d > 0) {
+                Some(d) => format!("Completed {}", format_time_ago(d).to_lowercase()),
+                None => "Completed".to_string(),
+            }
+        } else if t.status == 0 {
+            "Not started".to_string()
+        } else {
+            t.start_date.filter(|d| *d > 0).map(format_time_ago).unwrap_or_else(|| "Not started".into())
+        };
+        let location = t.download_dir.clone().unwrap_or_else(|| "Unknown".into());
+        let mut location_cell = cell(icon::FOLDER, "Download Location", location.clone());
+        location_cell.tooltip = Some(location);
+        let mut name_cell = cell(icon::DOCUMENT, "Torrent file name", t.name.clone());
+        name_cell.tooltip = Some(t.name.clone());
+
+        vec![
+            group(f, "File Information", None, None, vec![pairs(f, vec![[name_cell]]).into_any_element()], false).into_any_element(),
+            group(
+                f,
+                "General",
+                None,
+                None,
+                vec![pairs(
+                    f,
+                    vec![
+                        [location_cell, cell(icon::INFO, "Status", details::status_text(t.status))],
+                        [cell(icon::HARD_DRIVE, "Total Size", size), cell(icon::DOWNLOAD, "Progress", format!("{:.1}% complete", progress * 100.0))],
+                    ],
+                )
+                .into_any_element()],
+                false,
+            )
+            .into_any_element(),
+            group(
+                f,
+                "Transfer Statistics",
+                None,
+                None,
+                vec![pairs(
+                    f,
+                    vec![
+                        [
+                            cell(icon::CHEVRON_DOWN, "Download Speed", format_speed(t.rate_download)),
+                            cell(icon::CHEVRON_UP, "Upload Speed", format_speed(t.rate_upload)),
+                        ],
+                        [
+                            cell(icon::CHEVRON_DOWN, "Session Downloaded", format_size((t.downloaded_ever - d0).max(0))),
+                            cell(icon::CHEVRON_DOWN, "Total Downloaded", downloaded),
+                        ],
+                        [
+                            cell(icon::CHEVRON_UP, "Session Uploaded", format_size((t.uploaded_ever - u0).max(0))),
+                            cell(icon::CHEVRON_UP, "Total Uploaded", format_size(t.uploaded_ever)),
+                        ],
+                        [cell(icon::CLOCK, "Session Time", session_time), cell(icon::SYNC, "Share Ratio", format!("{:.2}", ratio))],
+                    ],
+                )
+                .into_any_element()],
+                false,
+            )
+            .into_any_element(),
+            group(
+                f,
+                "Timeline",
+                None,
+                None,
+                vec![pairs(
+                    f,
+                    vec![
+                        [cell(icon::CALENDAR, "Added", added), cell(icon::PLAY, "Started", started)],
+                        [
+                            cell(icon::CLOCK, "ETA", eta),
+                            cell(icon::SYNC, "Active Time", t.seconds_downloading.map(format_duration).unwrap_or_else(|| "Unknown".into())),
+                        ],
+                    ],
+                )
+                .into_any_element()],
+                false,
+            )
+            .into_any_element(),
+        ]
+    }
+
+    fn peers_page(&self, f: &Fluent) -> Vec<AnyElement> {
+        let peers = details::peers(&self.torrent);
+        let seeders = peers.iter().filter(|p| p.is_seeder()).count();
+        let summary = group(
+            f,
+            "Peer Summary",
+            None,
+            None,
+            vec![pairs(
+                f,
+                vec![[
+                    cell(icon::PEOPLE, "Connected Peers", peers.len().to_string()),
+                    cell(icon::UPLOAD, "Seeders", seeders.to_string()),
+                    cell(icon::DOWNLOAD, "Leechers", (peers.len() - seeders).to_string()),
+                ]],
+            )
+            .into_any_element()],
+            false,
+        );
+        let list = if peers.is_empty() {
+            card(f)
+                .child(row().child(glyph(icon::PEOPLE).text_color(f.text3)).child(row_title(
+                    f,
+                    "No active peers",
+                    Some("This torrent is not currently connected to any peers"),
+                )))
+                .into_any_element()
+        } else {
+            let count = peers.len();
+            card(f)
+                .overflow_hidden()
+                .children(peers.into_iter().enumerate().map(|(i, p)| {
+                    let seeder = p.is_seeder();
+                    let progress = if seeder {
+                        format!("{} Complete", p.circle())
+                    } else {
+                        format!("{} Progress: {:.1}%", p.circle(), p.progress * 100.0)
+                    };
+                    row()
+                        .when(i + 1 < count, |d| d.border_b_1().border_color(f.divider))
+                        .child(glyph(if seeder { icon::UPLOAD } else { icon::DOWNLOAD }).text_color(f.accent))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .py(s(6.))
+                                .flex()
+                                .flex_col()
+                                .child(div().truncate().child(format!(
+                                    "{} {} {}",
+                                    torrenter_core::countries::get_country_flag(&p.address),
+                                    p.address,
+                                    p.client_name
+                                )))
+                                .child(div().text_xs().text_color(f.text2).truncate().child(format!(
+                                    "{} • ↓ {} • ↑ {}",
+                                    progress,
+                                    format_speed(p.rate_to_client),
+                                    format_speed(p.rate_to_peer)
+                                ))),
+                        )
+                        .child(div().w(s(80.)).flex_none().child(bar(p.progress as f32, if seeder { f.success } else { f.accent }, f)))
+                }))
+                .into_any_element()
+        };
+        let count = details::peers(&self.torrent).len();
+        vec![
+            summary.into_any_element(),
+            group(
+                f,
+                &format!("Peer List ({} total)", count),
+                Some("Sorted by completion: seeders first, then by progress"),
+                None,
+                vec![list],
+                false,
+            )
+            .into_any_element(),
+        ]
+    }
+
+    fn trackers_page(&self, f: &Fluent, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let trackers = details::trackers(&self.torrent);
+        let actions = group(
+            f,
+            "Tracker Actions",
+            None,
+            None,
+            vec![row()
+                .child(glyph(icon::SYNC).text_color(f.accent))
+                .child(row_title(f, "Update Tracker", Some("Force announce to all trackers")))
+                .child(Button::new("reannounce").label("Update").on_click(cx.listener(|this, _, window, cx| this.reannounce(window, cx))))
+                .into_any_element()],
+            true,
+        );
+
+        let selected = self.trackers_selected.len();
+        let buttons = div()
+            .flex()
+            .gap(s(8.))
+            .child(Button::new("add-tracker").label("Add Tracker").on_click(cx.listener(|this, _, window, cx| {
+                this.adding_tracker = !this.adding_tracker;
+                if this.adding_tracker {
+                    let input = this.tracker_url.clone();
+                    window.defer(cx, move |window, cx| input.update(cx, |i, cx| i.focus(window, cx)));
+                }
+                cx.notify();
+            })))
+            .child(
+                Button::new("remove-tracker")
+                    .label(match &self.tracker_busy {
+                        Some(text) => text.clone(),
+                        None if selected > 0 => format!("Remove Tracker ({})", selected),
+                        None => "Remove Tracker".to_string(),
+                    })
+                    .disabled(selected == 0 || self.tracker_busy.is_some())
+                    .on_click(cx.listener(|this, _, window, cx| this.remove_trackers(window, cx))),
+            );
+
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if self.adding_tracker {
+            let has_url = !self.tracker_url.read(cx).value().trim().is_empty();
+            rows.push(
+                row()
+                    .py(s(8.))
+                    .child(glyph(icon::NETWORK).text_color(f.text2))
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.tracker_url).cleanable(true)))
+                    .child(
+                        Button::new("add-tracker-ok")
+                            .label("Add")
+                            .primary()
+                            .disabled(!has_url)
+                            .on_click(cx.listener(|this, _, window, cx| this.add_tracker(window, cx))),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if trackers.is_empty() {
+            rows.push(row().child(row_title(f, "No trackers", Some("Magnet links without trackers use DHT and PEX"))).into_any_element());
+        }
+        for t in &trackers {
+            let id = t.id;
+            let checked = self.trackers_selected.contains(&id);
+            let last = if t.last_announce_time > 0 { format_time_ago(t.last_announce_time) } else { "Never".to_string() };
+            rows.push(
+                row()
+                    .id(("tracker", id as u64))
+                    .tip(t.announce.clone())
+                    .child(glyph(icon::NETWORK).text_color(f.accent).when(!t.working, |g| g.opacity(0.4)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .py(s(6.))
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().child(format!("{} {}", if t.working { "✅" } else { "❌" }, details::tracker_domain(&t.announce))))
+                            .child(div().text_xs().text_color(f.text2).truncate().child(format!(
+                                "Last announce: {} • {} • Seeders: {} • Leechers: {}",
+                                last,
+                                if t.working { "Working" } else { "Failed" },
+                                t.seeders,
+                                t.leechers
+                            ))),
+                    )
+                    .child(
+                        Checkbox::new(("tracker-check", id as u64))
+                            .checked(checked)
+                            .tooltip("Select for removal")
+                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                                if *on {
+                                    this.trackers_selected.insert(id);
+                                } else {
+                                    this.trackers_selected.remove(&id);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        vec![
+            actions.into_any_element(),
+            group(
+                f,
+                &format!("Tracker List ({} total)", trackers.len()),
+                Some("Tracker status, refreshed every 3 seconds"),
+                Some(buttons.into_any_element()),
+                rows,
+                true,
+            )
+            .into_any_element(),
+        ]
+    }
+
+    fn files_page(&self, f: &Fluent, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let t = &self.torrent;
+        let dir = t.download_dir.clone().unwrap_or_else(|| "Unknown".into());
+        let space = match self.free_space {
+            Some(bytes) => format!("Available Space: {}  •  Click to open folder", format_size(bytes)),
+            None => "Click to open folder".to_string(),
+        };
+        let open_dir = dir.clone();
+        let location = group(
+            f,
+            "Download Location",
+            None,
+            None,
+            vec![row()
+                .id("open-download-dir")
+                .cursor_pointer()
+                .hover(|s| s.bg(f.subtle_hover))
+                .tip(dir.clone())
+                .on_click(move |_, _, _| crate::shell::open_folder(std::path::Path::new(&open_dir)))
+                .child(glyph(icon::FOLDER).text_color(f.accent))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .py(s(6.))
+                        .flex()
+                        .flex_col()
+                        .child(div().truncate().child(dir.clone()))
+                        .child(div().text_xs().text_color(f.text2).child(space)),
+                )
+                .child(glyph(icon::FOLDER_OPEN).text_color(f.text2))
+                .into_any_element()],
+            true,
+        );
+
+        let Some(tree) = &self.tree else {
+            return vec![
+                location.into_any_element(),
+                group(
+                    f,
+                    "File List",
+                    None,
+                    None,
+                    vec![row()
+                        .child(row_title(f, "No Files Available", Some("File information is not yet available for this torrent")))
+                        .into_any_element()],
+                    true,
+                )
+                .into_any_element(),
+            ];
+        };
+        let single = tree.file_count() == 1;
+
+        let controls = group(
+            f,
+            "File Controls",
+            None,
+            None,
+            vec![div()
+                .flex()
+                .gap(s(8.))
+                .child(
+                    Button::new("select-all")
+                        .label("Select All")
+                        .flex_1()
+                        .disabled(single)
+                        .tooltip("Select all files for download")
+                        .on_click(cx.listener(|this, _, window, cx| this.files_op(|t| vec![(t.select_all(), true)], window, cx))),
+                )
+                .child(
+                    Button::new("select-none")
+                        .label("Select None")
+                        .flex_1()
+                        .disabled(single)
+                        .tooltip("Unselect all files (skip download)")
+                        .on_click(cx.listener(|this, _, window, cx| this.files_op(|t| vec![(t.select_none(), false)], window, cx))),
+                )
+                .child(
+                    Button::new("invert")
+                        .label("Invert")
+                        .flex_1()
+                        .disabled(single)
+                        .tooltip("Invert file selection")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.files_op(
+                                |t| match t.invert() {
+                                    Some((want, skip)) => vec![(want, true), (skip, false)],
+                                    None => Vec::new(),
+                                },
+                                window,
+                                cx,
+                            )
+                        })),
+                )
+                .into_any_element()],
+            false,
+        );
+
+        let all: Vec<usize> = (0..tree.file_count()).collect();
+        let total = tree.stats(&all);
+        let summary = group(
+            f,
+            "File Summary",
+            None,
+            None,
+            vec![row()
+                .child(glyph(icon::FOLDER).text_color(f.accent))
+                .child(row_title(
+                    f,
+                    &format!(
+                        "Total Size: {}{} • {:.1}% complete",
+                        format_size(total.wanted_size),
+                        if total.wanted_count < total.file_count { " ✴️" } else { "" },
+                        total.progress() * 100.0
+                    ),
+                    Some(&format!(
+                        "Downloaded: {}{}",
+                        format_size(total.wanted_completed),
+                        if total.wanted_count < total.file_count { " of wanted files" } else { "" }
+                    )),
+                ))
+                .child(div().w(s(160.)).flex_none().child(bar(total.progress() as f32, f.accent, f)))
+                .into_any_element()],
+            true,
+        );
+
+        vec![location.into_any_element(), controls.into_any_element(), summary.into_any_element(), self.file_list(tree, f, cx)]
+    }
+
+    fn file_list(&self, tree: &FileTree, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
+        let Some(node) = tree.folder(&self.folder) else { return div().into_any_element() };
+        let in_sub = !self.folder.is_empty();
+        let single = tree.file_count() == 1;
+        let title = if in_sub { node.name.clone() } else { format!("File List ({} total)", tree.file_count()) };
+        let description = if in_sub {
+            Some(node.path.clone())
+        } else if !std::ptr::eq(node, &tree.root) {
+            // Jedan folder na vrhu je otvoren odmah (kao Linux)
+            Some(format!("📁 {}", node.name))
+        } else if !node.folders.is_empty() {
+            Some("Click a folder to open it".to_string())
+        } else {
+            None
+        };
+
+        // Podfolder: strelica nazad + checkbox celog foldera (Linux: podstrana)
+        let suffix = in_sub.then(|| {
+            let indices = node.all_files.clone();
+            let check = tree.check(&indices);
+            div()
+                .flex()
+                .items_center()
+                .gap(s(8.))
+                .child(
+                    Checkbox::new("folder-check")
+                        .checked(check == Check::All)
+                        .indeterminate(check == Check::Some)
+                        .tooltip("Download all files in this folder")
+                        .on_click(cx.listener(move |this, _: &bool, window, cx| {
+                            let Some(tree) = &mut this.tree else { return };
+                            let change = tree.toggle_folder(&indices);
+                            this.send_wanted(vec![change], window, cx);
+                        })),
+                )
+                .into_any_element()
+        });
+
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if in_sub {
+            rows.push(
+                row()
+                    .id("folder-back")
+                    .cursor_pointer()
+                    .hover(|s| s.bg(f.subtle_hover))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.folder.pop();
+                        cx.notify();
+                    }))
+                    .child(glyph(icon::BACK).text_color(f.accent))
+                    .child(row_title(f, "Back", Some(&if self.folder.len() > 1 { self.folder[self.folder.len() - 2].clone() } else { "File List".to_string() })))
+                    .into_any_element(),
+            );
+        }
+        for folder in &node.folders {
+            let name = folder.name.clone();
+            let indices = folder.all_files.clone();
+            let st = tree.stats(&indices);
+            let check = tree.check(&indices);
+            let files_text = if st.wanted_count == st.file_count {
+                format!("{} file{}", st.file_count, if st.file_count == 1 { "" } else { "s" })
+            } else {
+                format!("{} of {} files", st.wanted_count, st.file_count)
+            };
+            rows.push(
+                row()
+                    .id(SharedString::from(format!("folder-{}", folder.path)))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(f.subtle_hover))
+                    .tip(folder.name.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.folder.push(name.clone());
+                        this.page_scroll.set_offset(point(px(0.), px(0.)));
+                        cx.notify();
+                    }))
+                    .child(glyph(icon::FOLDER).text_color(f.accent))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .py(s(6.))
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().child(folder.name.clone()))
+                            .child(div().text_xs().text_color(f.text2).child(format!(
+                                "{}  •  {}  •  {:.1}%",
+                                files_text,
+                                format_size(st.wanted_size),
+                                st.progress() * 100.0
+                            ))),
+                    )
+                    .child(
+                        div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
+                            Checkbox::new(SharedString::from(format!("folder-check-{}", folder.path)))
+                                .checked(check == Check::All)
+                                .indeterminate(check == Check::Some)
+                                .tooltip("Download all files in this folder")
+                                .on_click(cx.listener(move |this, _: &bool, window, cx| {
+                                    cx.stop_propagation();
+                                    let Some(tree) = &mut this.tree else { return };
+                                    let change = tree.toggle_folder(&indices);
+                                    this.send_wanted(vec![change], window, cx);
+                                })),
+                        ),
+                    )
+                    .child(glyph(icon::CHEVRON_RIGHT).text_color(f.text3))
+                    .into_any_element(),
+            );
+        }
+        for &i in &node.files {
+            let name = file_name(&tree.names[i]).to_string();
+            let progress = tree.file_progress(i);
+            let wanted = tree.wanted[i];
+            let (ch, color) = file_icon(&name, f);
+            rows.push(
+                row()
+                    .id(("file", i as u64))
+                    .tip(name.clone())
+                    .child(glyph(ch).text_color(color))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .py(s(6.))
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().child(name))
+                            .child(div().text_xs().text_color(f.text2).child(format!(
+                                "{}  •  {:.1}%{}",
+                                format_size(tree.lengths[i]),
+                                progress * 100.0,
+                                if wanted { "" } else { "  •  skipped" }
+                            ))),
+                    )
+                    .child(div().w(s(60.)).flex_none().child(bar(
+                        progress as f32,
+                        if progress >= 1.0 { f.success } else if wanted { f.accent } else { f.text3 },
+                        f,
+                    )))
+                    .child(
+                        Checkbox::new(("file-check", i as u64))
+                            .checked(wanted)
+                            .disabled(single)
+                            .tooltip(if single { "Single file torrents cannot be unchecked" } else { "Download this file" })
+                            .on_click(cx.listener(move |this, _: &bool, window, cx| {
+                                let Some(tree) = &mut this.tree else { return };
+                                match tree.toggle_file(i) {
+                                    Some((changed, value)) => this.send_wanted(vec![(changed, value)], window, cx),
+                                    // Poslednji izabrani fajl ostaje izabran
+                                    None => cx.notify(),
+                                }
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        group(f, &title, description.as_deref(), suffix, rows, true).into_any_element()
+    }
+
+    fn limits_page(&self, f: &Fluent, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let cfg = AppConfig::load().unwrap_or_default();
+        let global = |on: bool, value: u32| if on { format!("{} KB/s", value) } else { "Unlimited".to_string() };
+        let dl_bad = self.dl_on && Self::limit_value(&self.dl_input, cx).is_none();
+        let ul_bad = self.ul_on && Self::limit_value(&self.ul_input, cx).is_none();
+        let switch_row = |id: &'static str, title: &str, on: bool, set: fn(&mut Self, bool)| {
+            row()
+                .child(row_title(f, title, None))
+                .child(Switch::new(id).checked(on).on_click(cx.listener(move |this, on: &bool, _, cx| {
+                    set(this, *on);
+                    this.apply_limits(cx);
+                    cx.notify();
+                })))
+                .into_any_element()
+        };
+        let entry_row = |title: &str, input: &Entity<InputState>, on: bool, bad: bool| {
+            row()
+                .when(!on, |d| d.opacity(0.5))
+                .child(row_title(f, title, bad.then_some("Enter a number of 1 or more")))
+                .child(div().w(s(140.)).child(Input::new(input).disabled(!on)))
+                .into_any_element()
+        };
+        vec![
+            group(
+                f,
+                "Global Speed Limits",
+                Some("Current limits from Preferences apply to all torrents"),
+                None,
+                vec![
+                    row()
+                        .child(glyph(icon::CHEVRON_DOWN).text_color(f.accent))
+                        .child(row_title(f, "Download", Some(&global(cfg.download_speed_enabled, cfg.max_download_speed))))
+                        .into_any_element(),
+                    row()
+                        .child(glyph(icon::CHEVRON_UP).text_color(f.accent))
+                        .child(row_title(f, "Upload", Some(&global(cfg.upload_speed_enabled, cfg.max_upload_speed))))
+                        .into_any_element(),
+                ],
+                true,
+            )
+            .into_any_element(),
+            group(
+                f,
+                "Torrent Speed Limits",
+                Some("Override global limits for this torrent only"),
+                None,
+                vec![
+                    switch_row("limit-dl", "Limit download speed", self.dl_on, |this, on| this.dl_on = on),
+                    entry_row("Download speed limit (KB/s)", &self.dl_input, self.dl_on, dl_bad),
+                    switch_row("limit-ul", "Limit upload speed", self.ul_on, |this, on| this.ul_on = on),
+                    entry_row("Upload speed limit (KB/s)", &self.ul_input, self.ul_on, ul_bad),
+                ],
+                true,
+            )
+            .into_any_element(),
+            group(
+                f,
+                "Legend",
+                None,
+                None,
+                vec![row()
+                    .child(img(icons::image(Svg::SpeedLimit, rgb(LIMIT_COLOR).into())).size(s(16.)))
+                    .child(row_title(f, "Speed limit active", Some("Shown next to the pause button when this torrent has its own limit")))
+                    .into_any_element()],
+                true,
+            )
+            .into_any_element(),
+        ]
+    }
+
+    fn health_page(&self, f: &Fluent) -> Vec<AnyElement> {
+        let t = &self.torrent;
+        let a: PeerAnalysis = details::analyze_peers(t);
+        let session = |pick: fn(&SessionSettings, bool) -> String| match &self.session {
+            Session::Loading => "Loading…".to_string(),
+            Session::Unavailable => "Unavailable".to_string(),
+            Session::Loaded(s, open) => pick(s, *open),
+        };
+        fn on_off(on: bool) -> String {
+            if on { "Enabled ✅".to_string() } else { "Disabled ❌".to_string() }
+        }
+        vec![
+            group(
+                f,
+                "Metadata",
+                None,
+                None,
+                vec![pairs(
+                    f,
+                    vec![
+                        [
+                            cell(icon::DOCUMENT, "Metadata fetch", details::metadata_text(t)),
+                            cell(icon::LOCK, "Private torrent", if t.is_private { "Yes 🔒" } else { "No" }),
+                        ],
+                        [
+                            cell(icon::WARNING, "Stalled", if t.is_stalled { "Yes ⚠️" } else { "No ✅" }),
+                            cell(icon::ERROR, "Error", if t.error_string.is_empty() { "None ✅".to_string() } else { t.error_string.clone() }),
+                        ],
+                    ],
+                )
+                .into_any_element()],
+                false,
+            )
+            .into_any_element(),
+            group(
+                f,
+                "Peer Analysis",
+                None,
+                None,
+                vec![pairs(
+                    f,
+                    vec![
+                        [cell(icon::PEOPLE, "Total connected", a.total.to_string()), cell(icon::STOP, "Choking us", details::choking_text(&a))],
+                        [cell(icon::DOWNLOAD, "Downloading from", a.downloading.to_string()), cell(icon::LOCK, "Encrypted", a.encrypted.to_string())],
+                        [cell(icon::NETWORK, "Via DHT", a.via_dht.to_string()), cell(icon::SYNC, "Via PEX", a.via_pex.to_string())],
+                    ],
+                )
+                .into_any_element()],
+                false,
+            )
+            .into_any_element(),
+            group(
+                f,
+                "Session Config",
+                None,
+                None,
+                vec![pairs(
+                    f,
+                    vec![
+                        [
+                            cell(icon::NETWORK, "DHT", session(|s, _| on_off(s.dht_enabled))),
+                            cell(icon::SYNC, "PEX", session(|s, _| on_off(s.pex_enabled))),
+                        ],
+                        [
+                            cell(icon::WIFI, "Port", session(|s, open| format!("{}  {}", s.peer_port, if open { "✅ open" } else { "❌ closed" }))),
+                            cell(icon::LOCK, "Encryption", session(|s, _| details::encryption_text(&s.encryption))),
+                        ],
+                    ],
+                )
+                .into_any_element()],
+                false,
+            )
+            .into_any_element(),
+        ]
+    }
+}
+
+/// Ikonica fajla po tipu (Linux: media accent, PDF crveno, arhive narandžasto, ostalo sivo)
+fn file_icon(name: &str, f: &Fluent) -> (char, Hsla) {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "mkv" | "mp4" | "avi" | "mov" | "webm" | "m4v" | "wmv" | "ts" => (icon::VIDEO, f.accent),
+        "mp3" | "flac" | "wav" | "ogg" | "m4a" | "opus" | "aac" => (icon::AUDIO, f.accent),
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" => (icon::PICTURE, f.accent),
+        "iso" | "img" => (icon::DISC, f.accent),
+        "pdf" => (icon::DOCUMENT, f.critical),
+        "zip" | "rar" | "7z" | "tar" | "gz" | "xz" => (icon::ZIP, rgb(LIMIT_COLOR).into()),
+        "srt" | "ass" | "ssa" | "sub" => (icon::SUBTITLE, f.text2),
+        _ => (icon::DOCUMENT, f.text2),
+    }
+}
+
+fn bar(progress: f32, color: Hsla, f: &Fluent) -> Div {
+    div()
+        .w_full()
+        .h(px(4.))
+        .rounded_full()
+        .bg(f.text1.opacity(0.1))
+        .child(div().h_full().rounded_full().bg(color).w(relative(progress.clamp(0., 1.))))
+}
+
+/// Otvori Properties za torrent iz liste (podaci iz liste odmah, sveži detalji odmah zatim)
+pub fn open(app_refresh: tokio::sync::mpsc::UnboundedSender<()>, torrent: TorrentInfo, tab: Tab, session_base: (i64, i64), app_start: i64, window: &mut Window, cx: &mut App) {
+    let title = format!("Properties - {}", torrenter_core::truncate_chars(&torrent.name, 40));
+    let view = cx.new(|cx| PropertiesView::new(torrent, tab, app_refresh, session_base, app_start, window, cx));
+    window.open_dialog(cx, move |dialog, _, cx| {
+        dialog
+            .bg(fluent(cx).card)
+            .title(title.clone())
+            .w(px(650.))
+            .on_ok(|_, _, _| false)
+            .content({
+                let view = view.clone();
+                move |content, _, _| content.child(view.clone())
+            })
+    });
+}

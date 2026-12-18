@@ -4,8 +4,11 @@
 
 pub mod client;
 pub mod config;
+pub mod countries;
 pub mod daemon;
+pub mod details;
 pub mod fetch;
+pub mod file_tree;
 pub mod filter;
 pub mod formatting;
 pub mod magnet;

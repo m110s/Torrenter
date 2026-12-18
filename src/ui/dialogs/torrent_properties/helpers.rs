@@ -1,6 +1,6 @@
 // Utility helper funkcije za torrent properties dialog
 
-pub use super::countries::get_country_flag;
+pub use torrenter_core::countries::get_country_flag;
 
 pub fn format_time_ago(timestamp: i64) -> String {
     let now = std::time::SystemTime::now()
