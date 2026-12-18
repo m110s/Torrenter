@@ -336,12 +336,12 @@ impl AppView {
                 });
             },
         );
-        panel(f, "Select Options", row)
+        panel(f, "Torrent Filter", row)
     }
 
     /// Sort By (tri reda po dva, međusobno isključivi) + Direction
     pub fn render_sort_panel(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut body = div().flex().flex_col().gap(s(8.));
+        let mut body = div().flex().flex_col().gap(s(8.)).child(subheading(f, "Sort By"));
         for (r, items) in SORT_ROWS.iter().enumerate() {
             let selected = items.iter().position(|(c, _, _)| *c == self.sort).unwrap_or(usize::MAX);
             let labels: Vec<&str> = items.iter().map(|(_, l, _)| *l).collect();
@@ -357,14 +357,14 @@ impl AppView {
         let view = cx.weak_entity();
         let dir = if self.direction == SortDirection::Ascending { 0 } else { 1 };
         body = body
-            .child(div().pt(s(8.)).text_sm().font_weight(FontWeight::BOLD).text_color(f.text2).child("Direction"))
+            .child(subheading(f, "Direction").pt(s(8.)))
             .child(toggle_group("sort-dir", f, &["↑ Ascending", "↓ Descending"], dir, move |ix, _, cx| {
                 let _ = view.update(cx, |this, cx| {
                     this.direction = if ix == 0 { SortDirection::Ascending } else { SortDirection::Descending };
                     this.view_changed(cx);
                 });
             }));
-        panel(f, "Sort By", body)
+        panel(f, "Sort Options", body)
     }
 
     // ── Statusna traka ──────────────────────────────────────────────────────
@@ -427,18 +427,21 @@ impl AppView {
 }
 
 /// Panel ispod header-a (Linux: .sort-panel u Revealer-u)
+/// Panel ispod naslovne trake: naslov + sadržaj u zasebnoj kartici (Linux: .sort-panel)
 fn panel(f: &Fluent, title: &str, body: impl IntoElement) -> Div {
-    div()
-        .px(s(36.))
-        .pt(s(12.))
-        .pb(s(12.))
-        .border_b_1()
-        .border_color(f.stroke)
-        .flex()
-        .flex_col()
-        .gap(s(10.))
-        .child(div().font_weight(FontWeight::BOLD).child(title.to_string()))
-        .child(body)
+    div().px(s(36.)).pt(s(12.)).pb(s(4.)).child(
+        card(f)
+            .p(s(16.))
+            .flex()
+            .flex_col()
+            .gap(s(12.))
+            .child(div().font_weight(FontWeight::BOLD).child(title.to_string()))
+            .child(body),
+    )
+}
+
+fn subheading(f: &Fluent, text: &str) -> Div {
+    div().text_sm().font_weight(FontWeight::BOLD).text_color(f.text2).child(text.to_string())
 }
 
 fn speed(bytes: i64) -> String {
