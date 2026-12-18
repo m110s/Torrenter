@@ -1,0 +1,324 @@
+//! Small Fluent-style building blocks shared by the tabs.
+
+use crate::fluent::{Fluent, glyph, s};
+use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use std::rc::Rc;
+
+/// Tooltip na elementu sa id-jem (kao GTK `set_tooltip_text`)
+pub trait Tip: Sized {
+    fn tip(self, text: impl Into<SharedString>) -> Self;
+
+    /// `None` → bez tooltipa
+    fn tip_opt(self, text: Option<impl Into<SharedString>>) -> Self {
+        match text {
+            Some(t) => self.tip(t),
+            None => self,
+        }
+    }
+}
+
+impl<E: StatefulInteractiveElement> Tip for E {
+    fn tip(self, text: impl Into<SharedString>) -> Self {
+        let text: SharedString = text.into();
+        self.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx))
+    }
+}
+
+/// Button content in WinUI order: icon, then label.
+pub fn icon_label(icon: Div, label: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(icon)
+        .child(label.into())
+}
+
+/// Stavka menija sa tekstom od 14 px i višim redom, kao meniji u Windows 11.
+///
+/// gpui-component crta natpis stavke sa `text_sm` (0,875 rem = 12,25 px uz rem 14) i to
+/// ne može da se podesi spolja; zato je natpis sopstveni element (`ElementItem`).
+/// Ponaša se kao `PopupMenuItem::new`: `.action()` (prečica se vidi desno),
+/// `.on_click()`, `.disabled()`, `.checked()`.
+pub fn menu_item(label: impl Into<SharedString>) -> PopupMenuItem {
+    let label: SharedString = label.into();
+    let text = label.clone();
+    PopupMenuItem::element(move |_, _| {
+        div().text_size(s(14.)).py(s(4.)).whitespace_nowrap().child(text.clone())
+    })
+    .accessibility_label(label)
+}
+
+/// Kartica (kao Adwaita .card u Linux verziji: radius 12 px, 1 px ivica).
+pub fn card(f: &Fluent) -> Div {
+    div()
+        .rounded(px(12.))
+        .border_1()
+        .border_color(f.stroke)
+        .bg(f.card)
+}
+
+pub fn vsep(f: &Fluent) -> Div {
+    div().flex_none().w(px(1.)).h(s(20.)).mx_1().bg(f.stroke)
+}
+
+/// Segmented control: one option selected, the selection marked by a filled
+/// segment with an accent pill.
+pub fn segmented(
+    id: impl Into<SharedString>,
+    f: &Fluent,
+    options: &[&str],
+    selected: usize,
+    on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    let id: SharedString = id.into();
+    let on_select = Rc::new(on_select);
+    div()
+        .flex()
+        .flex_none()
+        .p(px(2.))
+        .gap(px(2.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(f.stroke)
+        .bg(f.subtle_pressed)
+        .children(options.iter().enumerate().map(|(ix, label)| {
+            let on_select = on_select.clone();
+            let is_sel = ix == selected;
+            div()
+                .id(SharedString::from(format!("{id}-{ix}")))
+                .relative()
+                .h(s(28.))
+                .px_3()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .cursor_pointer()
+                .text_sm()
+                .text_color(if is_sel { f.text1 } else { f.text2 })
+                .when(is_sel, |d| d.bg(f.card).border_1().border_color(f.stroke))
+                .when(!is_sel, |d| d.hover(|s| s.bg(f.subtle_hover)))
+                .child(label.to_string())
+                .when(is_sel, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .bottom(px(1.))
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .justify_center()
+                            .child(div().flex_1().mx(px(4.)).h(px(3.)).rounded_full().bg(f.accent)),
+                    )
+                })
+                .on_click(move |_, window, cx| on_select(ix, window, cx))
+        }))
+}
+
+/// WinUI settings card: icon, title and description, control on the right.
+pub fn setting_row(
+    f: &Fluent,
+    icon: char,
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    control: impl IntoElement,
+) -> Div {
+    card(f)
+        .flex()
+        .items_center()
+        .gap_4()
+        .px_4()
+        .py_3()
+        .min_h(s(64.))
+        .child(glyph(icon).text_color(f.text1))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(div().text_sm().child(title.into()))
+                .child(div().text_xs().text_color(f.text2).child(description.into())),
+        )
+        .child(control)
+}
+
+pub fn section_title(text: impl Into<SharedString>) -> Div {
+    div().pt_3().pb_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(text.into())
+}
+
+/// Tabovi sidebara (kao AdwInlineViewSwitcher u Linux verziji): puna širina,
+/// grupa visoka 40 px (3 px padding + 34 px tab), ikonica u accent boji.
+pub fn view_switcher(
+    id: impl Into<SharedString>,
+    f: &Fluent,
+    items: &[(char, &str)],
+    selected: usize,
+    on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    let id: SharedString = id.into();
+    let on_select = Rc::new(on_select);
+    div()
+        .w_full()
+        .flex()
+        .h(s(40.))
+        .p(px(3.))
+        .gap(px(3.))
+        .rounded(px(9.))
+        .bg(f.text1.opacity(0.07))
+        .children(items.iter().enumerate().map(|(ix, (ch, label))| {
+            let on_select = on_select.clone();
+            let is_sel = ix == selected;
+            div()
+                .id(SharedString::from(format!("{id}-{ix}")))
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .font_weight(FontWeight::BOLD)
+                .when(is_sel, |d| d.bg(f.card).shadow_xs())
+                .when(!is_sel, |d| d.hover(|s| s.bg(f.subtle_hover)))
+                .child(glyph(*ch).text_color(f.accent))
+                .child(label.to_string())
+                .on_click(move |_, window, cx| on_select(ix, window, cx))
+        }))
+}
+
+/// AdwToggleGroup bez ikonica (Preferences › Appearance: Light / Auto / Dark):
+/// isti izgled kao `view_switcher` — puna širina, 40 px
+pub fn toggle_group(
+    id: impl Into<SharedString>,
+    f: &Fluent,
+    labels: &[&str],
+    selected: usize,
+    on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    let id: SharedString = id.into();
+    let on_select = Rc::new(on_select);
+    div()
+        .w_full()
+        .flex()
+        .h(s(40.))
+        .p(px(3.))
+        .gap(px(3.))
+        .rounded(px(9.))
+        .bg(f.text1.opacity(0.07))
+        .children(labels.iter().enumerate().map(|(ix, label)| {
+            let on_select = on_select.clone();
+            let is_sel = ix == selected;
+            div()
+                .id(SharedString::from(format!("{id}-{ix}")))
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .font_weight(FontWeight::BOLD)
+                .when(is_sel, |d| d.bg(f.card).shadow_xs())
+                .when(!is_sel, |d| d.hover(|s| s.bg(f.subtle_hover)))
+                .child(label.to_string())
+                .on_click(move |_, window, cx| on_select(ix, window, cx))
+        }))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ActionKind {
+    /// Adwaita "suggested-action": puna accent boja
+    Suggested,
+    /// Adwaita "destructive-action": crvena
+    Destructive,
+}
+
+/// Veliko dugme na dnu glavnog panela (Remove file / Process file): 250×40
+pub fn action_button(
+    id: impl Into<ElementId>,
+    f: &Fluent,
+    kind: ActionKind,
+    label: impl Into<SharedString>,
+    disabled: bool,
+) -> Stateful<Div> {
+    let (bg, fg, hover) = match kind {
+        ActionKind::Suggested => (f.accent, f.on_accent, f.accent.opacity(0.88)),
+        ActionKind::Destructive => (f.critical.opacity(0.16), f.critical, f.critical.opacity(0.24)),
+    };
+    div()
+        .id(id.into())
+        .w(s(250.))
+        .h(s(40.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .bg(bg)
+        .text_color(fg)
+        .font_weight(FontWeight::BOLD)
+        .child(label.into())
+        .when(disabled, |d| d.opacity(0.45))
+        .when(!disabled, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
+}
+
+/// Preferences / dialog row height (Adwaita ActionRow)
+pub const ROW_HEIGHT: f32 = 55.;
+
+/// Group with a title (and an optional description / suffix), rows in a card
+pub fn group(
+    f: &Fluent,
+    title: &str,
+    description: Option<&str>,
+    suffix: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+    in_card: bool,
+) -> Div {
+    let count = rows.len();
+    let header = div()
+        .flex()
+        .items_end()
+        .gap(s(12.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(s(2.))
+                .child(div().font_weight(FontWeight::BOLD).child(title.to_string()))
+                .when_some(description, |d, text| d.child(div().text_sm().text_color(f.text2).child(text.to_string()))),
+        )
+        .when_some(suffix, |d, s| d.child(s));
+    let body = if in_card {
+        card(f)
+            .overflow_hidden()
+            .children(rows.into_iter().enumerate().map(|(i, r)| {
+                div().when(i + 1 < count, |d| d.border_b_1().border_color(f.divider)).child(r)
+            }))
+            .into_any_element()
+    } else {
+        div().flex().flex_col().children(rows).into_any_element()
+    };
+    div().flex().flex_col().gap(s(12.)).child(header).child(body)
+}
+
+pub fn row() -> Div {
+    div().min_h(s(ROW_HEIGHT)).pl(s(12.)).pr(s(8.)).flex().items_center().gap(s(12.))
+}
+
+pub fn row_title(f: &Fluent, title: &str, subtitle: Option<&str>) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .py(s(6.))
+        .flex()
+        .flex_col()
+        .child(div().child(title.to_string()))
+        .when_some(subtitle, |d, sub| d.child(div().text_xs().text_color(f.text2).child(sub.to_string())))
+}

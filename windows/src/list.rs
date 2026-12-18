@@ -1,0 +1,591 @@
+//! Lista torrenta (Linux: torrent_list/list_view.rs + row.rs + row_text.rs): sekcije,
+//! kartica po torrentu (ikonica stanja, ime, podnaslov, traka napretka, dugmad),
+//! paneli za filter i sortiranje, statusna traka.
+
+use crate::fluent::{Fluent, glyph, glyph_sized, icon, s};
+use crate::icons::{self, Svg};
+use crate::widgets::{Tip as _, card, menu_item, toggle_group};
+use crate::{AppView, Connection};
+use gpui_kit::component::{
+    button::{Button, ButtonVariants as _},
+    menu::{ContextMenuExt as _, PopupMenu},
+    spinner::Spinner,
+    Sizable as _,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use torrenter_core::filter::{FILTER_DOWNLOADING, FILTER_QUEUED, FILTER_SEEDING, FILTER_STOPPED, matches_filter, matches_search};
+use torrenter_core::pending::has_pending_label;
+use torrenter_core::sections::{SortCriteria, SortDirection, compare_in_list, section_rank, section_title};
+use torrenter_core::transmission::TorrentInfo;
+use torrenter_core::wanted::*;
+use torrenter_core::{format_size, format_speed};
+
+/// Linux .limit-indicator (#e66100, ista u obe teme)
+const LIMIT_COLOR: u32 = 0xe66100;
+/// Linux: seeders zelena, leechers plava (#2d7d32 / #1976d2)
+const SEEDERS_COLOR: u32 = 0x2d7d32;
+const LEECHERS_COLOR: u32 = 0x1976d2;
+
+const SORT_ROWS: [[(SortCriteria, &str, &str); 2]; 3] = [
+    [
+        (SortCriteria::Name, "Name", "Sort by name (A → Z when ascending)"),
+        (SortCriteria::Progress, "Progress", "Sort by progress (finished torrents by finished date)"),
+    ],
+    [
+        (SortCriteria::AddedDate, "Added Date", "Sort by the date the torrent was added"),
+        (SortCriteria::FinishedDate, "Finished Date", "Sort by the date the download finished"),
+    ],
+    [
+        (SortCriteria::Size, "Size", "Sort by size (wanted files only when some are skipped)"),
+        (SortCriteria::UploadRatio, "Upload Ratio", "Sort by upload ratio"),
+    ],
+];
+
+const FILTERS: [(u8, &str); 4] = [
+    (FILTER_DOWNLOADING, "Downloading"),
+    (FILTER_QUEUED, "Queued"),
+    (FILTER_SEEDING, "Seeding"),
+    (FILTER_STOPPED, "Stopped"),
+];
+
+impl AppView {
+    /// Torrenti koji prolaze pretragu i filter, u redosledu liste
+    pub fn visible<'a>(&'a self, cx: &App) -> Vec<&'a TorrentInfo> {
+        let query = self.search.read(cx).value().to_string();
+        let mut list: Vec<&TorrentInfo> = self
+            .torrents
+            .iter()
+            .filter(|t| matches_search(&t.name, &query) && matches_filter(&self.filter, t.status, &t.labels))
+            .collect();
+        list.sort_by(|a, b| compare_in_list(a, b, &self.sort, &self.direction));
+        list
+    }
+
+    pub fn visible_ids(&self, cx: &App) -> Vec<i32> {
+        self.visible(cx).iter().map(|t| t.id).collect()
+    }
+
+    pub fn render_list(&self, f: &Fluent, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let visible = self.visible(cx);
+        if visible.is_empty() {
+            return self.render_placeholder(f).into_any_element();
+        }
+        let mut rows: Vec<AnyElement> = Vec::with_capacity(visible.len());
+        let mut last_rank = None;
+        for (ix, t) in visible.iter().enumerate() {
+            let rank = section_rank(t);
+            let header = (last_rank != Some(rank)).then(|| section_title(rank));
+            last_rank = Some(rank);
+            rows.push(self.render_row(ix, t, header, f, cx));
+        }
+        let view = cx.weak_entity();
+        div()
+            .id("torrent-list")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.list_scroll)
+            .child(div().px(s(36.)).pt(s(12.)).pb(s(24.)).flex().flex_col().children(rows))
+            .context_menu(move |menu, window, cx| match view.upgrade() {
+                Some(this) => this.update(cx, |this, cx| this.torrent_menu(menu, window, cx)),
+                None => menu,
+            })
+            .into_any_element()
+    }
+
+    fn render_placeholder(&self, f: &Fluent) -> impl IntoElement {
+        let (title, text, spinner): (&str, String, bool) = match &self.conn {
+            Connection::Starting if torrenter_core::daemon::WAITING_FOR_OLD_DAEMON.load(std::sync::atomic::Ordering::SeqCst) => {
+                ("Connecting to Transmission…", "Previous Transmission session is still closing…".into(), true)
+            }
+            Connection::Starting => ("Connecting to Transmission…", "Starting the Transmission daemon".into(), true),
+            Connection::Failed(e) => ("Could Not Connect to Transmission", e.clone(), false),
+            _ if !self.loaded => ("Connecting to Transmission…", String::new(), true),
+            _ if !self.torrents.is_empty() => ("No Matching Torrents", "Change the search or the filter".into(), false),
+            _ => ("No Torrents", "Add a torrent file or a magnet link with +".into(), false),
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(s(12.))
+            .p(s(24.))
+            .when(spinner, |d| d.child(Spinner::new().color(f.text2).with_size(px(32.))))
+            .when(!spinner, |d| d.child(glyph_sized(icon::DOWNLOAD, 48.).text_color(f.text3)))
+            .child(div().text_size(s(20.)).font_weight(FontWeight::BOLD).child(title.to_string()))
+            .child(div().text_color(f.text2).text_center().child(text))
+    }
+
+    fn render_row(&self, ix: usize, t: &TorrentInfo, header: Option<&str>, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
+        let id = t.id;
+        let selected = self.selected == Some(id);
+        let pending = has_pending_label(&t.labels);
+        let stopped = t.status == 0 && !pending;
+        let progress = get_effective_progress(t).clamp(0., 1.) as f32;
+        let (status_icon, status_color) = status_glyph(t, f);
+        let accent = f.accent;
+
+        let card = card(f)
+            .id(("torrent", id as u64))
+            .px(s(20.))
+            .pt(s(12.))
+            .pb(s(10.))
+            .flex()
+            .flex_col()
+            .gap(s(6.))
+            .when(selected, |d| d.border_color(accent).bg(accent.opacity(if f.dark { 0.14 } else { 0.10 })))
+            .when(!selected, |d| d.hover(|s| s.bg(f.subtle_hover)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    this.list_focus.focus(window, cx);
+                    this.select(id, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, window, cx| {
+                    this.list_focus.focus(window, cx);
+                    this.select(id, cx);
+                }),
+            )
+            .tip(tooltip_text(t))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(s(16.))
+                    .child(div().w(s(28.)).flex().justify_center().child(glyph_sized(status_icon, 22.).text_color(status_color)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(s(2.))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::BOLD)
+                                    .truncate()
+                                    .when(selected, |d| d.text_color(accent))
+                                    .child(t.name.clone()),
+                            )
+                            .child(subtitle(t, f)),
+                    )
+                    .child(self.row_buttons(t, f, cx)),
+            )
+            .child(progress_bar(progress, if stopped { f.text3 } else { accent }, f))
+            .when(stopped, |d| d.opacity(0.65));
+
+        div()
+            .flex()
+            .flex_col()
+            .when_some(header, |d, title| {
+                d.child(
+                    div()
+                        .pt(s(if ix == 0 { 4. } else { 18. }))
+                        .pb(s(8.))
+                        .px(s(8.))
+                        .text_sm()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(f.text2)
+                        .child(title.to_string()),
+                )
+            })
+            .when(header.is_none(), |d| d.pt(s(8.)))
+            .child(card)
+            .into_any_element()
+    }
+
+    /// Ikonica limita (klik — kasnije Properties › Limits), ⏸ / ▶, kanta
+    fn row_buttons(&self, t: &TorrentInfo, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = t.id;
+        let limited = t.download_limit_enabled || t.upload_limit_enabled;
+        let running = t.status != 0;
+        let downloading = t.status == 4;
+        let torrent = t.clone();
+        let play_tip = if running {
+            if downloading { "Left-click to stop\nRight-click to pending" } else { "Stop torrent" }
+        } else {
+            "Start torrent"
+        };
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(s(4.))
+            .when(limited, |d| {
+                d.child(
+                    div()
+                        .id(("limit", id as u64))
+                        .size(s(32.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .tip(speed_limit_tooltip(t))
+                        .child(img(icons::image(Svg::SpeedLimit, rgb(LIMIT_COLOR).into())).size(s(16.))),
+                )
+            })
+            .child(
+                div()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            if downloading {
+                                this.send_to_pending(id, window, cx);
+                            }
+                        }),
+                    )
+                    .child(
+                        Button::new(("play", id as u64))
+                            .ghost()
+                            .tooltip(play_tip)
+                            .child(glyph(if running { icon::PAUSE } else { icon::PLAY }).text_color(f.accent))
+                            .on_click(cx.listener(move |this, _, window, cx| this.start_stop(&torrent, window, cx))),
+                    ),
+            )
+            .child(
+                div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
+                    Button::new(("delete", id as u64))
+                        .ghost()
+                        .tooltip("Remove torrent")
+                        .child(glyph(icon::DELETE).text_color(f.critical))
+                        .on_click(cx.listener(move |this, _, window, cx| this.ask_remove(id, false, window, cx))),
+                ),
+            )
+    }
+
+    /// Desni klik na torrent (Linux: context_menu.rs)
+    fn torrent_menu(&mut self, menu: PopupMenu, _window: &mut Window, cx: &mut Context<Self>) -> PopupMenu {
+        let Some(t) = self.selected_torrent().cloned() else { return menu };
+        let view = cx.weak_entity();
+        let running = t.status != 0;
+        let priority = t.bandwidth_priority;
+        let downloading = t.status == 4;
+        let act = move |f: fn(&mut AppView, &TorrentInfo, &mut Window, &mut Context<AppView>)| {
+            let view = view.clone();
+            let t = t.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |this, cx| f(this, &t, window, cx));
+            }
+        };
+        menu.min_w(px(240.))
+            .item(menu_item(if running { "Stop" } else { "Start" }).on_click(act(|this, t, w, cx| this.start_stop(t, w, cx))))
+            .when(downloading, |m| {
+                m.item(menu_item("Send to Pending").on_click(act(|this, t, w, cx| this.send_to_pending(t.id, w, cx))))
+            })
+            .separator()
+            .item(menu_item("Open Folder").on_click(act(|this, t, _, _| this.open_folder(t))))
+            .item(menu_item("Copy Magnet Link").on_click(act(|this, t, w, cx| this.copy_magnet(t.id, w, cx))))
+            .separator()
+            .item(menu_item("High Priority").checked(priority == 1).on_click(act(|this, t, w, cx| this.set_priority(t.id, 1, w, cx))))
+            .item(menu_item("Normal Priority").checked(priority == 0).on_click(act(|this, t, w, cx| this.set_priority(t.id, 0, w, cx))))
+            .item(menu_item("Low Priority").checked(priority == -1).on_click(act(|this, t, w, cx| this.set_priority(t.id, -1, w, cx))))
+            .separator()
+            .item(menu_item("Remove…").on_click(act(|this, t, w, cx| this.ask_remove(t.id, false, w, cx))))
+            .item(menu_item("Remove with Data…").on_click(act(|this, t, w, cx| this.ask_remove(t.id, true, w, cx))))
+    }
+
+    // ── Paneli ──────────────────────────────────────────────────────────────
+
+    /// Filter: VIŠESTRUKI izbor (Linux: multi-toggle-group). All = nijedan status
+    pub fn render_filter_panel(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
+        let all = self.filter.is_empty();
+        let item = |id: &'static str, label: &'static str, on: bool| {
+            div()
+                .id(id)
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .font_weight(FontWeight::BOLD)
+                .when(on, |d| d.bg(f.card).shadow_xs())
+                .when(!on, |d| d.hover(|s| s.bg(f.subtle_hover)))
+                .child(label)
+        };
+        let mut row = div()
+            .w_full()
+            .flex()
+            .h(s(40.))
+            .p(px(3.))
+            .gap(px(3.))
+            .rounded(px(9.))
+            .bg(f.text1.opacity(0.07))
+            .child(item("filter-all", "All", all).on_click(cx.listener(|this, _, _, cx| {
+                this.filter.clear();
+                this.view_changed(cx);
+            })));
+        for (value, label) in FILTERS {
+            let on = self.filter.contains(&value);
+            row = row.child(item(label, label, on).on_click(cx.listener(move |this, _, _, cx| {
+                if !this.filter.remove(&value) {
+                    this.filter.insert(value);
+                }
+                this.view_changed(cx);
+            })));
+        }
+        panel(f, "Select Options", row)
+    }
+
+    /// Sort By (tri reda po dva, međusobno isključivi) + Direction
+    pub fn render_sort_panel(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut body = div().flex().flex_col().gap(s(8.));
+        for (r, items) in SORT_ROWS.iter().enumerate() {
+            let selected = items.iter().position(|(c, _, _)| *c == self.sort).unwrap_or(usize::MAX);
+            let labels: Vec<&str> = items.iter().map(|(_, l, _)| *l).collect();
+            let items = *items;
+            let view = cx.weak_entity();
+            body = body.child(toggle_group(format!("sort-row-{r}"), f, &labels, selected, move |ix, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.sort = items[ix].0;
+                    this.view_changed(cx);
+                });
+            }));
+        }
+        let view = cx.weak_entity();
+        let dir = if self.direction == SortDirection::Ascending { 0 } else { 1 };
+        body = body
+            .child(div().pt(s(8.)).text_sm().font_weight(FontWeight::BOLD).text_color(f.text2).child("Direction"))
+            .child(toggle_group("sort-dir", f, &["↑ Ascending", "↓ Descending"], dir, move |ix, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.direction = if ix == 0 { SortDirection::Ascending } else { SortDirection::Descending };
+                    this.view_changed(cx);
+                });
+            }));
+        panel(f, "Sort By", body)
+    }
+
+    // ── Statusna traka ──────────────────────────────────────────────────────
+
+    /// Kornjača, ↓ / ↑ cele sesije, broj torrenta, veza (Linux: status_bar.rs)
+    pub fn render_status_bar(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
+        let (down, up) = self
+            .stats
+            .as_ref()
+            .map(|s| (s.download_speed, s.upload_speed))
+            .unwrap_or_else(|| (self.torrents.iter().map(|t| t.rate_download).sum(), self.torrents.iter().map(|t| t.rate_upload).sum()));
+        let count = self.torrents.len();
+        let alt = self.alt.clone();
+        let turtle_on = alt.as_ref().is_some_and(|a| a.enabled);
+        let turtle_tip = match &alt {
+            Some(a) if a.enabled => format!(
+                "Alternative speed limits are on: ↓ {} KB/s · ↑ {} KB/s\nClick to turn them off",
+                a.down, a.up
+            ),
+            Some(a) => format!("Turn on alternative speed limits: ↓ {} KB/s · ↑ {} KB/s", a.down, a.up),
+            None => "Alternative speed limits".to_string(),
+        };
+        let (conn_icon, conn_text) = match &self.conn {
+            Connection::Connected => (icon::WIFI, if torrenter_core::daemon::is_local_url(&torrenter_core::config::transmission_url()) { "Connected (managed)" } else { "Connected" }),
+            Connection::Starting => (icon::SYNC, "Connecting…"),
+            Connection::Failed(_) | Connection::Lost(_) => (icon::WARNING, "Disconnected"),
+        };
+        div()
+            .flex_none()
+            .h(s(44.))
+            .px(s(24.))
+            .flex()
+            .items_center()
+            .gap(s(24.))
+            .text_color(f.text3)
+            .child(
+                div()
+                    .id("turtle")
+                    .size(s(32.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .tip(turtle_tip)
+                    .when(turtle_on, |d| d.bg(f.accent.opacity(0.12)))
+                    .when(alt.is_some(), |d| {
+                        d.cursor_pointer().hover(|s| s.bg(f.subtle_hover)).on_click(cx.listener(move |this, _, window, cx| {
+                            this.set_alt_speed(!turtle_on, window, cx);
+                        }))
+                    })
+                    .when(alt.is_none(), |d| d.opacity(0.5))
+                    .child(img(icons::image(Svg::Turtle, if turtle_on { f.accent } else { f.text3 })).size(s(16.))),
+            )
+            .child(div().child(format!("↓ {}", speed(down))))
+            .child(div().child(format!("↑ {}", speed(up))))
+            .child(div().flex_1())
+            .child(div().child(if count == 1 { "1 torrent".to_string() } else { format!("{} torrents", count) }))
+            .child(div().flex().items_center().gap(s(6.)).child(glyph_sized(conn_icon, 14.)).child(conn_text))
+    }
+}
+
+/// Panel ispod header-a (Linux: .sort-panel u Revealer-u)
+fn panel(f: &Fluent, title: &str, body: impl IntoElement) -> Div {
+    div()
+        .px(s(36.))
+        .pt(s(12.))
+        .pb(s(12.))
+        .border_b_1()
+        .border_color(f.stroke)
+        .flex()
+        .flex_col()
+        .gap(s(10.))
+        .child(div().font_weight(FontWeight::BOLD).child(title.to_string()))
+        .child(body)
+}
+
+fn speed(bytes: i64) -> String {
+    if bytes == 0 { "0".into() } else { format_speed(bytes) }
+}
+
+/// Ikonica stanja levo u redu (Linux: status ikonice u row.rs)
+fn status_glyph(t: &TorrentInfo, f: &Fluent) -> (char, Hsla) {
+    let pending = has_pending_label(&t.labels);
+    if t.error > 0 && t.error != 1 {
+        return (icon::ERROR, f.critical);
+    }
+    match t.status {
+        0 if pending => (icon::SYNC, f.accent),
+        0 => (icon::PAUSE, f.text3),
+        1 | 2 => (icon::REFRESH, f.text2),
+        3 | 5 => (icon::CLOCK, f.text2),
+        4 => (icon::DOWNLOAD, f.accent),
+        6 => (icon::UPLOAD, f.accent),
+        _ => (icon::INFO, f.text2),
+    }
+}
+
+/// Podnaslov reda (Linux: row_text::subtitle_markup): napredak, veličina, brzine,
+/// seeders / leechers, ETA, prioritet, ⟳ za pending
+fn subtitle(t: &TorrentInfo, f: &Fluent) -> Div {
+    let pending = has_pending_label(&t.labels);
+    let progress = (get_effective_progress(t) * 100.0) as u32;
+    let size = if should_show_wanted_size(t) {
+        format!("{} ✴️", format_size(calculate_wanted_files_stats(t).wanted_total_size))
+    } else {
+        format_size(t.total_size)
+    };
+    let dot = || div().text_color(f.text3).child("•");
+    let priority = match t.bandwidth_priority {
+        1 => "H",
+        -1 => "L",
+        _ => "N",
+    };
+    let peers = |d: Div| match peer_counts(t) {
+        Some((seed, leech)) if seed + leech > 0 => d.child(dot()).child(
+            div()
+                .flex()
+                .gap(s(4.))
+                .font_weight(FontWeight::BOLD)
+                .child(div().text_color(rgb(SEEDERS_COLOR)).child(format!("∙{seed}")))
+                .child(div().text_color(rgb(LEECHERS_COLOR)).child(format!("∙{leech}"))),
+        ),
+        _ => d.child(dot()).child("no peers"),
+    };
+    let mut d = div()
+        .flex()
+        .items_center()
+        .gap(s(6.))
+        .text_xs()
+        .text_color(f.text2)
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .child(format!("{}% of {}", progress, size));
+    let active_dl = t.status == 4 && (t.rate_download > 0 || t.rate_upload > 0);
+    let active_ul = t.status == 6 && t.rate_upload > 0;
+    if active_dl {
+        d = d
+            .child(dot())
+            .child(format!("↓ {}", speed(t.rate_download)))
+            .child(dot())
+            .child(format!("↑ {}", speed(t.rate_upload)));
+        d = peers(d).child(dot()).child(get_eta_info_with_wanted_support(t));
+    } else if active_ul {
+        d = d.child(dot()).child(format!("↑ {}", speed(t.rate_upload)));
+        d = peers(d);
+    } else {
+        let status = match t.status {
+            0 if pending => "Waiting to resume",
+            0 => "Stopped",
+            1 => "Check queued",
+            2 => "Checking",
+            3 => "Download queued",
+            4 => "Downloading",
+            5 => "Seed queued",
+            6 => "Seeding",
+            _ => "Unknown",
+        };
+        d = d.child(dot()).child(status);
+    }
+    d = d.child(dot()).child(priority);
+    if pending {
+        d = d.child(dot()).child(div().text_color(f.accent).font_weight(FontWeight::BOLD).child("⟳"));
+    }
+    d
+}
+
+fn progress_bar(progress: f32, color: Hsla, f: &Fluent) -> Div {
+    div()
+        .w_full()
+        .h(px(4.))
+        .rounded_full()
+        .bg(f.text1.opacity(0.1))
+        .child(div().h_full().rounded_full().bg(color).w(relative(progress)))
+}
+
+fn speed_limit_tooltip(t: &TorrentInfo) -> String {
+    let side = |enabled: bool, value: u32| if enabled { format!("{} KB/s", value) } else { "unlimited".to_string() };
+    format!(
+        "Speed limit: ↓ {} · ↑ {}",
+        side(t.download_limit_enabled, t.download_limit),
+        side(t.upload_limit_enabled, t.upload_limit)
+    )
+}
+
+/// Veliki tooltip reda (Linux: row_text::create_combined_tooltip, bez markup-a)
+fn tooltip_text(t: &TorrentInfo) -> String {
+    let mut lines = vec![t.name.clone(), String::new()];
+    let progress = (get_effective_progress(t) * 100.0) as u32;
+    let progress_text = if t.percent_done >= 1.0 || t.status == 6 {
+        "Completed".to_string()
+    } else {
+        format!("{} of {} ({}%)", format_size(t.downloaded_ever), format_size(t.total_size), progress)
+    };
+    lines.push(format!("Progress: {}", progress_text));
+    if should_show_wanted_size(t) {
+        lines.push(format!("Size: {} ✴️ (wanted files only)", format_size(calculate_wanted_files_stats(t).wanted_total_size)));
+    } else {
+        lines.push(format!("Size: {}", format_size(t.total_size)));
+    }
+    if t.rate_download > 0 {
+        lines.push(format!("Download Speed: {}", format_speed(t.rate_download)));
+    }
+    if t.rate_upload > 0 {
+        lines.push(format!("Upload Speed: {}", format_speed(t.rate_upload)));
+    }
+    if let Some((seed, leech)) = peer_counts(t).filter(|(s, l)| s + l > 0) {
+        lines.push(format!("Connected Peers: {} total", seed + leech));
+        lines.push(format!("  • {} Seeders (100% complete)", seed));
+        lines.push(format!("  • {} Leechers (downloading)", leech));
+    }
+    if t.status == 4 {
+        let eta = get_eta_info_with_wanted_support(t);
+        if eta != "Unknown" && eta != "Complete" {
+            lines.push(format!("Estimated Time: {}", eta));
+        }
+    }
+    if t.error > 0 && !t.error_string.is_empty() {
+        lines.push(format!("Error: {}", t.error_string));
+    }
+    lines.push(format!(
+        "Priority: {}",
+        match t.bandwidth_priority {
+            1 => "High",
+            -1 => "Low",
+            _ => "Normal",
+        }
+    ));
+    lines.join("\n")
+}

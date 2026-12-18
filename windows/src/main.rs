@@ -1,0 +1,847 @@
+//! Torrenter za Windows: GPUI Kit UI nad torrenter-core (ista logika kao GTK verzija).
+//!
+//! Raspored prati Linux verziju (libadwaita): levo sidebar sa svojom header trakom
+//! („Torrenter“, + i glavni meni) i statistikom sesije / izabranog torrenta, desno lista
+//! torrenta po sekcijama (Downloading → Pending → Queued → Stopped → Seeding) sa
+//! pretragom, filterom i sortiranjem, dole statusna traka (kornjača, brzine, veza).
+//! Instalacija nosi svoj transmission-daemon.exe (bin\), sa svojim folderom i portom 9092.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod about;
+mod add;
+#[allow(dead_code)]
+mod fluent;
+mod icons;
+mod list;
+mod remove;
+mod rpc;
+mod shell;
+mod shortcuts;
+mod sidebar;
+#[allow(dead_code)]
+mod widgets;
+mod window_state;
+
+use fluent::{Fluent, fluent, glyph, icon, s};
+use gpui_kit::component::{
+    TitleBar, WindowExt as _,
+    button::{Button, ButtonVariants as _},
+    input::{Input, InputEvent, InputState},
+    menu::DropdownMenu as _,
+    notification::Notification,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+use torrenter_core::config::{self, AppConfig};
+use torrenter_core::sections::{SortCriteria, SortDirection};
+use torrenter_core::transmission::{AltSpeed, SessionStats, TorrentInfo};
+use widgets::{Tip as _, menu_item};
+
+actions!(
+    torrenter,
+    [AddFile, AddMagnet, Reconnect, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData]
+);
+
+/// Adwaita HeaderBar
+pub const HEADER_HEIGHT: f32 = 47.;
+const REFRESH_INTERVAL: Duration = Duration::from_secs(2);
+const LIST_CONTEXT: &str = "TorrentList";
+
+/// Stanje veze sa daemonom (Linux: DAEMON_STATE + banner)
+#[derive(Clone, PartialEq)]
+pub enum Connection {
+    /// Daemon se pokreće (ili čekamo da se ugasi onaj iz prethodnog pokretanja)
+    Starting,
+    Connected,
+    /// Daemon nije mogao da se pokrene
+    Failed(String),
+    /// Bili smo povezani, fetch ne uspeva
+    Lost(String),
+}
+
+pub struct AppView {
+    pub torrents: Vec<TorrentInfo>,
+    pub stats: Option<SessionStats>,
+    pub alt: Option<AltSpeed>,
+    pub conn: Connection,
+    /// Bar jedan uspešan fetch (prazna lista tada znači „No torrents“)
+    pub loaded: bool,
+    pub selected: Option<i32>,
+    /// Mesto izabranog u listi — posle brisanja se bira torrent na istom mestu
+    selected_index: usize,
+    pub sort: SortCriteria,
+    pub direction: SortDirection,
+    pub filter: HashSet<u8>,
+    pub search: Entity<InputState>,
+    pub search_open: bool,
+    pub filter_open: bool,
+    pub sort_open: bool,
+    /// (downloaded_ever, uploaded_ever) pri prvom viđenju — „Session“ vrednosti
+    pub baseline: HashMap<i32, (i64, i64)>,
+    pub app_start: i64,
+    refresh_tx: tokio::sync::mpsc::UnboundedSender<()>,
+    pub list_scroll: ScrollHandle,
+    pub list_focus: FocusHandle,
+    focus: FocusHandle,
+    dark: bool,
+    mica: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl AppView {
+    fn new(dark: bool, mica: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let cfg = AppConfig::load().unwrap_or_default();
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search torrents"));
+        let subscriptions = vec![
+            cx.observe_window_appearance(window, |this: &mut Self, window, cx| this.apply_theme(window, cx)),
+            cx.subscribe_in(&search, window, |_, _, e: &InputEvent, _, cx| {
+                if matches!(e, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+        ];
+        let (refresh_tx, refresh_rx) = tokio::sync::mpsc::unbounded_channel();
+        let focus = cx.focus_handle();
+        let list_focus = cx.focus_handle();
+        list_focus.focus(window, cx);
+        let app_start = now();
+
+        let mut this = Self {
+            torrents: Vec::new(),
+            stats: None,
+            alt: None,
+            conn: Connection::Starting,
+            loaded: false,
+            selected: None,
+            selected_index: 0,
+            sort: SortCriteria::from_string(&cfg.sort_criteria),
+            direction: SortDirection::from_string(&cfg.sort_direction),
+            filter: HashSet::new(),
+            search,
+            search_open: false,
+            filter_open: false,
+            sort_open: false,
+            baseline: HashMap::new(),
+            app_start,
+            refresh_tx,
+            list_scroll: ScrollHandle::new(),
+            list_focus,
+            focus,
+            dark,
+            mica,
+            _subscriptions: subscriptions,
+        };
+        this.start_refresh_loop(refresh_rx, window, cx);
+
+        // torrenter.exe <magnet | .torrent> („Open with“, magnet linkovi iz pregledača)
+        if let Some(arg) = std::env::args().nth(1) {
+            this.open_argument(arg, window, cx);
+        }
+        this
+    }
+
+    // ── Osvežavanje ─────────────────────────────────────────────────────────
+
+    /// Pokreni daemon, pa osvežavaj na 2 s ili odmah na `refresh()` (Linux: REFRESH_TRIGGER).
+    /// Jedan potrošač: fetch-ovi idu jedan za drugim, više zahteva tokom fetch-a = jedan.
+    fn start_refresh_loop(
+        &mut self,
+        mut rx: tokio::sync::mpsc::UnboundedReceiver<()>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            Self::start_daemon(&this, cx).await;
+            loop {
+                let Ok(selected) = this.read_with(cx, |this, _| this.selected) else { break };
+                let url = config::transmission_url();
+                let result = rpc::run(async move {
+                    match tokio::time::timeout(Duration::from_secs(10), torrenter_core::fetch::fetch_snapshot(&url, selected)).await {
+                        Ok(result) => result,
+                        Err(_) => Err("Transmission did not respond within 10 s".to_string()),
+                    }
+                })
+                .await
+                .unwrap_or_else(|| Err("The request was cancelled".into()));
+
+                let Ok(pending_check) = this.update(cx, |this, cx| this.apply_snapshot(result, cx)) else { break };
+                // Pending red: pokreni prvi kad padne broj aktivnih (RPC, isto kao Linux)
+                if let Some(torrents) = pending_check {
+                    let url = config::transmission_url();
+                    rpc::run(async move { torrenter_core::pending::check_and_start_auto_resume(&url, &torrents).await }).await;
+                }
+
+                let closed = {
+                    let timer = cx.background_executor().timer(REFRESH_INTERVAL);
+                    let trigger = rx.recv();
+                    futures::pin_mut!(timer, trigger);
+                    matches!(futures::future::select(timer, trigger).await, futures::future::Either::Right((None, _)))
+                };
+                if closed {
+                    break;
+                }
+                while rx.try_recv().is_ok() {}
+            }
+        })
+        .detach();
+    }
+
+    /// Blokirajuće pokretanje daemona u pozadinskoj niti; dok čeka, UI se osvežava
+    /// (poruka „Previous Transmission session is still closing…“)
+    async fn start_daemon(this: &WeakEntity<Self>, cx: &mut AsyncWindowContext) {
+        let ticker = {
+            let this = this.clone();
+            cx.spawn(async move |cx| loop {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                let Ok(starting) = this.update(cx, |this, cx| {
+                    cx.notify();
+                    this.conn == Connection::Starting
+                }) else {
+                    break;
+                };
+                if !starting {
+                    break;
+                }
+            })
+        };
+        let result = cx
+            .background_spawn(async { torrenter_core::daemon::ensure_daemon_running().map_err(|e| e.to_string()) })
+            .await;
+        drop(ticker);
+        let _ = this.update(cx, |this, cx| {
+            match result {
+                Ok(()) => this.conn = Connection::Connected,
+                Err(e) => {
+                    eprintln!("❌ {}", e);
+                    this.conn = Connection::Failed(e);
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    /// Rezultat fetch-a → stanje; vraća listu za pending proveru
+    fn apply_snapshot(
+        &mut self,
+        result: Result<torrenter_core::fetch::Snapshot, String>,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<TorrentInfo>> {
+        match result {
+            Ok(snap) => {
+                self.conn = Connection::Connected;
+                self.loaded = true;
+                for t in &snap.torrents {
+                    self.baseline.entry(t.id).or_insert((t.downloaded_ever, t.uploaded_ever));
+                }
+                self.torrents = snap.torrents;
+                self.stats = snap.stats;
+                if snap.alt_speed.is_some() {
+                    self.alt = snap.alt_speed;
+                }
+                self.keep_selection(cx);
+                cx.notify();
+                Some(self.torrents.clone())
+            }
+            Err(e) => {
+                // Dok se daemon pokreće greška je očekivana; posle neuspelog starta ostaje ta poruka
+                if matches!(self.conn, Connection::Connected | Connection::Lost(_)) {
+                    if self.conn == Connection::Connected {
+                        eprintln!("⚠️ Fetch failed: {}", e);
+                    }
+                    self.conn = Connection::Lost(e);
+                    cx.notify();
+                }
+                None
+            }
+        }
+    }
+
+    /// Izabrani torrent nestao (obrisan) ili ga nema → torrent na istom mestu u listi
+    /// (sledeći, ili prethodni kad je obrisan poslednji). Linux: SingleSelection autoselect.
+    fn keep_selection(&mut self, cx: &App) {
+        let visible = self.visible_ids(cx);
+        match self.selected.and_then(|id| visible.iter().position(|v| *v == id)) {
+            Some(ix) => self.selected_index = ix,
+            None => {
+                if visible.is_empty() {
+                    self.selected = None;
+                } else {
+                    let ix = self.selected_index.min(visible.len() - 1);
+                    self.selected = Some(visible[ix]);
+                    self.selected_index = ix;
+                }
+            }
+        }
+    }
+
+    /// Odmah osveži (posle akcije), bez čekanja 2 s
+    pub fn refresh(&self) {
+        let _ = self.refresh_tx.send(());
+    }
+
+    /// Sort / filter / pretraga: sačuvaj u config (sort) i prikaži odmah, bez RPC-a
+    pub fn view_changed(&mut self, cx: &mut Context<Self>) {
+        if let Ok(mut cfg) = AppConfig::load() {
+            if cfg.sort_criteria != self.sort.as_str() || cfg.sort_direction != self.direction.as_str() {
+                cfg.sort_criteria = self.sort.as_str().to_string();
+                cfg.sort_direction = self.direction.as_str().to_string();
+                let _ = cfg.save();
+            }
+        }
+        self.keep_selection(cx);
+        cx.notify();
+    }
+
+    fn reconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.conn == Connection::Starting {
+            return;
+        }
+        self.conn = Connection::Starting;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async { torrenter_core::daemon::restart_daemon().map_err(|e| e.to_string()) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => this.conn = Connection::Connected,
+                    Err(e) => this.conn = Connection::Failed(e),
+                }
+                this.refresh();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // ── Izbor ───────────────────────────────────────────────────────────────
+
+    pub fn select(&mut self, id: i32, cx: &mut Context<Self>) {
+        if self.selected != Some(id) {
+            self.selected = Some(id);
+            self.keep_selection(cx);
+            // Detalji izabranog torrenta (sidebar) stižu sa sledećim fetch-om — odmah
+            self.refresh();
+            cx.notify();
+        }
+    }
+
+    fn move_selection(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let visible = self.visible_ids(cx);
+        if visible.is_empty() {
+            return;
+        }
+        let current = self.selected.and_then(|id| visible.iter().position(|v| *v == id));
+        let next = match current {
+            Some(ix) => (ix as i32 + delta).clamp(0, visible.len() as i32 - 1) as usize,
+            None => 0,
+        };
+        self.select(visible[next], cx);
+        self.list_scroll.scroll_to_item(next);
+    }
+
+    pub fn selected_torrent(&self) -> Option<&TorrentInfo> {
+        let id = self.selected?;
+        self.torrents.iter().find(|t| t.id == id)
+    }
+
+    // ── Akcije nad torrentima ───────────────────────────────────────────────
+
+    /// RPC pa odmah osvežavanje; greška kao obaveštenje
+    pub fn run_action<T: Send + 'static>(
+        &mut self,
+        what: &'static str,
+        fut: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let result = rpc::run(fut).await.unwrap_or_else(|| Err("The request was cancelled".into()));
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Err(e) = result {
+                    eprintln!("❌ {}: {}", what, e);
+                    window.push_notification(Notification::error(format!("{}: {}", what, e)), cx);
+                }
+                this.refresh();
+            });
+        })
+        .detach();
+    }
+
+    pub fn start_stop(&mut self, t: &TorrentInfo, window: &mut Window, cx: &mut Context<Self>) {
+        let start = t.status == 0;
+        // Torrent sa greškom se ne pokreće — prikaži grešku (kao Linux)
+        if start && t.error > 0 {
+            let msg = if t.error_string.is_empty() { "Unknown error".to_string() } else { t.error_string.clone() };
+            window.push_notification(Notification::error(format!("Cannot start torrent: {}", msg)), cx);
+            return;
+        }
+        let (id, pending) = (t.id, torrenter_core::pending::has_pending_label(&t.labels));
+        let url = config::transmission_url();
+        self.run_action(
+            if start { "Start" } else { "Stop" },
+            async move { torrenter_core::pending::start_stop(&url, id, start, pending).await.map_err(|e| e.to_string()) },
+            window,
+            cx,
+        );
+    }
+
+    pub fn send_to_pending(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let url = config::transmission_url();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = rpc::run(async move { torrenter_core::pending::send_to_pending(&url, id).await.map_err(|e| e.to_string()) })
+                .await
+                .unwrap_or_else(|| Err("The request was cancelled".into()));
+            let _ = this.update_in(cx, |this, window, cx| {
+                match result {
+                    Ok(true) => {}
+                    Ok(false) => window.push_notification(
+                        Notification::info("Pending needs at least two downloading torrents"),
+                        cx,
+                    ),
+                    Err(e) => window.push_notification(Notification::error(format!("Send to Pending: {}", e)), cx),
+                }
+                this.refresh();
+            });
+        })
+        .detach();
+    }
+
+    pub fn set_priority(&mut self, id: i32, priority: i32, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_action(
+            "Set priority",
+            rpc::call(move |mut c| async move {
+                let name = match priority {
+                    1 => "high",
+                    -1 => "low",
+                    _ => "normal",
+                };
+                let r = c.set_torrent_priority(id, name).await;
+                (c, r)
+            }),
+            window,
+            cx,
+        );
+    }
+
+    pub fn copy_magnet(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |_, cx| {
+            let result = rpc::call(move |mut c| async move {
+                let r = c.get_magnet_link(id).await;
+                (c, r)
+            })
+            .await;
+            let _ = cx.update(|window, cx| match result {
+                Ok(Some(link)) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(link));
+                    window.push_notification(Notification::success("Magnet link copied"), cx);
+                }
+                Ok(None) => window.push_notification(Notification::error("No magnet link for this torrent"), cx),
+                Err(e) => window.push_notification(Notification::error(format!("Copy Magnet Link: {}", e)), cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Folder torrenta u Explorer-u (fajl / folder torrenta izabran, ako postoji)
+    pub fn open_folder(&self, t: &TorrentInfo) {
+        let Some(dir) = t.download_dir.clone().or_else(|| AppConfig::load().ok().map(|c| c.download_dir.display().to_string())) else {
+            return;
+        };
+        let item = std::path::Path::new(&dir).join(&t.name);
+        if item.exists() {
+            shell::show_in_explorer(&item);
+        } else {
+            shell::open_folder(std::path::Path::new(&dir));
+        }
+    }
+
+    pub fn set_alt_speed(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(alt) = &mut self.alt {
+            alt.enabled = on;
+        }
+        cx.notify();
+        self.run_action(
+            "Alternative speed limits",
+            rpc::call(move |mut c| async move {
+                let r = c.session_set(serde_json::json!({ "alt-speed-enabled": on })).await;
+                (c, r)
+            }),
+            window,
+            cx,
+        );
+    }
+
+    /// Magnet link ili putanja do .torrent fajla sa komandne linije
+    fn open_argument(&mut self, arg: String, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.entity().downgrade();
+        window.defer(cx, move |window, cx| {
+            let initial = if arg.starts_with("magnet:") {
+                add::Initial::Link(torrenter_core::magnet::normalize_magnet(&arg))
+            } else {
+                add::Initial::File(std::path::PathBuf::from(arg))
+            };
+            add::open(this, initial, window, cx);
+        });
+    }
+
+    fn open_add(&mut self, focus_file: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let initial = if focus_file { add::Initial::Browse } else { add::Initial::Empty };
+        add::open(cx.entity().downgrade(), initial, window, cx);
+    }
+
+    pub fn ask_remove(&mut self, id: i32, with_data: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        remove::open(cx.entity().downgrade(), id, with_data, window, cx);
+    }
+
+    // ── Tema ────────────────────────────────────────────────────────────────
+
+    fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dark = wants_dark(window.appearance());
+        if dark != self.dark {
+            self.dark = dark;
+            fluent::apply(dark, self.mica, 14., cx);
+            cx.refresh_windows();
+        }
+    }
+
+    /// Kao Linux: bočna traka najmanje 320 px
+    fn sidebar_width(window: &Window) -> Pixels {
+        let w = f32::from(window.viewport_size().width);
+        px((w * 0.27).clamp(320., 420.))
+    }
+
+    // ── Title bar ───────────────────────────────────────────────────────────
+
+    /// Dve header trake u jednom title bar-u: sidebar (+, „Torrenter“, meni) i
+    /// lista (pretraga, filter, sortiranje desno), pa dugmad prozora
+    fn render_title_bar(&self, f: &Fluent, sidebar_w: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
+        let filter_active = !self.filter.is_empty();
+        let search_active = !self.search.read(cx).value().is_empty();
+        TitleBar::new()
+            .pl_0()
+            .bg(f.layer)
+            .h(s(HEADER_HEIGHT))
+            .child(
+                div()
+                    .w(sidebar_w)
+                    .flex_none()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(f.chrome)
+                    .border_r_1()
+                    .border_color(f.stroke)
+                    .relative()
+                    .child(div().text_base().font_weight(FontWeight::BOLD).text_color(f.text2).child("Torrenter"))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(s(6.))
+                            .top_0()
+                            .bottom_0()
+                            .flex()
+                            .items_center()
+                            .child(title_bar_button(
+                                "add-torrent",
+                                icon::ADD,
+                                "Add torrent",
+                                false,
+                                f,
+                                cx.listener(|this, _, window, cx| this.open_add(false, window, cx)),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .right(s(6.))
+                            .top_0()
+                            .bottom_0()
+                            .flex()
+                            .items_center()
+                            .child(self.main_menu()),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(s(4.))
+                    .px(s(8.))
+                    .child(title_bar_button(
+                        "search",
+                        icon::SEARCH,
+                        "Search torrents",
+                        self.search_open || search_active,
+                        f,
+                        cx.listener(|this, _, window, cx| this.toggle_search(window, cx)),
+                    ))
+                    .child(title_bar_button(
+                        "filter",
+                        icon::FILTER,
+                        "Filter torrents",
+                        self.filter_open || filter_active,
+                        f,
+                        cx.listener(|this, _, _, cx| {
+                            this.filter_open = !this.filter_open;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(title_bar_button(
+                        "sort",
+                        icon::SORT,
+                        "Sort torrents",
+                        self.sort_open,
+                        f,
+                        cx.listener(|this, _, _, cx| {
+                            this.sort_open = !this.sort_open;
+                            cx.notify();
+                        }),
+                    )),
+            )
+    }
+
+    fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_open = !self.search_open;
+        if self.search_open {
+            let search = self.search.clone();
+            window.defer(cx, move |window, cx| search.update(cx, |input, cx| input.focus(window, cx)));
+        } else {
+            // Zatvorena pretraga ne filtrira (kao GtkSearchBar)
+            self.search.update(cx, |input, cx| input.set_value("", window, cx));
+            self.list_focus.focus(window, cx);
+        }
+        self.view_changed(cx);
+    }
+
+    /// Glavni meni (Linux: gio::Menu u sidebar header-u)
+    fn main_menu(&self) -> impl IntoElement {
+        let focus = self.focus.clone();
+        Button::new("main-menu")
+            .ghost()
+            .tooltip("Main Menu")
+            .child(glyph(icon::MENU))
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                menu.min_w(px(280.))
+                    .action_context(focus.clone())
+                    .item(menu_item("Add Torrent File…").action(Box::new(AddFile)))
+                    .item(menu_item("Add Magnet Link…").action(Box::new(AddMagnet)))
+                    .separator()
+                    .item(menu_item("Reconnect").action(Box::new(Reconnect)))
+                    .separator()
+                    .item(menu_item("Keyboard Shortcuts").action(Box::new(ShowShortcuts)))
+                    .item(menu_item("About Torrenter").action(Box::new(About)))
+                    .separator()
+                    .item(menu_item("Quit").action(Box::new(Quit)))
+            })
+    }
+}
+
+impl Render for AppView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let f = fluent(cx).clone();
+        let sidebar_w = Self::sidebar_width(window);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &AddFile, window, cx| this.open_add(true, window, cx)))
+            .on_action(cx.listener(|this, _: &AddMagnet, window, cx| this.open_add(false, window, cx)))
+            .on_action(cx.listener(|this, _: &Reconnect, window, cx| this.reconnect(window, cx)))
+            .on_action(cx.listener(|_, _: &ShowShortcuts, window, cx| shortcuts::open(window, cx)))
+            .on_action(cx.listener(|_, _: &About, window, cx| about::open(window, cx)))
+            .on_action(cx.listener(|_, _: &Quit, window, cx| quit(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleSearch, window, cx| this.toggle_search(window, cx)))
+            .relative()
+            .bg(f.layer)
+            .font_family(fluent::ui_font())
+            .text_color(f.text1)
+            .child(self.render_title_bar(&f, sidebar_w, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_sidebar(&f, sidebar_w, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .key_context(LIST_CONTEXT)
+                            .track_focus(&self.list_focus)
+                            .on_action(cx.listener(|this, _: &SelectPrev, _, cx| this.move_selection(-1, cx)))
+                            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.move_selection(1, cx)))
+                            .on_action(cx.listener(|this, _: &RemoveSelected, window, cx| {
+                                if let Some(id) = this.selected {
+                                    this.ask_remove(id, false, window, cx);
+                                }
+                            }))
+                            .on_action(cx.listener(|this, _: &RemoveSelectedWithData, window, cx| {
+                                if let Some(id) = this.selected {
+                                    this.ask_remove(id, true, window, cx);
+                                }
+                            }))
+                            .when(self.search_open, |d| d.child(self.render_search_bar(&f)))
+                            .when(self.filter_open, |d| d.child(self.render_filter_panel(&f, cx)))
+                            .when(self.sort_open, |d| d.child(self.render_sort_panel(&f, cx)))
+                            .child(self.render_banner(&f, cx))
+                            .child(div().flex_1().min_h_0().child(self.render_list(&f, window, cx)))
+                            .child(self.render_status_bar(&f, cx)),
+                    ),
+            )
+    }
+}
+
+impl AppView {
+    fn render_search_bar(&self, f: &Fluent) -> impl IntoElement {
+        div()
+            .flex()
+            .justify_center()
+            .py(s(8.))
+            .border_b_1()
+            .border_color(f.stroke)
+            .child(
+                div()
+                    .w(s(400.))
+                    .child(Input::new(&self.search).cleanable(true).prefix(glyph(icon::SEARCH).text_color(f.text2))),
+            )
+    }
+
+    /// „Not connected to Transmission“ + Reconnect (Linux: AdwBanner)
+    fn render_banner(&self, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
+        let Connection::Lost(error) = &self.conn else {
+            return div().into_any_element();
+        };
+        div()
+            .id("conn-banner")
+            .tip(error.clone())
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(s(16.))
+            .py(s(8.))
+            .bg(f.accent.opacity(0.15))
+            .child(div().font_weight(FontWeight::BOLD).child("Not connected to Transmission"))
+            .child(
+                Button::new("banner-reconnect")
+                    .label("Reconnect")
+                    .on_click(cx.listener(|this, _, window, cx| this.reconnect(window, cx))),
+            )
+            .into_any_element()
+    }
+}
+
+/// Dugme sa ikonicom u title bar-u. Reaguje na mouse down: u Windows title bar-u
+/// otpuštanje tastera „pojede“ petlja pomeranja prozora, pa on_click ne stigne.
+fn title_bar_button(
+    id: &'static str,
+    ch: char,
+    tooltip: &'static str,
+    active: bool,
+    f: &Fluent,
+    on_press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .on_mouse_down(MouseButton::Left, move |e, window, cx| {
+            cx.stop_propagation();
+            on_press(e, window, cx);
+        })
+        .child(
+            Button::new(id)
+                .ghost()
+                .tooltip(tooltip)
+                .child(glyph(ch).when(active, |g| g.text_color(f.accent))),
+        )
+}
+
+pub fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// TT_THEME=dark|light (testiranje) > Preferences › Appearance > Windows
+fn wants_dark(system: WindowAppearance) -> bool {
+    match std::env::var("TT_THEME").as_deref() {
+        Ok("dark") => return true,
+        Ok("light") => return false,
+        _ => {}
+    }
+    match AppConfig::load().map(|c| c.theme).unwrap_or_default().as_str() {
+        "dark" => true,
+        "light" => false,
+        _ => fluent::is_dark(system),
+    }
+}
+
+/// Izlaz: veličina prozora, pa gašenje našeg daemona (session-close, ne čeka)
+fn quit(window: &mut Window, cx: &mut App) {
+    window_state::save(window.window_bounds());
+    torrenter_core::daemon::stop_daemon_if_started_by_us();
+    cx.quit();
+}
+
+fn main() {
+    let cfg = AppConfig::load().unwrap_or_default();
+    config::set_transmission_url(&cfg.transmission_url);
+
+    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
+        gpui_kit::init(cx);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-o", AddFile, None),
+            KeyBinding::new("ctrl-u", AddMagnet, None),
+            KeyBinding::new("ctrl-?", ShowShortcuts, None),
+            KeyBinding::new("ctrl-q", Quit, None),
+            KeyBinding::new("ctrl-f", ToggleSearch, None),
+            KeyBinding::new("up", SelectPrev, Some(LIST_CONTEXT)),
+            KeyBinding::new("down", SelectNext, Some(LIST_CONTEXT)),
+            KeyBinding::new("delete", RemoveSelected, Some(LIST_CONTEXT)),
+            KeyBinding::new("shift-delete", RemoveSelectedWithData, Some(LIST_CONTEXT)),
+        ]);
+        let dark = wants_dark(cx.window_appearance());
+        let mica = fluent::mica_supported();
+        fluent::apply(dark, mica, 14., cx);
+
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+
+        let options = WindowOptions {
+            window_bounds: Some(window_state::restore(cx)),
+            window_min_size: Some(size(px(760.), px(560.))),
+            window_background: if mica {
+                WindowBackgroundAppearance::MicaBackdrop
+            } else {
+                WindowBackgroundAppearance::Opaque
+            },
+            ..TitleBar::window_options()
+        };
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            window.on_window_should_close(cx, |window, _| {
+                window_state::save(window.window_bounds());
+                torrenter_core::daemon::stop_daemon_if_started_by_us();
+                true
+            });
+            cx.new(|cx| AppView::new(dark, mica, window, cx))
+        })
+        .detach_and_log_err(cx);
+    });
+}
