@@ -295,6 +295,10 @@ impl AppView {
             })
             .separator()
             .item(menu_item("Open Folder").on_click(act(|this, t, _, _| this.open_folder(t))))
+            .item(menu_item("Show Piece Map").on_click(act(|this, t, w, cx| {
+                this.select(t.id, cx);
+                this.open_piece_map(w, cx);
+            })))
             .item(menu_item("Copy Magnet Link").on_click(act(|this, t, w, cx| this.copy_magnet(t.id, w, cx))))
             .separator()
             .item(menu_item("High Priority").checked(priority == 1).on_click(act(|this, t, w, cx| this.set_priority(t.id, 1, w, cx))))

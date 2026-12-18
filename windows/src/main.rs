@@ -14,6 +14,7 @@ mod add;
 mod fluent;
 mod icons;
 mod list;
+mod piece_map;
 mod preferences;
 mod properties;
 mod remove;
@@ -44,7 +45,7 @@ use widgets::{Tip as _, menu_item};
 
 actions!(
     torrenter,
-    [AddFile, AddMagnet, Reconnect, Preferences, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData, OpenProperties]
+    [AddFile, AddMagnet, Reconnect, Preferences, TogglePieceMap, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData, OpenProperties]
 );
 
 /// Adwaita HeaderBar
@@ -86,6 +87,9 @@ pub struct AppView {
     pub app_start: i64,
     /// Preferences › Open properties with single click (klik na već izabran torrent)
     pub single_click_open: bool,
+    /// Piece map je otvoren dok postoji kanal (njegova petlja osvežavanja)
+    pieces_tx: Option<tokio::sync::mpsc::UnboundedSender<()>>,
+    pieces: Option<piece_map::Pieces>,
     refresh_tx: tokio::sync::mpsc::UnboundedSender<()>,
     pub list_scroll: ScrollHandle,
     pub list_focus: FocusHandle,
@@ -131,6 +135,8 @@ impl AppView {
             baseline: HashMap::new(),
             app_start,
             single_click_open: cfg.single_click_open,
+            pieces_tx: None,
+            pieces: None,
             refresh_tx,
             list_scroll: ScrollHandle::new(),
             list_focus,
@@ -267,6 +273,14 @@ impl AppView {
     /// Izabrani torrent nestao (obrisan) ili ga nema → torrent na istom mestu u listi
     /// (sledeći, ili prethodni kad je obrisan poslednji). Linux: SingleSelection autoselect.
     fn keep_selection(&mut self, cx: &App) {
+        let before = self.selected;
+        self.keep_selection_inner(cx);
+        if self.selected != before {
+            self.pieces_changed();
+        }
+    }
+
+    fn keep_selection_inner(&mut self, cx: &App) {
         let visible = self.visible_ids(cx);
         match self.selected.and_then(|id| visible.iter().position(|v| *v == id)) {
             Some(ix) => self.selected_index = ix,
@@ -328,6 +342,7 @@ impl AppView {
         if self.selected != Some(id) {
             self.selected = Some(id);
             self.keep_selection(cx);
+            self.pieces_changed();
             // Detalji izabranog torrenta (sidebar) stižu sa sledećim fetch-om — odmah
             self.refresh();
             cx.notify();
@@ -581,6 +596,14 @@ impl AppView {
                                 false,
                                 f,
                                 cx.listener(|this, _, window, cx| this.open_add(false, window, cx)),
+                            ))
+                            .child(title_bar_button(
+                                "piece-map",
+                                icon::VIEW_ALL,
+                                "Show piece map",
+                                self.pieces_tx.is_some(),
+                                f,
+                                cx.listener(|this, _, window, cx| this.toggle_piece_map(window, cx)),
                             )),
                     )
                     .child(
@@ -686,6 +709,7 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &AddMagnet, window, cx| this.open_add(false, window, cx)))
             .on_action(cx.listener(|this, _: &Reconnect, window, cx| this.reconnect(window, cx)))
             .on_action(cx.listener(|this, _: &Preferences, window, cx| this.open_preferences(window, cx)))
+            .on_action(cx.listener(|this, _: &TogglePieceMap, window, cx| this.toggle_piece_map(window, cx)))
             .on_action(cx.listener(|_, _: &ShowShortcuts, window, cx| shortcuts::open(window, cx)))
             .on_action(cx.listener(|_, _: &About, window, cx| about::open(window, cx)))
             .on_action(cx.listener(|_, _: &Quit, window, cx| quit(window, cx)))
@@ -735,6 +759,7 @@ impl Render for AppView {
                             .child(self.render_status_bar(&f, cx)),
                     ),
             )
+            .child(self.render_piece_map(&f, cx))
     }
 }
 
@@ -835,6 +860,7 @@ fn main() {
             KeyBinding::new("ctrl-o", AddFile, None),
             KeyBinding::new("ctrl-u", AddMagnet, None),
             KeyBinding::new("ctrl-,", Preferences, None),
+            KeyBinding::new("ctrl-m", TogglePieceMap, None),
             KeyBinding::new("ctrl-?", ShowShortcuts, None),
             KeyBinding::new("ctrl-q", Quit, None),
             KeyBinding::new("ctrl-f", ToggleSearch, None),

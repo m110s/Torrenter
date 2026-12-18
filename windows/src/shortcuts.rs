@@ -23,6 +23,7 @@ const SECTIONS: &[(&str, &[(&str, Keys)])] = &[
             ("Add Magnet Link", Keys::Strokes(&["ctrl-u"])),
             ("Search", Keys::Strokes(&["ctrl-f"])),
             ("Preferences", Keys::Strokes(&["ctrl-,"])),
+            ("Piece Map", Keys::Strokes(&["ctrl-m"])),
             ("Keyboard Shortcuts", Keys::Strokes(&["ctrl-?"])),
             ("Quit", Keys::Strokes(&["ctrl-q"])),
         ],

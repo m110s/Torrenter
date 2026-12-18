@@ -60,7 +60,7 @@ For testing: `TT_THEME=dark|light` overrides the theme.
       seeders / leechers, speed limit indicator, Start / Stop, Remove; right-click menu
       (Send to Pending, Open Folder, Copy Magnet Link, priority, Remove)
 - [x] Search (Ctrl+F), filter (several statuses at once), sort (saved)
-- [x] Keyboard: ↑ / ↓, Enter, Delete, Shift+Delete, Ctrl+O, Ctrl+U, Ctrl+,, Ctrl+?, Ctrl+Q
+- [x] Keyboard: ↑ / ↓, Enter, Delete, Shift+Delete, Ctrl+O, Ctrl+U, Ctrl+M, Ctrl+,, Ctrl+?, Ctrl+Q
 - [x] Status bar: alternative speed limits (turtle), speeds, connection
 - [x] Add Torrent (link, magnet, `.torrent` file), Remove Torrent, Keyboard Shortcuts, About
 - [x] Properties (Info, Peers, Trackers, Files with folders, Limits, Health): double click, Enter,
@@ -69,7 +69,7 @@ For testing: `TT_THEME=dark|light` overrides the theme.
 - [x] Preferences (General, Downloading, Network): theme, single click, daemon address and
   connection test, DHT / PEX, download folder, speed limits, alternative limits, queue,
   encryption, port, peer limits
-- [ ] Piece map
+- [x] Piece map (Ctrl+M, title bar button, "Show Piece Map" in the torrent menu)
 - [ ] Clipboard banner for magnet links
 - [ ] Single instance (a magnet link while the app runs opens a second window)
 - [ ] Tray icon (keep running in the notification area)
