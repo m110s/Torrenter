@@ -2,9 +2,9 @@
 mod context_menu;
 pub mod refresh; // CHANGED: made public
 mod list_view;
+mod sections;
 mod row;
 mod row_text;
-mod sections;
 pub mod types;
 mod updates;
 mod wanted_files;

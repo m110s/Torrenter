@@ -57,8 +57,10 @@ fn default_sort_direction() -> String {
 /// Podrazumevana adresa daemona. U Flatpak-u port 9092: Flatpak je samostalna instalacija
 /// (svoj daemon i torrenti), a mreža je zajednička sa sistemom — na 9091 bi našao
 /// native daemon (Torrenter, transmission-gtk …) i prikazao njegove torrente.
+/// Windows: isto 9092 — sopstveni daemon pored instaliranog Transmission-a (koji je na 9091).
 pub fn default_transmission_url() -> String {
-    let port = if std::path::Path::new("/.flatpak-info").exists() { 9092 } else { 9091 };
+    let own = cfg!(windows) || std::path::Path::new("/.flatpak-info").exists();
+    let port = if own { 9092 } else { 9091 };
     format!("http://localhost:{}/transmission/rpc", port)
 }
 
@@ -215,7 +217,8 @@ impl AppConfig {
         Ok(())
     }
 
-    fn config_path() -> PathBuf {
+    /// ~/.config/torrenter/config.json (Windows: %APPDATA%\torrenter\config.json)
+    pub fn config_path() -> PathBuf {
         dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("torrenter")

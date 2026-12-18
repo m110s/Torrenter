@@ -1,4 +1,5 @@
 use gtk::prelude::*;
+use torrenter_core::magnet::{display_name, is_magnet_link, magnet_info_hash};
 use std::sync::{Arc, Mutex};
 // Uklonjen unused import libadwaita::prelude::*
 
@@ -265,7 +266,7 @@ fn check_for_magnet_link(text: &str, revealer: &gtk::Revealer) {
 
     if already_shown {
         // Izvuci ime torrenta iz magnet link-a
-        let torrent_name = extract_torrent_name(text);
+        let torrent_name = display_name(text);
 
         // Ažuriraj label sa skraćenim imenom
         if let Some(child) = revealer.child() {
@@ -291,41 +292,6 @@ fn check_for_magnet_link(text: &str, revealer: &gtk::Revealer) {
         // Prikaži notifikaciju
         revealer.set_reveal_child(true);
     }
-}
-
-fn is_magnet_link(text: &str) -> bool {
-    text.trim().starts_with("magnet:?") && text.contains("xt=urn:btih:")
-}
-
-fn extract_torrent_name(magnet_link: &str) -> String {
-    // Pokušaj da izvučeš ime iz dn= parametra
-    if let Some(dn_start) = magnet_link.find("dn=") {
-        let dn_part = &magnet_link[dn_start + 3..];
-        if let Some(dn_end) = dn_part.find('&') {
-            let name = &dn_part[..dn_end];
-            return urlencoding::decode(name)
-                .unwrap_or_else(|_| name.into())
-                .to_string();
-        } else {
-            let name = dn_part;
-            return urlencoding::decode(name)
-                .unwrap_or_else(|_| name.into())
-                .to_string();
-        }
-    }
-
-    // Fallback: skraćena verzija hash-a
-    if let Some(xt_start) = magnet_link.find("xt=urn:btih:") {
-        let hash_part = &magnet_link[xt_start + 13..];
-        if let Some(hash_end) = hash_part.find('&') {
-            let hash = &hash_part[..hash_end];
-            return format!("Torrent {}", &hash[..8.min(hash.len())]);
-        } else {
-            return format!("Torrent {}", &hash_part[..8.min(hash_part.len())]);
-        }
-    }
-
-    "Unknown Torrent".to_string()
 }
 
 fn add_magnet_link(magnet_link: &str) {
@@ -370,35 +336,6 @@ pub fn setup_clipboard_monitoring(window: &libadwaita::ApplicationWindow) -> gtk
     revealer
 }
 
-/// Info-hash iz magnet linka kao mala hex slova (40 znakova); podržava hex i base32 oblik
-fn magnet_info_hash(magnet: &str) -> Option<String> {
-    let start = magnet.to_ascii_lowercase().find("xt=urn:btih:")? + "xt=urn:btih:".len();
-    let hash: String = magnet[start..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
-    match hash.len() {
-        40 if hash.chars().all(|c| c.is_ascii_hexdigit()) => Some(hash.to_ascii_lowercase()),
-        32 => base32_to_hex(&hash),
-        _ => None,
-    }
-}
-
-/// RFC 4648 base32 (32 znaka) → hex (40 znakova)
-fn base32_to_hex(s: &str) -> Option<String> {
-    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-    let mut bits: u64 = 0;
-    let mut nbits = 0;
-    let mut out = String::with_capacity(40);
-    for c in s.to_ascii_uppercase().bytes() {
-        let v = ALPHABET.iter().position(|&a| a == c)? as u64;
-        bits = (bits << 5) | v;
-        nbits += 5;
-        if nbits >= 8 {
-            nbits -= 8;
-            out.push_str(&format!("{:02x}", (bits >> nbits) & 0xff));
-        }
-    }
-    (out.len() == 40).then_some(out)
-}
-
 fn magnet_already_added(magnet: &str) -> bool {
     let Some(hash) = magnet_info_hash(magnet) else { return false };
     crate::ui::torrent_list::types::TORRENT_INFO_CACHE
@@ -409,19 +346,4 @@ fn magnet_already_added(magnet: &str) -> bool {
             })
         })
         .unwrap_or(false)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::magnet_info_hash;
-
-    #[test]
-    fn info_hash_hex_and_base32() {
-        let hex = "magnet:?xt=urn:btih:6465AAC05C6EB72D5D0664F3A831A12F6AD29A9F&dn=x";
-        assert_eq!(magnet_info_hash(hex).as_deref(), Some("6465aac05c6eb72d5d0664f3a831a12f6ad29a9f"));
-        // isti hash u base32 obliku
-        let b32 = "magnet:?xt=urn:btih:MRS2VQC4N23S2XIGMTZ2QMNBF5VNFGU7&dn=x";
-        assert_eq!(magnet_info_hash(b32).as_deref(), Some("6465aac05c6eb72d5d0664f3a831a12f6ad29a9f"));
-        assert_eq!(magnet_info_hash("magnet:?dn=nothing"), None);
-    }
 }

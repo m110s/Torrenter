@@ -1,0 +1,43 @@
+//! Torrenter logic without UI, shared by the GTK version (Linux) and the GPUI version
+//! (`windows/`): Transmission RPC client, settings, starting / stopping our own
+//! transmission-daemon, the periodic fetch, list sections / sort / filter, wanted files.
+
+pub mod client;
+pub mod config;
+pub mod daemon;
+pub mod fetch;
+pub mod filter;
+pub mod formatting;
+pub mod magnet;
+pub mod pending;
+pub mod sections;
+pub mod torrent_files;
+pub mod transmission;
+pub mod wanted;
+
+pub use client::{get_transmission_client, update_client_session_id};
+pub use formatting::*;
+
+/// Shortens text to at most `max` CHARACTERS (not bytes — `&s[..n]` panics on č / ш / emoji)
+pub fn truncate_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_string()
+    } else {
+        let cut: String = text.chars().take(max.saturating_sub(1)).collect();
+        format!("{}…", cut)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::truncate_chars;
+
+    #[test]
+    fn truncate_by_chars_not_bytes() {
+        assert_eq!(truncate_chars("kratko", 10), "kratko");
+        // Cyrillic / diacritics / emoji at the cut
+        assert_eq!(truncate_chars("Шта радиш овде", 5), "Шта …");
+        assert_eq!(truncate_chars("čćžšđčćžšđ", 4), "čćž…");
+        assert_eq!(truncate_chars("🎬🎬🎬🎬", 3), "🎬🎬…");
+    }
+}

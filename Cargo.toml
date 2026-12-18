@@ -1,9 +1,15 @@
+[workspace]
+members = [".", "crates/torrenter-core"]
+# windows/ = GPUI version, its own workspace (GPUI stays out of the Linux / Flatpak build)
+exclude = ["windows"]
+
 [package]
 name = "torrenter"
 version = "1.0.5"
 edition = "2021"
 
 [dependencies]
+torrenter-core = { path = "crates/torrenter-core" }
 gtk = { version = "0.11", package = "gtk4", features = ["v4_18"] }
 libadwaita = { version = "0.9", package = "libadwaita", features = ["v1_8"] }
 anyhow = "1.0"
@@ -16,7 +22,6 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "blo
 base64 = "0.22"
 # Tray ikonica (StatusNotifierItem — AppIndicator ekstenzija na GNOME-u, KDE, …)
 ksni = "0.3"
-urlencoding = "2.1"
 libc = "0.2"
 
 [build-dependencies]

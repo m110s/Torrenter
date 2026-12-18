@@ -10,6 +10,8 @@
 //   - SIGTERM samo NAŠEM daemonu (po PID-u), nikad `pkill -f`.
 //   - Ne čekamo da daemon završi (resume fajlovi + tracker announce mogu trajati sekundama);
 //     PID ostaje u pid fajlu pa sledeći start sačeka da se stari daemon ugasi.
+//   - Windows nema SIGTERM: naš daemon (sopstveni port i config-dir) se gasi preko RPC
+//     `session-close`, a TerminateProcess samo kad ne odgovara (Reconnect).
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -75,48 +77,11 @@ fn remove_pid_file() {
     }
 }
 
-/// Da li proces sa datim PID-om postoji, nije zombie i jeste transmission-daemon.
-fn is_daemon_process_alive(pid: u32) -> bool {
-    let Ok(stat) = std::fs::read_to_string(format!("/proc/{}/stat", pid)) else {
-        return false;
-    };
-    // Format: "pid (comm) state ..." — comm može sadržati razmake, pa tražimo poslednju ')'
-    let (Some(open), Some(close)) = (stat.find('('), stat.rfind(')')) else {
-        return false;
-    };
-    let comm = &stat[open + 1..close];
-    let state = stat[close + 1..].trim_start().chars().next().unwrap_or('X');
-    // /proc comm je skraćen na 15 karaktera: "transmission-da"
-    comm.starts_with("transmission-d") && state != 'Z' && state != 'X'
-}
-
-/// Svi živi transmission-daemon procesi trenutnog korisnika.
-fn find_daemon_pids() -> Vec<u32> {
-    let uid = unsafe { libc::getuid() };
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return Vec::new();
-    };
-    entries
-        .filter_map(|e| e.ok())
-        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
-        .filter(|&pid| {
-            use std::os::unix::fs::MetadataExt;
-            std::fs::metadata(format!("/proc/{}", pid))
-                .map(|m| m.uid() == uid)
-                .unwrap_or(false)
-                && is_daemon_process_alive(pid)
-        })
-        .collect()
-}
-
 fn wait_until_dead(pid: u32, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
-        // Ako je naš child — pokupi ga da ne ostane zombie (za tuđi proces vraća ECHILD, bezopasno)
-        unsafe {
-            libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), libc::WNOHANG);
-        }
-        if !is_daemon_process_alive(pid) {
+        os::reap(pid);
+        if !os::is_daemon_process_alive(pid) {
             break;
         }
         if Instant::now() >= deadline {
@@ -125,12 +90,6 @@ fn wait_until_dead(pid: u32, timeout: Duration) -> bool {
         std::thread::sleep(POLL_INTERVAL);
     }
     true
-}
-
-fn send_signal(pid: u32, signal: libc::c_int) {
-    unsafe {
-        libc::kill(pid as libc::pid_t, signal);
-    }
 }
 
 fn http_client() -> reqwest::blocking::Client {
@@ -158,8 +117,8 @@ fn probe_rpc(http: &reqwest::blocking::Client) -> bool {
                     .get("X-Transmission-Session-Id")
                     .and_then(|v| v.to_str().ok())
                 {
-                    if crate::get_transmission_client(&rpc_url).is_ok() {
-                        crate::update_client_session_id(&rpc_url, sid.to_string());
+                    if crate::client::get_transmission_client(&rpc_url).is_ok() {
+                        crate::client::update_client_session_id(&rpc_url, sid.to_string());
                     }
                 }
             }
@@ -176,7 +135,7 @@ fn rpc_port(url: &str) -> Option<u16> {
 }
 
 fn spawn_daemon() -> anyhow::Result<std::process::Child> {
-    let mut cmd = std::process::Command::new("transmission-daemon");
+    let mut cmd = os::daemon_command();
     cmd.arg("--foreground").arg("--log-level=info");
     // Daemon sluša na portu iz podešavanja aplikacije (ranije uvek svoj podrazumevani 9091)
     if let Some(port) = rpc_port(&rpc_url_string()) {
@@ -198,7 +157,7 @@ pub fn ensure_daemon_running() -> anyhow::Result<()> {
     if probe_rpc(&http) {
         // Ako je to daemon koji smo mi pokrenuli ranije (npr. app je pala), preuzmi ga
         if let Some(pid) = read_pid_file() {
-            if is_daemon_process_alive(pid) {
+            if os::is_daemon_process_alive(pid) {
                 *OWNED_DAEMON_PID.lock().unwrap() = Some(pid);
                 println!("✅ Adopted transmission-daemon from previous run (PID: {})", pid);
             } else {
@@ -218,7 +177,7 @@ pub fn ensure_daemon_running() -> anyhow::Result<()> {
     // 2. Daemon iz prethodnog pokretanja se još gasi? Sačekaj ga
     //    (u suprotnom novi daemon ne može da zauzme port / čita nedovršene resume fajlove).
     if let Some(pid) = read_pid_file() {
-        if is_daemon_process_alive(pid) {
+        if os::is_daemon_process_alive(pid) {
             println!("⏳ Waiting for previous transmission-daemon (PID: {}) to exit...", pid);
             WAITING_FOR_OLD_DAEMON.store(true, std::sync::atomic::Ordering::SeqCst);
             let waited = Instant::now();
@@ -300,20 +259,23 @@ pub fn restart_daemon() -> anyhow::Result<()> {
     }
     // Daemon koji nije naš a ne odgovara (blokira port) — po imenu procesa iz /proc,
     // ne `pkill -f` (koji hvata svaki proces sa tim tekstom u komandnoj liniji)
-    for pid in find_daemon_pids() {
+    for pid in os::find_daemon_pids() {
         if !pids.contains(&pid) {
             pids.push(pid);
         }
     }
 
+    if cfg!(windows) && !pids.is_empty() {
+        close_daemon_via_rpc();
+    }
     for &pid in &pids {
         println!("🛑 Stopping transmission-daemon (PID: {})...", pid);
-        send_signal(pid, libc::SIGTERM);
+        os::terminate(pid);
     }
     for &pid in &pids {
         if !wait_until_dead(pid, Duration::from_secs(10)) {
-            eprintln!("⚠️ Daemon {} ignored SIGTERM, sending SIGKILL", pid);
-            send_signal(pid, libc::SIGKILL);
+            eprintln!("⚠️ Daemon {} did not exit, killing it", pid);
+            os::kill(pid);
             wait_until_dead(pid, Duration::from_secs(2));
         }
     }
@@ -322,12 +284,11 @@ pub fn restart_daemon() -> anyhow::Result<()> {
     ensure_daemon_running()
 }
 
-/// Pozvati pri izlazu iz aplikacije. Šalje SIGTERM samo našem daemonu i NE čeka —
-/// daemon sam završava snimanje (pid fajl ostaje za sledeći start).
-/// U Flatpak-u je daemon na podrazumevanoj adresi (port 9092) uvek "naš" — i kad je ostao
-/// iz prethodnog pokretanja koje je palo (njegov PID važi samo u tom, starom sandbox-u)
-fn is_own_flatpak_daemon() -> bool {
-    std::path::Path::new("/.flatpak-info").exists()
+/// U Flatpak-u i na Windows-u je daemon na podrazumevanoj adresi (port 9092, sopstveni
+/// config-dir) uvek "naš" — i kad je ostao iz prethodnog pokretanja koje je palo (u Flatpak-u
+/// njegov PID važi samo u tom, starom sandbox-u)
+fn is_own_bundled_daemon() -> bool {
+    (cfg!(windows) || std::path::Path::new("/.flatpak-info").exists())
         && rpc_url_string() == crate::config::default_transmission_url()
 }
 
@@ -351,15 +312,192 @@ fn close_daemon_via_rpc() {
     println!("🛑 Asked transmission-daemon to close (session-close)");
 }
 
+/// Pozvati pri izlazu iz aplikacije. Gasi samo naš daemon i NE čeka —
+/// daemon sam završava snimanje (pid fajl ostaje za sledeći start).
 pub fn stop_daemon_if_started_by_us() {
     match OWNED_DAEMON_PID.lock().unwrap().take() {
-        Some(pid) if is_daemon_process_alive(pid) => {
+        Some(_) if cfg!(windows) => close_daemon_via_rpc(),
+        Some(pid) if os::is_daemon_process_alive(pid) => {
             println!("🛑 Sending SIGTERM to transmission-daemon (PID: {})", pid);
-            send_signal(pid, libc::SIGTERM);
+            os::terminate(pid);
         }
         Some(_) => remove_pid_file(),
-        None if is_own_flatpak_daemon() => close_daemon_via_rpc(),
+        None if is_own_bundled_daemon() => close_daemon_via_rpc(),
         None => println!("ℹ️ Daemon was not started by us, leaving it running"),
+    }
+}
+
+#[cfg(unix)]
+mod os {
+    /// Da li proces sa datim PID-om postoji, nije zombie i jeste transmission-daemon.
+    pub fn is_daemon_process_alive(pid: u32) -> bool {
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{}/stat", pid)) else {
+            return false;
+        };
+        // Format: "pid (comm) state ..." — comm može sadržati razmake, pa tražimo poslednju ')'
+        let (Some(open), Some(close)) = (stat.find('('), stat.rfind(')')) else {
+            return false;
+        };
+        let comm = &stat[open + 1..close];
+        let state = stat[close + 1..].trim_start().chars().next().unwrap_or('X');
+        // /proc comm je skraćen na 15 karaktera: "transmission-da"
+        comm.starts_with("transmission-d") && state != 'Z' && state != 'X'
+    }
+
+    /// Svi živi transmission-daemon procesi trenutnog korisnika.
+    pub fn find_daemon_pids() -> Vec<u32> {
+        let uid = unsafe { libc::getuid() };
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            return Vec::new();
+        };
+        entries
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+            .filter(|&pid| {
+                use std::os::unix::fs::MetadataExt;
+                std::fs::metadata(format!("/proc/{}", pid))
+                    .map(|m| m.uid() == uid)
+                    .unwrap_or(false)
+                    && is_daemon_process_alive(pid)
+            })
+            .collect()
+    }
+
+    /// Ako je naš child — pokupi ga da ne ostane zombie (za tuđi proces vraća ECHILD, bezopasno)
+    pub fn reap(pid: u32) {
+        unsafe {
+            libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), libc::WNOHANG);
+        }
+    }
+
+    pub fn terminate(pid: u32) {
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGTERM);
+        }
+    }
+
+    pub fn kill(pid: u32) {
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGKILL);
+        }
+    }
+
+    pub fn daemon_command() -> std::process::Command {
+        std::process::Command::new("transmission-daemon")
+    }
+}
+
+#[cfg(windows)]
+mod os {
+    use std::path::PathBuf;
+    use winapi::shared::minwindef::{DWORD, FALSE};
+    use winapi::um::handleapi::{CloseHandle, INVALID_HANDLE_VALUE};
+    use winapi::um::processthreadsapi::{GetExitCodeProcess, OpenProcess, TerminateProcess};
+    use winapi::um::tlhelp32::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+    use winapi::um::winnt::{PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE};
+
+    const STILL_ACTIVE: DWORD = 259;
+    const DAEMON_EXE: &str = "transmission-daemon.exe";
+
+    /// Imena svih procesa (PID → ime .exe fajla)
+    fn processes() -> Vec<(u32, String)> {
+        let mut out = Vec::new();
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snap == INVALID_HANDLE_VALUE {
+                return out;
+            }
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            if Process32FirstW(snap, &mut entry) != 0 {
+                loop {
+                    let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+                    out.push((entry.th32ProcessID, String::from_utf16_lossy(&entry.szExeFile[..len])));
+                    if Process32NextW(snap, &mut entry) == 0 {
+                        break;
+                    }
+                }
+            }
+            CloseHandle(snap);
+        }
+        out
+    }
+
+    pub fn is_daemon_process_alive(pid: u32) -> bool {
+        let running = unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if handle.is_null() {
+                return false;
+            }
+            let mut code: DWORD = 0;
+            let ok = GetExitCodeProcess(handle, &mut code) != 0 && code == STILL_ACTIVE;
+            CloseHandle(handle);
+            ok
+        };
+        // PID se na Windows-u brzo ponovo koristi — proveri i ime procesa
+        running && processes().iter().any(|(p, name)| *p == pid && name.eq_ignore_ascii_case(DAEMON_EXE))
+    }
+
+    pub fn find_daemon_pids() -> Vec<u32> {
+        processes()
+            .into_iter()
+            .filter(|(_, name)| name.eq_ignore_ascii_case(DAEMON_EXE))
+            .map(|(pid, _)| pid)
+            .collect()
+    }
+
+    pub fn reap(_pid: u32) {}
+
+    /// Nema blagog gašenja po PID-u (to radi RPC session-close) — ovde ništa
+    pub fn terminate(_pid: u32) {}
+
+    pub fn kill(pid: u32) {
+        unsafe {
+            let handle = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
+            if !handle.is_null() {
+                TerminateProcess(handle, 1);
+                CloseHandle(handle);
+            }
+        }
+    }
+
+    /// transmission-daemon.exe: `bin\` pored aplikacije (instalacija), pored aplikacije,
+    /// Program Files\Transmission, pa PATH. Sopstveni config-dir (%LOCALAPPDATA%\torrenter\
+    /// transmission) — ne deli torrente sa instaliranim Transmission-om.
+    pub fn daemon_command() -> std::process::Command {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from));
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Some(dir) = &exe_dir {
+            candidates.push(dir.join("bin").join(DAEMON_EXE));
+            candidates.push(dir.join(DAEMON_EXE));
+        }
+        if let Some(pf) = std::env::var_os("ProgramFiles") {
+            candidates.push(PathBuf::from(pf).join("Transmission").join(DAEMON_EXE));
+        }
+        let program = candidates.into_iter().find(|p| p.is_file()).unwrap_or_else(|| PathBuf::from(DAEMON_EXE));
+
+        let mut cmd = std::process::Command::new(program);
+        cmd.creation_flags(CREATE_NO_WINDOW)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        if let Some(dir) = super::daemon_config_dir() {
+            let _ = std::fs::create_dir_all(&dir);
+            cmd.arg("--config-dir").arg(dir);
+        }
+        cmd
+    }
+}
+
+/// Config folder našeg daemona na Windows-u (torrenti, resume, settings.json)
+pub fn daemon_config_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        dirs::data_local_dir().map(|d| d.join("torrenter").join("transmission"))
+    } else {
+        None
     }
 }
 

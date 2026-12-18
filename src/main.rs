@@ -5,15 +5,17 @@ use std::sync::{Arc, Mutex};
 
 // Module imports
 mod clipboard_monitor;
-mod config;
 mod css; // Vrati nazad na css
-mod transmission;
 mod ui;
 mod utils; // DODANO
 mod tray;
 
 /// App ID (D-Bus ime, .desktop, ikonica, GResource prefiks /io/github/m110s/Torrenter)
 pub const APP_ID: &str = "io.github.m110s.Torrenter";
+
+// Logika bez UI-ja (zajednička sa Windows verzijom): crates/torrenter-core
+use torrenter_core::{config, transmission};
+pub use torrenter_core::{get_transmission_client, update_client_session_id};
 
 use config::AppConfig;
 use css::load_css; // Vrati nazad na css::load_css
@@ -50,40 +52,9 @@ where
     }
 }
 
-// Global client instance to reuse session - using Arc<Mutex> for thread safety
-static TRANSMISSION_CLIENT: std::sync::LazyLock<Arc<Mutex<Option<transmission::TransmissionClient>>>> =
-    std::sync::LazyLock::new(|| Arc::new(Mutex::new(None)));
-
 // Global storage for startup magnet link or torrent file path
 static STARTUP_TORRENT_ARG: std::sync::LazyLock<Arc<Mutex<Option<String>>>> =
     std::sync::LazyLock::new(|| Arc::new(Mutex::new(None)));
-
-// Helper function to get or create client - make it public for modules
-pub fn get_transmission_client(url: &str) -> anyhow::Result<transmission::TransmissionClient> {
-    let mut client_opt = TRANSMISSION_CLIENT.lock().unwrap();
-
-    // Check if we have a client and if URL matches
-    if let Some(ref client) = *client_opt {
-        if client.url == url {
-            return Ok(client.clone());
-        }
-    }
-
-    // Create new client
-    let new_client = transmission::TransmissionClient::new(url)?;
-    *client_opt = Some(new_client.clone());
-    Ok(new_client)
-}
-
-// Update the client's session ID in global storage - make it public for modules
-pub fn update_client_session_id(url: &str, session_id: String) {
-    let mut client_opt = TRANSMISSION_CLIENT.lock().unwrap();
-    if let Some(ref mut client) = *client_opt {
-        if client.url == url {
-            client.session_id = Some(session_id);
-        }
-    }
-}
 
 // Get startup torrent argument (magnet link or file path) and clear it
 pub fn take_startup_torrent_arg() -> Option<String> {

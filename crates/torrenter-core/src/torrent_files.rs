@@ -46,11 +46,7 @@ pub fn info_hash(torrent: &[u8]) -> Option<String> {
         let (key, value_start) = read_bytes(torrent, i)?;
         let value_end = skip_value(torrent, value_start)?;
         if key == b"info" {
-            return gtk::glib::compute_checksum_for_data(
-                gtk::glib::ChecksumType::Sha1,
-                &torrent[value_start..value_end],
-            )
-            .map(|s| s.to_lowercase());
+            return Some(sha1_smol::Sha1::from(&torrent[value_start..value_end]).digest().to_string());
         }
         i = value_end;
     }
@@ -108,10 +104,8 @@ mod tests {
     fn info_hash_of_minimal_torrent() {
         // Hešira se tačno sirov `info` rečnik, bez ostatka fajla
         let t = b"d8:announce3:url4:infod4:name1:ae3:zzzi1ee";
-        let expected = gtk::glib::compute_checksum_for_data(gtk::glib::ChecksumType::Sha1, b"d4:name1:ae")
-            .unwrap()
-            .to_string();
-        assert_eq!(info_hash(t).as_deref(), Some(expected.as_str()));
+        // sha1("d4:name1:ae")
+        assert_eq!(info_hash(t).as_deref(), Some("9e3f71178c577dcb032d2d7dfbb436d21769d456"));
         assert_eq!(info_hash(b"garbage"), None);
         assert_eq!(info_hash(b"d4:infod4:name"), None);
     }

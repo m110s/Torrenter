@@ -44,37 +44,12 @@ pub static FILTER_STATE: std::sync::LazyLock<Arc<Mutex<HashSet<u8>>>> =
     std::sync::LazyLock::new(|| Arc::new(Mutex::new(HashSet::new())));
 
 /// Returns true if torrent passes current filter (with labels support for pending).
-/// Empty filter = show all. Otherwise torrent status must match one of the selected groups.
+/// Empty filter = show all.
 pub fn torrent_matches_filter_with_labels(status: i32, labels: &[String]) -> bool {
-    if let Ok(filter) = FILTER_STATE.lock() {
-        if filter.is_empty() {
-            return true;
-        }
-
-        // Check if torrent is pending (status 0 + pending label)
-        let is_pending = status == 0 && has_pending_label(labels);
-
-        // Queued filter (3) should also include pending torrents
-        if filter.contains(&3)
-            && (status == 3 || status == 5 || is_pending) {
-                return true;
-            }
-
-        // Stopped filter (0) should EXCLUDE pending torrents
-        if filter.contains(&0)
-            && status == 0 && !is_pending {
-                return true;
-            }
-
-        // Other filters match by status (but exclude status 0 since we handled it above)
-        if status != 0 {
-            return filter.contains(&(status as u8));
-        }
-
-        false
-    } else {
-        true
-    }
+    FILTER_STATE
+        .lock()
+        .map(|filter| torrenter_core::filter::matches_filter(&filter, status, labels))
+        .unwrap_or(true)
 }
 
 pub fn set_filter_state(state: HashSet<u8>) {
@@ -138,96 +113,6 @@ pub fn speed_limit_tooltip(torrent: &crate::transmission::TorrentInfo) -> String
     )
 }
 
-// Struktura za wanted files statistike
-#[derive(Debug, Clone)]
-pub struct WantedFilesStats {
-    pub wanted_total_size: i64,
-    pub wanted_downloaded: i64,
-    pub wanted_progress: f64,
-}
-
-// AŽURIRANI SORT ENUMS - Novi redosled sa Finished Date i Upload Ratio
-#[derive(Debug, Clone, PartialEq)]
-pub enum SortCriteria {
-    Name,         // A → Z
-    Progress,     // High → Low
-    AddedDate,    // Newest First
-    FinishedDate, // Newest First
-    Size,         // Large → Small
-    UploadRatio,  // High → Low
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum SortDirection {
-    Ascending,
-    Descending,
-}
-
-impl SortCriteria {
-    pub fn from_string(s: &str) -> Self {
-        match s {
-            "progress" => SortCriteria::Progress,
-            "added_date" => SortCriteria::AddedDate,
-            "finished_date" => SortCriteria::FinishedDate,
-            "size" => SortCriteria::Size,
-            "upload_ratio" => SortCriteria::UploadRatio,
-            _ => SortCriteria::Name, // Default
-        }
-    }
-}
-
-impl SortDirection {
-    pub fn from_string(s: &str) -> Self {
-        match s {
-            "desc" => SortDirection::Descending,
-            _ => SortDirection::Ascending,
-        }
-    }
-}
-
-// ===== PENDING QUEUE HELPER FUNCTIONS =====
-
-// Pending label format: "pending:target:queue_position"
-// Example: "pending:1:0" = target 1, queue position 0 (first in queue)
-
-/// Checks if torrent has pending label
-pub fn has_pending_label(labels: &[String]) -> bool {
-    labels.iter().any(|l| l.starts_with("pending:"))
-}
-
-/// Extracts target from pending label
-/// Returns None if no pending label found
-pub fn extract_pending_target(labels: &[String]) -> Option<i32> {
-    for label in labels {
-        if let Some(stripped) = label.strip_prefix("pending:") {
-            let parts: Vec<&str> = stripped.split(':').collect();
-            if let Some(target_str) = parts.first() {
-                if let Ok(target) = target_str.parse::<i32>() {
-                    return Some(target);
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Extracts queue position from pending label
-/// Returns None if no pending label found
-pub fn extract_pending_queue_position(labels: &[String]) -> Option<i32> {
-    for label in labels {
-        if let Some(stripped) = label.strip_prefix("pending:") {
-            let parts: Vec<&str> = stripped.split(':').collect();
-            if parts.len() >= 2 {
-                if let Ok(queue_pos) = parts[1].parse::<i32>() {
-                    return Some(queue_pos);
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Creates pending label with target and queue position
-pub fn create_pending_label(target: i32, queue_position: i32) -> String {
-    format!("pending:{}:{}", target, queue_position)
-}
+// Sort, wanted stats and the pending queue live in torrenter-core (shared with Windows)
+pub use torrenter_core::pending::*;
+pub use torrenter_core::sections::{SortCriteria, SortDirection};

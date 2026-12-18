@@ -1,0 +1,110 @@
+//! The periodic fetch (every 2 s): light fields for all torrents, all fields only for
+//! the selected one, peers only where some are connected, wanted-file sizes for torrents
+//! with skipped files. ~57 KB for 65 torrents instead of ~1.2 MB with every field.
+
+use crate::client::{get_transmission_client, update_client_session_id};
+use crate::transmission::{AltSpeed, SessionStats, TorrentInfo};
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
+/// File lengths per torrent (they never change → fetched once)
+static FILE_LENGTHS_CACHE: LazyLock<Mutex<HashMap<i32, Vec<i64>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// One refresh: torrents, session stats, alternative speed limits (turtle)
+pub struct Snapshot {
+    pub torrents: Vec<TorrentInfo>,
+    pub stats: Option<SessionStats>,
+    pub alt_speed: Option<AltSpeed>,
+}
+
+/// Run on a Tokio runtime (reqwest needs its reactor)
+pub async fn fetch_snapshot(url: &str, selected: Option<i32>) -> Result<Snapshot, String> {
+    let mut client = get_transmission_client(url).map_err(|e| e.to_string())?;
+
+    // 1. Light fields for all torrents
+    let mut torrents = client.get_torrents_light().await.map_err(|e| e.to_string())?;
+
+    // 2. All fields only for the selected torrent (sidebar "Selected Torrent", piece map)
+    let selected = selected.filter(|id| torrents.iter().any(|t| t.id == *id));
+    if let Some(sel) = selected {
+        if let Ok(details) = client.get_torrents_details_by_ids(&[sel]).await {
+            if let Some(detail) = details.into_iter().next() {
+                if let Some(t) = torrents.iter_mut().find(|t| t.id == sel) {
+                    *t = detail;
+                }
+            }
+        }
+    }
+
+    // 3. Peers list only for torrents with connected peers (∙seeders ∙leechers in the list)
+    let peer_ids: Vec<i32> = torrents
+        .iter()
+        .filter(|t| t.peers_connected > 0 && Some(t.id) != selected)
+        .map(|t| t.id)
+        .collect();
+    if let Ok(mut peers) = client.get_torrents_array_field(&peer_ids, "peers").await {
+        for t in torrents.iter_mut() {
+            if let Some(p) = peers.remove(&t.id) {
+                t.peers = Some(p);
+            }
+        }
+    }
+
+    // 4. Wanted statistics for torrents with skipped files (✴️).
+    //    `sizeWhenDone` does NOT help: when a torrent has every piece, Transmission returns
+    //    the full size. It needs the sum of wanted file lengths:
+    //    - file lengths never change → fetched ONCE per torrent and cached
+    //    - per-file progress (`fileStats`: numbers only, no names) every cycle
+    let partial_ids: Vec<i32> = torrents
+        .iter()
+        .filter(|t| t.files.is_none())
+        .filter(|t| t.wanted.as_ref().is_some_and(|w| w.contains(&0)))
+        .map(|t| t.id)
+        .collect();
+    if !partial_ids.is_empty() {
+        let missing: Vec<i32> = {
+            let cache = FILE_LENGTHS_CACHE.lock().unwrap();
+            partial_ids.iter().copied().filter(|id| !cache.contains_key(id)).collect()
+        };
+        if let Ok(files) = client.get_torrents_array_field(&missing, "files").await {
+            let mut cache = FILE_LENGTHS_CACHE.lock().unwrap();
+            for (id, list) in files {
+                let lengths = list
+                    .iter()
+                    .map(|f| f.get("length").and_then(|l| l.as_i64()).unwrap_or(0))
+                    .collect();
+                cache.insert(id, lengths);
+            }
+        }
+
+        if let Ok(mut stats) = client.get_torrents_array_field(&partial_ids, "fileStats").await {
+            let cache = FILE_LENGTHS_CACHE.lock().unwrap();
+            for t in torrents.iter_mut() {
+                let (Some(file_stats), Some(lengths)) = (stats.remove(&t.id), cache.get(&t.id)) else {
+                    continue;
+                };
+                // Synthetic files list (no names) — enough for calculate_wanted_files_stats
+                let files: Vec<serde_json::Value> = lengths
+                    .iter()
+                    .zip(file_stats.iter())
+                    .map(|(len, fs)| {
+                        serde_json::json!({
+                            "length": len,
+                            "bytesCompleted": fs.get("bytesCompleted").and_then(|b| b.as_i64()).unwrap_or(0),
+                        })
+                    })
+                    .collect();
+                t.files = Some(files);
+            }
+        }
+    }
+
+    let stats = client.get_session_stats().await.ok();
+    let alt_speed = client.get_alt_speed().await.ok();
+
+    if let Some(session_id) = &client.session_id {
+        update_client_session_id(url, session_id.clone());
+    }
+
+    Ok(Snapshot { torrents, stats, alt_speed })
+}

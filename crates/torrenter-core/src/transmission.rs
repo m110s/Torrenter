@@ -709,7 +709,7 @@ impl TransmissionClient {
     /// Lokalni daemon: obriši .torrent fajlove sa istim info-hash-om pod drugim imenom
     /// (inače ih daemon pri sledećem startu ponovo učita i obrisani torrent se vrati).
     async fn remove_stray_torrent_files(&mut self, hash: &str) {
-        if !crate::utils::daemon::is_local_url(&self.url) {
+        if !crate::daemon::is_local_url(&self.url) {
             return;
         }
         let config_dir = match self
@@ -732,7 +732,7 @@ impl TransmissionClient {
         };
         let hash = hash.to_string();
         let _ = tokio::task::spawn_blocking(move || {
-            crate::utils::torrent_files::remove_stray_torrent_files(&config_dir, &hash)
+            crate::torrent_files::remove_stray_torrent_files(&config_dir, &hash)
         })
         .await;
     }

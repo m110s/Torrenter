@@ -271,17 +271,8 @@ fn build_add_dialog(
                     });
                 } else {
                     // Add URL/magnet
-                    let mut url = url_text.to_string();
-
-                    // Normalize magnet links: GTK sometimes adds extra slashes
-                    // magnet:/// or magnet:// → magnet:?
-                    if url.starts_with("magnet:") {
-                        // Find where the query part starts (after ?)
-                        if let Some(query_start) = url.find('?') {
-                            // Rebuild as magnet:?...
-                            url = format!("magnet:{}", &url[query_start..]);
-                        }
-                    }
+                    // GTK sometimes passes magnet:/// or magnet:// → magnet:?
+                    let url = torrenter_core::magnet::normalize_magnet(&url_text);
 
                     println!("🟢 Adding torrent from URL/magnet (normalized): {}", url);
                     gtk::glib::spawn_future_local(async move {

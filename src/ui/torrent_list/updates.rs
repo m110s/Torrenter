@@ -11,7 +11,7 @@ use crate::ui::dialogs::torrent_properties::helpers::{
 };
 use crate::ui::sidebar::SidebarWidgets;
 use crate::utils::{ensure_daemon_running, format_size, format_speed};
-use crate::{get_transmission_client, update_client_session_id, TOKIO_RUNTIME};
+use crate::TOKIO_RUNTIME;
 
 use super::types::*;
 
@@ -124,9 +124,6 @@ use std::collections::HashMap;
 static REFRESH_TRIGGER: std::sync::LazyLock<Mutex<Option<tokio::sync::mpsc::UnboundedSender<()>>>> =
     std::sync::LazyLock::new(|| Mutex::new(None));
 
-// Veličine fajlova po torrentu (ne menjaju se) — za wanted statistiku bez teškog fetch-a
-static FILE_LENGTHS_CACHE: std::sync::LazyLock<Mutex<HashMap<i32, Vec<i64>>>> =
-    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
 // Poruka greške ako daemon nije mogao da se pokrene
 static DAEMON_ERROR: std::sync::LazyLock<Mutex<Option<String>>> =
@@ -294,7 +291,7 @@ pub async fn update_torrent_list(
                 let url = url.clone();
                 let torrents = torrents.clone();
                 crate::run_on_tokio(async move {
-                    check_and_start_auto_resume(&url, &torrents, None).await;
+                    torrenter_core::pending::check_and_start_auto_resume(&url, &torrents).await;
                 })
                 .await;
             }
@@ -377,106 +374,17 @@ pub async fn update_torrent_list(
     }
 }
 
-// Async function to fetch torrents and session stats - runs on Tokio runtime, NOT on GTK thread
+// Fetch na Tokio runtime-u (ne na GTK niti): torrenter_core::fetch (laki fetch za sve,
+// detalji samo za izabrani, peers, wanted veličine)
 async fn fetch_torrents_and_stats_async(
     url: &str,
 ) -> Result<(Vec<TorrentInfo>, Option<crate::transmission::SessionStats>), String> {
-    let mut client = get_transmission_client(url).map_err(|e| e.to_string())?;
-
-    // 1. Laka polja za sve torrente (~25 KB umesto ~1.2 MB sa peers/trackers/files)
-    let mut torrents = client.get_torrents_light().await.map_err(|e| e.to_string())?;
-
-    // 2. Sva polja samo za selektovani torrent (sidebar "Selected Torrent", piece map)
-    let selected = super::types::get_selected_torrent_id()
-        .filter(|id| torrents.iter().any(|t| t.id == *id));
-    if let Some(sel) = selected {
-        if let Ok(details) = client.get_torrents_details_by_ids(&[sel]).await {
-            if let Some(detail) = details.into_iter().next() {
-                if let Some(t) = torrents.iter_mut().find(|t| t.id == sel) {
-                    *t = detail;
-                }
-            }
-        }
-    }
-
-    // 3. Peers lista samo za torrente koji imaju povezane peer-ove
-    //    (podnaslov ∙seeders ∙leechers i tooltip u listi)
-    let peer_ids: Vec<i32> = torrents
-        .iter()
-        .filter(|t| t.peers_connected > 0 && Some(t.id) != selected)
-        .map(|t| t.id)
-        .collect();
-    if let Ok(mut peers) = client.get_torrents_array_field(&peer_ids, "peers").await {
-        for t in torrents.iter_mut() {
-            if let Some(p) = peers.remove(&t.id) {
-                t.peers = Some(p);
-            }
-        }
-    }
-
-    // 4. Wanted statistika za torrente sa preskočenim fajlovima (✴️).
-    //    `sizeWhenDone` tu NE pomaže: kad torrent ima sve delove, Transmission vraća punu
-    //    veličinu. Treba zbir veličina wanted fajlova:
-    //    - veličine fajlova se ne menjaju → dohvate se JEDNOM po torrentu i keširaju
-    //    - napredak po fajlu (`fileStats`: samo brojevi, bez imena) svaki ciklus
-    let partial_ids: Vec<i32> = torrents
-        .iter()
-        .filter(|t| t.files.is_none())
-        .filter(|t| t.wanted.as_ref().is_some_and(|w| w.contains(&0)))
-        .map(|t| t.id)
-        .collect();
-    if !partial_ids.is_empty() {
-        let missing: Vec<i32> = {
-            let cache = FILE_LENGTHS_CACHE.lock().unwrap();
-            partial_ids.iter().copied().filter(|id| !cache.contains_key(id)).collect()
-        };
-        if let Ok(files) = client.get_torrents_array_field(&missing, "files").await {
-            let mut cache = FILE_LENGTHS_CACHE.lock().unwrap();
-            for (id, list) in files {
-                let lengths = list
-                    .iter()
-                    .map(|f| f.get("length").and_then(|l| l.as_i64()).unwrap_or(0))
-                    .collect();
-                cache.insert(id, lengths);
-            }
-        }
-
-        if let Ok(mut stats) = client.get_torrents_array_field(&partial_ids, "fileStats").await {
-            let cache = FILE_LENGTHS_CACHE.lock().unwrap();
-            for t in torrents.iter_mut() {
-                let (Some(file_stats), Some(lengths)) = (stats.remove(&t.id), cache.get(&t.id)) else {
-                    continue;
-                };
-                // Sintetička files lista (bez imena) — dovoljna za calculate_wanted_files_stats
-                let files: Vec<serde_json::Value> = lengths
-                    .iter()
-                    .zip(file_stats.iter())
-                    .map(|(len, fs)| {
-                        serde_json::json!({
-                            "length": len,
-                            "bytesCompleted": fs.get("bytesCompleted").and_then(|b| b.as_i64()).unwrap_or(0),
-                        })
-                    })
-                    .collect();
-                t.files = Some(files);
-            }
-        }
-    }
-
-    // Get session stats for sidebar
-    let session_stats = client.get_session_stats().await.ok();
-
+    let snapshot = torrenter_core::fetch::fetch_snapshot(url, super::types::get_selected_torrent_id()).await?;
     // Kornjača (alternativni limiti) — dugme u statusnoj traci prati daemon
-    if let Ok(alt) = client.get_alt_speed().await {
+    if let Some(alt) = snapshot.alt_speed {
         crate::ui::status_bar::store_alt_speed(alt);
     }
-
-    // Update session ID if changed
-    if let Some(session_id) = &client.session_id {
-        update_client_session_id(url, session_id.clone());
-    }
-
-    Ok((torrents, session_stats))
+    Ok((snapshot.torrents, snapshot.stats))
 }
 
 /// Updates all sidebar widgets with current data
@@ -781,153 +689,5 @@ fn truncate_name(name: &str, max_len: usize) -> String {
         }
 
         format!("{}…", &name[..truncate_at])
-    }
-}
-
-// ===== PENDING QUEUE LOGIC =====
-
-use std::sync::atomic::{AtomicI32, Ordering as AtomicOrdering};
-
-// Track previous active and pending counts to detect new torrents being added
-static PREVIOUS_ACTIVE_COUNT: AtomicI32 = AtomicI32::new(0);
-static PREVIOUS_PENDING_COUNT: AtomicI32 = AtomicI32::new(0);
-
-/// Checks if any pending torrents should be started based on queue system
-/// Each pending torrent has its own target (stored in label: "pending:target:queue_position")
-/// Only the first torrent in queue (queue_position=0) checks its target
-async fn check_and_start_auto_resume(
-    url: &str,
-    torrents: &[TorrentInfo],
-    _session_stats: Option<&crate::transmission::SessionStats>,
-) {
-    // Count CURRENTLY active DOWNLOADING torrents (status 4, NOT pending)
-    let current_active = torrents
-        .iter()
-        .filter(|t| {
-            // Count only downloading torrents (not pending)
-            t.status == 4 && !super::types::has_pending_label(&t.labels)
-        })
-        .count() as i32;
-
-    // Find all pending torrents
-    let mut pending_torrents: Vec<&TorrentInfo> = torrents
-        .iter()
-        .filter(|t| t.status == 0 && super::types::has_pending_label(&t.labels))
-        .collect();
-
-    if pending_torrents.is_empty() {
-        // Reset previous counts ako nema pending torrenta
-        PREVIOUS_ACTIVE_COUNT.store(current_active, AtomicOrdering::SeqCst);
-        PREVIOUS_PENDING_COUNT.store(0, AtomicOrdering::SeqCst);
-        return;
-    }
-
-    // Proveri da li je broj aktivnih PORASTAO (novi torrent dodat)
-    let previous_active = PREVIOUS_ACTIVE_COUNT.load(AtomicOrdering::SeqCst);
-    let previous_pending = PREVIOUS_PENDING_COUNT.load(AtomicOrdering::SeqCst);
-    let current_pending = pending_torrents.len() as i32;
-
-    // Razlikuj: pending→active vs novi torrent dodat
-    // - Pending→Active: pending_count OPADA, active_count RASTE (ne povećavaj target - prirodan prelaz)
-    // - Novi torrent ili RUČNO startovan pending: pending_count OSTAJE ISTI, active_count RASTE (povećaj target)
-    // NAPOMENA: Ručno startovanje pending-a direktno povećava target u Start akciji, ovde samo detektujemo nove torrente
-    if previous_active > 0 && current_active > previous_active {
-        // Proveri da li se pending COUNT smanjio
-        let pending_decreased = current_pending < previous_pending;
-
-        if !pending_decreased {
-            // Pending count nije opao → znači NOVI torrent dodat (ne pending→active)
-            let increase = current_active - previous_active;
-            println!("🆕 Detected {} new active torrent(s) added. Increasing all pending targets by {}", increase, increase);
-
-            // Povećaj target SVIM pending torrentima
-            if let Ok(mut client) = get_transmission_client(url) {
-                for pending_torrent in &pending_torrents {
-                    if let Some(old_target) = super::types::extract_pending_target(&pending_torrent.labels) {
-                        if let Some(queue_pos) = super::types::extract_pending_queue_position(&pending_torrent.labels) {
-                            let new_target = old_target + increase;
-                            let new_label = super::types::create_pending_label(new_target, queue_pos);
-
-                            if let Err(e) = client.set_torrent_labels(pending_torrent.id, vec![new_label]).await {
-                                eprintln!("Failed to update target for pending torrent {}: {}", pending_torrent.id, e);
-                            } else {
-                                println!("   Updated pending torrent {} target: {} → {}", pending_torrent.id, old_target, new_target);
-                            }
-                        }
-                    }
-                }
-
-                // Update session ID if changed
-                if let Some(session_id) = &client.session_id {
-                    update_client_session_id(url, session_id.clone());
-                }
-            }
-        } else {
-            println!("📊 Pending→Active transition detected (active: {} → {}, pending: {} → {})",
-                     previous_active, current_active, previous_pending, current_pending);
-        }
-    }
-
-    // Ažuriraj previous counts
-    PREVIOUS_ACTIVE_COUNT.store(current_active, AtomicOrdering::SeqCst);
-    PREVIOUS_PENDING_COUNT.store(current_pending, AtomicOrdering::SeqCst);
-
-    // Sort by queue_position (first in queue = queue_position 0)
-    pending_torrents.sort_by_key(|t| {
-        super::types::extract_pending_queue_position(&t.labels).unwrap_or(999)
-    });
-
-    // Get FIRST torrent in queue (queue_position = 0)
-    if let Some(first_pending) = pending_torrents.first() {
-        let queue_pos = super::types::extract_pending_queue_position(&first_pending.labels).unwrap_or(-1);
-
-        // Only check if it's truly first in queue
-        if queue_pos == 0 {
-            let target = super::types::extract_pending_target(&first_pending.labels).unwrap_or(-1);
-
-
-
-            // Check if it's time to activate this torrent
-            if current_active <= target {
-                println!("✅ Activating first pending torrent: {} (ID: {}) - target met ({} <= {})",
-                         first_pending.name, first_pending.id, current_active, target);
-
-                // Activate the torrent
-                if let Ok(mut client) = get_transmission_client(url) {
-                    // Remove pending label
-                    if let Err(e) = client.set_torrent_labels(first_pending.id, vec![]).await {
-                        eprintln!("Failed to remove pending label from torrent {}: {}", first_pending.id, e);
-                        return;
-                    }
-
-                    // Start torrent
-                    if let Err(e) = client.set_torrent_action(first_pending.id, "torrent-start").await {
-                        eprintln!("Failed to start pending torrent {}: {}", first_pending.id, e);
-                        return;
-                    }
-
-                    // Decrement queue_position for ALL OTHER pending torrents
-                    for other_pending in pending_torrents.iter().skip(1) {
-                        if let Some(old_target) = super::types::extract_pending_target(&other_pending.labels) {
-                            if let Some(old_queue_pos) = super::types::extract_pending_queue_position(&other_pending.labels) {
-                                let new_queue_pos = old_queue_pos - 1;
-                                let new_label = super::types::create_pending_label(old_target, new_queue_pos);
-
-                                if let Err(e) = client.set_torrent_labels(other_pending.id, vec![new_label]).await {
-                                    eprintln!("Failed to update queue position for torrent {}: {}", other_pending.id, e);
-                                }
-                            }
-                        }
-                    }
-
-                    println!("✅ Pending torrent activated: {} (ID: {})", first_pending.name, first_pending.id);
-
-                    // Update session ID if changed
-                    if let Some(session_id) = &client.session_id {
-                        update_client_session_id(url, session_id.clone());
-                    }
-                }
-            }
-        }
     }
 }
