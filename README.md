@@ -17,7 +17,7 @@ and shows your torrents grouped by what they are doing: downloading, waiting and
   with search, filters and sorting; progress, speeds, peers and ETA at a glance. The progress bar of a
   downloading torrent shows which parts have arrived, and a small label marks errors, verifying,
   fetching metadata and stalled torrents.
-- **Choose files before downloading** — a new torrent waits while you pick its files in a folder tree.
+- **Choose files before downloading** — a new .torrent file waits while you pick its files in a folder tree (magnet links start right away).
 - **Sidebar** with session speeds (and a chart of the last minute) and totals, and the selected torrent's transfer, limits and timeline.
 - **Piece map** of the selected torrent.
 - **Properties** — information, peers (with countries), trackers, files (select, skip, priorities),

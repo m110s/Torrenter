@@ -155,6 +155,7 @@ impl Render for AddForm {
             .child(
                 Checkbox::new("add-choose-files")
                     .label("Choose files before downloading")
+                    .tooltip("A .torrent file is added stopped and you pick its files first; Cancel removes it.\nMagnet links start right away.")
                     .checked(self.choose)
                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                         this.choose = *checked;
@@ -250,11 +251,13 @@ fn submit(view: &WeakEntity<AppView>, form: &Entity<AddForm>, window: &mut Windo
 }
 
 impl AppView {
-    /// Dodaj torrent. Uz „Choose files before downloading“ se dodaje zaustavljen i otvara
-    /// izbor fajlova (`choose_files`); inače odmah počinje preuzimanje.
+    /// Dodaj torrent. Uz „Choose files before downloading“ se .torrent fajl dodaje
+    /// zaustavljen i otvara izbor fajlova (`choose_files`); magnet link i isključena
+    /// opcija → odmah počinje preuzimanje.
     pub fn add_torrent(&mut self, source: AddSource, window: &mut Window, cx: &mut Context<Self>) {
         let choose = torrenter_core::config::AppConfig::load().map(|c| c.choose_files_on_add).unwrap_or(true);
-        if !choose {
+        // Magnet: spisak fajlova stiže tek sa metadata (često minutima) → odmah preuzimanje
+        if !choose || source.is_magnet() {
             self.run_action(
                 "Add torrent",
                 crate::rpc::call(move |mut c| async move {

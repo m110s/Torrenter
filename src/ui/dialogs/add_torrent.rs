@@ -127,7 +127,7 @@ fn build_add_dialog(
     let choose_check = gtk::CheckButton::with_label("Choose files before downloading");
     choose_check.set_active(super::choose_files::choose_files_enabled());
     choose_check.set_tooltip_text(Some(
-        "The torrent is added stopped and you pick its files first; Cancel removes it",
+        "A .torrent file is added stopped and you pick its files first; Cancel removes it.\nMagnet links start right away.",
     ));
     choose_check.connect_toggled(|check| super::choose_files::set_choose_files_enabled(check.is_active()));
     content_box.append(&choose_check);

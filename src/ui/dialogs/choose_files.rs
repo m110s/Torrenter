@@ -42,7 +42,8 @@ pub fn set_choose_files_enabled(enabled: bool) {
 /// Dodaj torrent: odmah (opcija isključena) ili zaustavljen, pa izbor fajlova
 pub fn add_torrent(window: &libadwaita::ApplicationWindow, source: AddSource) {
     let url = crate::config::transmission_url();
-    if !choose_files_enabled() {
+    // Magnet: spisak fajlova stiže tek sa metadata (često minutima) → odmah preuzimanje
+    if !choose_files_enabled() || source.is_magnet() {
         gtk::glib::spawn_future_local(async move {
             crate::run_on_tokio(async move {
                 let mut client = match crate::get_transmission_client(&url) {

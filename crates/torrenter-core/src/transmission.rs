@@ -317,6 +317,15 @@ pub enum AddSource {
     Metainfo(String),
 }
 
+impl AddSource {
+    /// A magnet link: its file list arrives only after the metadata is fetched
+    /// from peers (often minutes), so it is not offered for choosing files and
+    /// starts right away.
+    pub fn is_magnet(&self) -> bool {
+        matches!(self, AddSource::Link(link) if link.trim_start().get(..7).is_some_and(|p| p.eq_ignore_ascii_case("magnet:")))
+    }
+}
+
 pub struct AddedTorrent {
     pub id: i32,
     pub name: String,
@@ -1230,5 +1239,19 @@ impl TransmissionClient {
                 response.result
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod add_source_tests {
+    use super::AddSource;
+
+    #[test]
+    fn only_magnet_links_are_magnet() {
+        assert!(AddSource::Link("magnet:?xt=urn:btih:abc".into()).is_magnet());
+        assert!(AddSource::Link("  MAGNET:?xt=urn:btih:abc".into()).is_magnet());
+        assert!(!AddSource::Link("https://example.org/a.torrent".into()).is_magnet());
+        assert!(!AddSource::Link("mag".into()).is_magnet());
+        assert!(!AddSource::Metainfo("ZDg6YW5ub3VuY2U=".into()).is_magnet());
     }
 }
