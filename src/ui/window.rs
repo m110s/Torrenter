@@ -75,16 +75,13 @@ pub fn build_ui(app: &libadwaita::Application) {
     let sidebar_widgets = Rc::new(RefCell::new(sidebar_widgets));
 
     // Create main area header bar with search, filter AND sort (no add button, no menu)
-    let (header_bar_normal, search_bar, search_entry, sort_revealer, filter_revealer, _sort_content) =
-        create_header_bar(&window, config.clone());
+    let (header_bar_normal, search_bar, search_entry) = create_header_bar(&window, config.clone());
 
     // Create collapsed header bar (kreiran jednom, koristi se po potrebi)
     let header_bar_collapsed = create_collapsed_header_bar(
         &window,
         config.clone(),
         &search_bar,
-        &sort_revealer,
-        &filter_revealer,
         piece_map_sv.clone(),
     );
 
@@ -92,8 +89,6 @@ pub fn build_ui(app: &libadwaita::Application) {
     let main_toolbar_view = libadwaita::ToolbarView::new();
     main_toolbar_view.add_top_bar(&header_bar_normal);
     main_toolbar_view.add_top_bar(&search_bar);
-    main_toolbar_view.add_top_bar(&filter_revealer);
-    main_toolbar_view.add_top_bar(&sort_revealer);
 
     // Banner kad veza sa Transmission-om nije aktivna (daemon pao / ne odgovara)
     let connection_banner = libadwaita::Banner::builder()
@@ -167,8 +162,6 @@ pub fn build_ui(app: &libadwaita::Application) {
     split_view.connect_notify_local(Some("collapsed"), {
         let main_toolbar_view = main_toolbar_view.clone();
         let search_bar = search_bar.clone();
-        let sort_revealer = sort_revealer.clone();
-        let filter_revealer = filter_revealer.clone();
         let header_bar_normal = header_bar_normal.clone();
         let header_bar_collapsed = header_bar_collapsed.clone();
         let connection_banner = connection_banner.clone();
@@ -181,29 +174,21 @@ pub fn build_ui(app: &libadwaita::Application) {
                 // Remove normal header, add collapsed header
                 main_toolbar_view.remove(&header_bar_normal);
                 main_toolbar_view.remove(&search_bar);
-                main_toolbar_view.remove(&filter_revealer);
-                main_toolbar_view.remove(&sort_revealer);
                 main_toolbar_view.remove(&connection_banner);
 
                 // Add collapsed header (already created at startup)
                 main_toolbar_view.add_top_bar(&header_bar_collapsed);
                 main_toolbar_view.add_top_bar(&search_bar);
-                main_toolbar_view.add_top_bar(&filter_revealer);
-                main_toolbar_view.add_top_bar(&sort_revealer);
                 main_toolbar_view.add_top_bar(&connection_banner);
             } else {
                 // Remove collapsed header, add normal header
                 main_toolbar_view.remove(&header_bar_collapsed);
                 main_toolbar_view.remove(&search_bar);
-                main_toolbar_view.remove(&filter_revealer);
-                main_toolbar_view.remove(&sort_revealer);
                 main_toolbar_view.remove(&connection_banner);
 
                 // Add normal header
                 main_toolbar_view.add_top_bar(&header_bar_normal);
                 main_toolbar_view.add_top_bar(&search_bar);
-                main_toolbar_view.add_top_bar(&filter_revealer);
-                main_toolbar_view.add_top_bar(&sort_revealer);
                 main_toolbar_view.add_top_bar(&connection_banner);
             }
         }

@@ -1,4 +1,4 @@
-// styles.rs - KOMPLETAN FAJL SA .sort-panel STILOM
+// styles.rs - GTK CSS
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -235,7 +235,8 @@ progressbar.osd progress {
 
 /* Header indikator (filter/search) — aktivan kada je filter uključen ili
    search polje popunjeno: ikona u accent boji da se istakne */
-.header-indicator-active {
+.header-indicator-active,
+menubutton.header-indicator-active > button {
     color: @accent_color;
     font-weight: bold;
 }
@@ -397,46 +398,29 @@ stackswitcher button image {
     font-weight: bold;
 }
 
-/* Filter: izgled AdwToggleGroup-a, ali sa više izbora (ToggleButton-i) */
-.multi-toggle-group {
-    background: alpha(currentColor, 0.1);
-    border-radius: 9px;
-    padding: 3px;
+/* Meni filtera: polja za štikliranje kao redovi menija (ostaje otvoren dok se ne
+   klikne van njega) */
+.filter-popover > contents {
+    padding: 6px;
+    min-width: 180px;
 }
 
-.multi-toggle-group > button {
-    background: none;
-    box-shadow: none;
+.filter-popover checkbutton {
+    padding: 6px 10px;
     border-radius: 6px;
-    font-weight: bold;
-    /* iste visine kao AdwToggleGroup u sort panelu: 34px - 2 × 3px padding grupe */
-    min-height: 28px;
-    padding: 0 8px;
-    border: none;
-    transition: background 200ms ease, box-shadow 200ms ease;
 }
 
-.multi-toggle-group > button:hover {
+.filter-popover checkbutton:hover {
     background-color: alpha(currentColor, 0.07);
 }
 
-.multi-toggle-group > button:active {
-    background-color: alpha(currentColor, 0.16);
+.filter-popover separator {
+    margin: 6px 0;
 }
 
-.multi-toggle-group > button:checked {
-    background-color: var(--active-toggle-bg-color);
-    color: var(--active-toggle-fg-color);
-    box-shadow: 0 1px 3px 1px rgba(0, 0, 6, 0.07), 0 2px 6px 2px rgba(0, 0, 6, 0.03);
-}
-
-.multi-toggle-group > separator {
-    margin: 3px 1px;
-    transition: opacity 200ms ease;
-}
-
-.multi-toggle-group > separator.sep-hidden {
-    opacity: 0;
+.filter-popover button {
+    padding: 6px 10px;
+    font-weight: normal;
 }
 
 /* Sidebar: dva ActionRow-a jedan pored drugog, svaki u sopstvenom ListBox-u
@@ -482,14 +466,6 @@ listview.peer-list > row {
 
 listview.peer-list > row:last-child {
     border-bottom: none;
-}
-
-/* Sort panel stilovi - NOVO */
-.sort-panel {
-    background-color: @card_bg_color;
-    border: 1px solid alpha(currentColor, 0.1);
-    border-radius: 12px;
-    box-shadow: 0 2px 8px alpha(black, 0.1);
 }
 
 /* Selektovani torrent - vizuelna indikacija */
