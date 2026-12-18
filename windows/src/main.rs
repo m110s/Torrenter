@@ -14,6 +14,7 @@ mod add;
 mod fluent;
 mod icons;
 mod list;
+mod preferences;
 mod properties;
 mod remove;
 mod rpc;
@@ -43,7 +44,7 @@ use widgets::{Tip as _, menu_item};
 
 actions!(
     torrenter,
-    [AddFile, AddMagnet, Reconnect, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData, OpenProperties]
+    [AddFile, AddMagnet, Reconnect, Preferences, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData, OpenProperties]
 );
 
 /// Adwaita HeaderBar
@@ -510,6 +511,13 @@ impl AppView {
         properties::open(self.refresh_tx.clone(), t, tab, base, self.app_start, window, cx);
     }
 
+    fn open_preferences(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        preferences::open(cx.entity().downgrade(), window, cx);
+    }
+
     pub fn ask_remove(&mut self, id: i32, with_data: bool, window: &mut Window, cx: &mut Context<Self>) {
         if window.has_active_dialog(cx) {
             return;
@@ -519,7 +527,7 @@ impl AppView {
 
     // ── Tema ────────────────────────────────────────────────────────────────
 
-    fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dark = wants_dark(window.appearance());
         if dark != self.dark {
             self.dark = dark;
@@ -656,6 +664,7 @@ impl AppView {
                     .separator()
                     .item(menu_item("Reconnect").action(Box::new(Reconnect)))
                     .separator()
+                    .item(menu_item("Preferences").action(Box::new(Preferences)))
                     .item(menu_item("Keyboard Shortcuts").action(Box::new(ShowShortcuts)))
                     .item(menu_item("About Torrenter").action(Box::new(About)))
                     .separator()
@@ -676,6 +685,7 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &AddFile, window, cx| this.open_add(true, window, cx)))
             .on_action(cx.listener(|this, _: &AddMagnet, window, cx| this.open_add(false, window, cx)))
             .on_action(cx.listener(|this, _: &Reconnect, window, cx| this.reconnect(window, cx)))
+            .on_action(cx.listener(|this, _: &Preferences, window, cx| this.open_preferences(window, cx)))
             .on_action(cx.listener(|_, _: &ShowShortcuts, window, cx| shortcuts::open(window, cx)))
             .on_action(cx.listener(|_, _: &About, window, cx| about::open(window, cx)))
             .on_action(cx.listener(|_, _: &Quit, window, cx| quit(window, cx)))
@@ -824,6 +834,7 @@ fn main() {
         cx.bind_keys([
             KeyBinding::new("ctrl-o", AddFile, None),
             KeyBinding::new("ctrl-u", AddMagnet, None),
+            KeyBinding::new("ctrl-,", Preferences, None),
             KeyBinding::new("ctrl-?", ShowShortcuts, None),
             KeyBinding::new("ctrl-q", Quit, None),
             KeyBinding::new("ctrl-f", ToggleSearch, None),

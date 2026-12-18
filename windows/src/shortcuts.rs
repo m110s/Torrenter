@@ -22,6 +22,7 @@ const SECTIONS: &[(&str, &[(&str, Keys)])] = &[
             ("Add Torrent File", Keys::Strokes(&["ctrl-o"])),
             ("Add Magnet Link", Keys::Strokes(&["ctrl-u"])),
             ("Search", Keys::Strokes(&["ctrl-f"])),
+            ("Preferences", Keys::Strokes(&["ctrl-,"])),
             ("Keyboard Shortcuts", Keys::Strokes(&["ctrl-?"])),
             ("Quit", Keys::Strokes(&["ctrl-q"])),
         ],
