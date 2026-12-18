@@ -695,7 +695,7 @@ impl AppView {
         let Some(tray) = &self.tray else { return };
         let (down, up) = self.torrents.iter().fold((0, 0), |(d, u), t| (d + t.rate_download, u + t.rate_upload));
         tray.update(
-            &format!("Torrenter\n↓ {} · ↑ {}", torrenter_core::format_speed(down), torrenter_core::format_speed(up)),
+            &format!("Torrenter WinUI\n↓ {} · ↑ {}", torrenter_core::format_speed(down), torrenter_core::format_speed(up)),
             self.alt.map(|a| a.enabled),
         );
     }
@@ -767,7 +767,7 @@ impl AppView {
                     .border_r_1()
                     .border_color(f.stroke)
                     .relative()
-                    .child(div().text_base().font_weight(FontWeight::BOLD).text_color(f.text2).child("Torrenter"))
+                    .child(div().text_base().font_weight(FontWeight::BOLD).text_color(f.text2).child("Torrenter WinUI"))
                     .child(
                         div()
                             .absolute()
@@ -1074,7 +1074,7 @@ fn main() {
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
         // Windows AppUserModelID — potreban za toast obaveštenja („Download Completed“)
-        cx.set_app_identity("io.github.m110s.Torrenter", "Torrenter");
+        cx.set_app_identity("io.github.m110s.Torrenter.WinUI", "Torrenter WinUI");
         // Klik na obaveštenje: prikaži prozor (i kad je sakriven u tray-u)
         cx.on_system_notification_response(|_, cx| {
             for handle in cx.windows() {

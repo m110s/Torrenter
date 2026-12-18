@@ -130,7 +130,7 @@ mod imp {
             GetSystemMetrics(SM_CYSMICON),
             0,
         ) as HICON;
-        copy_into(&mut nid.szTip, "Torrenter");
+        copy_into(&mut nid.szTip, "Torrenter WinUI");
         Shell_NotifyIconW(NIM_ADD, &mut nid);
     }
 

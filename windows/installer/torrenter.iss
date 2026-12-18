@@ -18,14 +18,16 @@
 #endif
 
 [Setup]
-AppId={{5B0D3C61-7E2A-4F49-9C1E-2B8A6D4E7F13}
-AppName=Torrenter
+; Probna varijanta „Torrenter WinUI“ (grana windows-winui): sopstveni AppId i folder,
+; instalira se pored obične verzije; bez asocijacija (magnet / .torrent ostaju običnoj)
+AppId={{6ABEAF55-3901-4333-AC3D-0D90504FCC3D}
+AppName=Torrenter WinUI
 AppVersion={#AppVersion}
-AppVerName=Torrenter {#AppVersion}
+AppVerName=Torrenter WinUI {#AppVersion}
 VersionInfoVersion={#AppVersion}
 AppPublisherURL=https://github.com/m110s/Torrenter
 AppSupportURL=https://github.com/m110s/Torrenter/issues
-DefaultDirName={autopf}\Torrenter
+DefaultDirName={autopf}\Torrenter WinUI
 DisableProgramGroupPage=yes
 ; Bez administratora (LocalAppData\Programs); dijalog nudi i instalaciju za sve korisnike
 PrivilegesRequired=lowest
@@ -36,9 +38,9 @@ MinVersion=10.0
 WizardStyle=modern
 SetupIconFile=..\assets\torrenter.ico
 UninstallDisplayIcon={app}\torrenter.exe
-UninstallDisplayName=Torrenter
+UninstallDisplayName=Torrenter WinUI
 OutputDir={#OutputDir}
-OutputBaseFilename=Torrenter-{#BuildTag}-setup
+OutputBaseFilename=Torrenter-WinUI-{#BuildTag}-setup
 Compression=lzma2/ultra64
 SolidCompression=yes
 ; ISCC je 32-bitni: ultra64 u njegovom procesu javi "Out of memory" — kompresija u
@@ -46,30 +48,16 @@ SolidCompression=yes
 LZMAUseSeparateProcess=yes
 ; Ažuriranje dok aplikacija / njen daemon rade: Restart Manager ih zatvori
 CloseApplications=yes
-ChangesAssociations=yes
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "associate"; Description: "Open magnet links and .torrent files with Torrenter"; GroupDescription: "File associations:"
 
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\Torrenter"; Filename: "{app}\torrenter.exe"
-Name: "{autodesktop}\Torrenter"; Filename: "{app}\torrenter.exe"; Tasks: desktopicon
-
-; Linux: MimeType x-scheme-handler/magnet + application/x-bittorrent u .desktop fajlu
-[Registry]
-Root: HKA; Subkey: "Software\Classes\magnet"; ValueType: string; ValueName: ""; ValueData: "URL:Magnet Link"; Flags: uninsdeletekey; Tasks: associate
-Root: HKA; Subkey: "Software\Classes\magnet"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Tasks: associate
-Root: HKA; Subkey: "Software\Classes\magnet\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\torrenter.exe,0"; Tasks: associate
-Root: HKA; Subkey: "Software\Classes\magnet\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\torrenter.exe"" ""%1"""; Tasks: associate
-Root: HKA; Subkey: "Software\Classes\Torrenter.torrent"; ValueType: string; ValueName: ""; ValueData: "Torrent file"; Flags: uninsdeletekey; Tasks: associate
-Root: HKA; Subkey: "Software\Classes\Torrenter.torrent\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\torrenter.exe,0"; Tasks: associate
-Root: HKA; Subkey: "Software\Classes\Torrenter.torrent\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\torrenter.exe"" ""%1"""; Tasks: associate
-Root: HKA; Subkey: "Software\Classes\.torrent"; ValueType: string; ValueName: ""; ValueData: "Torrenter.torrent"; Flags: uninsdeletevalue; Tasks: associate
-Root: HKA; Subkey: "Software\Classes\.torrent\OpenWithProgids"; ValueType: string; ValueName: "Torrenter.torrent"; ValueData: ""; Flags: uninsdeletevalue; Tasks: associate
+Name: "{autoprograms}\Torrenter WinUI"; Filename: "{app}\torrenter.exe"
+Name: "{autodesktop}\Torrenter WinUI"; Filename: "{app}\torrenter.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\torrenter.exe"; Description: "{cm:LaunchProgram,Torrenter}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\torrenter.exe"; Description: "{cm:LaunchProgram,Torrenter WinUI}"; Flags: nowait postinstall skipifsilent

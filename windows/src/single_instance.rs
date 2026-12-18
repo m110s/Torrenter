@@ -101,7 +101,7 @@ mod imp {
     fn pipe_name() -> String {
         let user = std::env::var("USERNAME").unwrap_or_default();
         let user: String = user.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-        format!(r"\\.\pipe\io.github.m110s.Torrenter.{}", user)
+        format!(r"\\.\pipe\io.github.m110s.Torrenter.WinUI.{}", user)
     }
 
     fn create(name: &[u16], first: bool) -> Result<std::fs::File, u32> {

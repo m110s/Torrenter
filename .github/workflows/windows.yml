@@ -6,7 +6,7 @@ name: Windows build
 on:
   workflow_call:
   push:
-    branches: [master, windows-gui]
+    branches: [master, windows-gui, windows-winui]
     paths:
       - "windows/**"
       - "crates/**"
@@ -149,13 +149,13 @@ jobs:
 
       - uses: actions/upload-artifact@v5
         with:
-          name: Torrenter-${{ env.BUILD_TAG }}-setup
+          name: Torrenter-WinUI-${{ env.BUILD_TAG }}-setup
           path: ${{ runner.temp }}/dist/*.exe
           compression-level: 0
 
       - uses: actions/upload-artifact@v5
         with:
-          name: Torrenter-${{ env.BUILD_TAG }}-portable
+          name: Torrenter-WinUI-${{ env.BUILD_TAG }}-portable
           path: ${{ runner.temp }}/stage
 
   core-tests:
