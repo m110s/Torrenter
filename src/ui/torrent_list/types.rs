@@ -35,6 +35,11 @@ pub fn set_properties_open(open: bool) {
 pub static CONTEXT_MENU_OPEN: std::sync::LazyLock<Arc<Mutex<bool>>> =
     std::sync::LazyLock::new(|| Arc::new(Mutex::new(false)));
 
+/// Traka napretka kao mapa delova: id torrenta u preuzimanju → udeo preuzetih delova po
+/// odseku (`torrenter_core::live::fetch_piece_bars`, puni se pri svakom osvežavanju)
+pub static PIECE_BARS: std::sync::LazyLock<Mutex<HashMap<i32, Vec<f32>>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
 // Cache of TorrentInfo by ID — updated on every refresh, used for Enter key (properties)
 pub static TORRENT_INFO_CACHE: std::sync::LazyLock<Arc<Mutex<HashMap<i32, crate::transmission::TorrentInfo>>>> =
     std::sync::LazyLock::new(|| Arc::new(Mutex::new(HashMap::new())));

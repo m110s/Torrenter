@@ -126,6 +126,19 @@ progressbar.osd progress {
     100% { opacity: 1.0; }
 }
 
+/* Oznaka stanja posle imena torrenta (Error / Verifying / Fetching metadata / Stalled) */
+.status-badge {
+    font-size: 0.8em;
+    font-weight: normal;
+    padding: 0 7px;
+    border-radius: 999px;
+    border: 1px solid alpha(currentColor, 0.35);
+    background-color: alpha(currentColor, 0.1);
+}
+.status-badge.badge-error { color: @error_color; }
+.status-badge.badge-accent { color: @accent_color; }
+.status-badge.badge-dim { color: alpha(@window_fg_color, 0.65); }
+
 /* Torrent container stilovi */
 .torrent-container {
     margin-left: 24px;

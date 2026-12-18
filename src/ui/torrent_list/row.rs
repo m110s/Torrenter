@@ -28,8 +28,11 @@ pub struct TorrentRow {
     group: gtk::Box,
     status_icon: gtk::Image,
     title_label: gtk::Label,
+    badge: gtk::Label,
     subtitle_label: gtk::Label,
     progress_bar: gtk::ProgressBar,
+    piece_bar: gtk::DrawingArea,
+    piece_cells: Rc<RefCell<Vec<f32>>>,
     action_button: gtk::Button,
     limit_icon: gtk::Button,
     current: Current,
@@ -37,6 +40,7 @@ pub struct TorrentRow {
 
 const STATUS_ICON_CLASSES: [&str; 3] = ["status-icon", "status-icon-download", "status-icon-upload"];
 const PROGRESS_CLASSES: [&str; 4] = ["downloading", "seeding", "queued", "paused"];
+const BADGE_CLASSES: [&str; 3] = ["badge-error", "badge-accent", "badge-dim"];
 
 impl TorrentRow {
     /// `item` je ListItem koji drži red (za proveru "već selektovan" pri single-click modu)
@@ -129,7 +133,14 @@ impl TorrentRow {
         subtitle_label.add_css_class("subtitle");
         subtitle_label.add_css_class("numeric");
 
-        text_box.append(&title_label);
+        // Oznaka stanja posle imena (Error / Verifying / Fetching metadata / Stalled)
+        let badge = gtk::Label::builder().valign(gtk::Align::Center).visible(false).build();
+        badge.add_css_class("status-badge");
+        let title_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        title_box.append(&title_label);
+        title_box.append(&badge);
+
+        text_box.append(&title_box);
         text_box.append(&subtitle_label);
         row.append(&text_box);
 
@@ -247,8 +258,26 @@ impl TorrentRow {
         progress_bar.set_margin_top(0);
         progress_bar.add_css_class("osd");
 
+        // Torrent koji se preuzima: traka je mapa delova — svaki odsek je to jači što je
+        // više njegovih delova stiglo (ideja iz rustyfiles); iste mere kao traka napretka
+        let piece_cells: Rc<RefCell<Vec<f32>>> = Rc::default();
+        let piece_bar = gtk::DrawingArea::builder()
+            .content_height(4)
+            .margin_start(8)
+            .margin_end(8)
+            .margin_top(2)
+            .margin_bottom(4)
+            .visible(false)
+            .build();
+        piece_bar.add_css_class("accent");
+        let cells_draw = piece_cells.clone();
+        piece_bar.set_draw_func(move |area, cr, width, height| {
+            draw_piece_bar(area, cr, width as f64, height as f64, &cells_draw.borrow());
+        });
+
         group.append(&row);
         group.append(&progress_bar);
+        group.append(&piece_bar);
 
         Rc::new(Self {
             root,
@@ -256,8 +285,11 @@ impl TorrentRow {
             group,
             status_icon,
             title_label,
+            badge,
             subtitle_label,
             progress_bar,
+            piece_bar,
+            piece_cells,
             action_button,
             limit_icon,
             current,
@@ -315,6 +347,24 @@ impl TorrentRow {
         }
         self.subtitle_label.set_label(&super::row_text::subtitle_markup(torrent));
 
+        match torrenter_core::live::StatusBadge::of(torrent) {
+            Some(badge) => {
+                use torrenter_core::live::StatusBadge;
+                self.badge.set_label(badge.label());
+                let variant = match badge {
+                    StatusBadge::Error(_) => "badge-error",
+                    StatusBadge::Metadata(_) => "badge-accent",
+                    StatusBadge::Verifying | StatusBadge::Stalled => "badge-dim",
+                };
+                set_one_class(&self.badge, &BADGE_CLASSES, Some(variant));
+                if !menu_open {
+                    self.badge.set_tooltip_text(Some(&badge.tooltip()));
+                }
+                self.badge.set_visible(true);
+            }
+            None => self.badge.set_visible(false),
+        }
+
         // Veliki tooltip samo za red ispod miša (ostali ga dobiju pri ulasku mišem)
         let hovered = self.group.state_flags().contains(gtk::StateFlags::PRELIGHT);
         if !menu_open && hovered {
@@ -334,6 +384,31 @@ impl TorrentRow {
             _ => None,
         };
         set_one_class(&self.progress_bar, &PROGRESS_CLASSES, progress_class);
+
+        // Mapa delova umesto obične trake dok se torrent preuzima
+        let cells = (torrent.status == 4)
+            .then(|| PIECE_BARS.lock().ok().and_then(|bars| bars.get(&torrent.id).cloned()))
+            .flatten();
+        match cells {
+            Some(cells) => {
+                if *self.piece_cells.borrow() != cells {
+                    *self.piece_cells.borrow_mut() = cells;
+                    self.piece_bar.queue_draw();
+                }
+                if !menu_open {
+                    self.piece_bar.set_tooltip_text(Some(&format!(
+                        "{}\nEach stretch of the bar is part of the torrent; brighter = more of it has arrived",
+                        progress_tooltip(torrent)
+                    )));
+                }
+                self.piece_bar.set_visible(true);
+                self.progress_bar.set_visible(false);
+            }
+            None => {
+                self.piece_bar.set_visible(false);
+                self.progress_bar.set_visible(true);
+            }
+        }
 
         // Start / Stop
         let (icon, tooltip) = match torrent.status {
@@ -361,6 +436,43 @@ impl TorrentRow {
         }
 
         *self.current.borrow_mut() = Some(torrent.clone());
+    }
+}
+
+/// Traka mape delova: podloga kao trough trake napretka, pa odseci u akcentnoj boji
+/// (pun odsek = 0,7 kao `progressbar.downloading`)
+fn draw_piece_bar(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, width: f64, height: f64, cells: &[f32]) {
+    let color = area.color();
+    let (r, g, b) = (color.red() as f64, color.green() as f64, color.blue() as f64);
+    // Zaobljeni krajevi kao kod trake napretka
+    let radius = height / 2.0;
+    cr.new_sub_path();
+    cr.arc(width - radius, radius, radius, -std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
+    cr.arc(radius, radius, radius, std::f64::consts::FRAC_PI_2, 3.0 * std::f64::consts::FRAC_PI_2);
+    cr.close_path();
+    cr.clip();
+    cr.set_source_rgba(r, g, b, 0.15);
+    cr.paint().ok();
+    if cells.is_empty() {
+        return;
+    }
+    // Susedni odseci iste jačine = jedan pravougaonik, ivice na celim pikselima
+    // (preklapanje providnih odseka pravi tamnije šavove)
+    let step = width / cells.len() as f64;
+    let mut i = 0;
+    while i < cells.len() {
+        let v = cells[i];
+        let mut j = i + 1;
+        while j < cells.len() && cells[j] == v {
+            j += 1;
+        }
+        if v > 0.0 {
+            let (x0, x1) = ((i as f64 * step).round(), (j as f64 * step).round());
+            cr.set_source_rgba(r, g, b, 0.15 + 0.55 * v as f64);
+            cr.rectangle(x0, 0.0, x1 - x0, height);
+            let _ = cr.fill();
+        }
+        i = j;
     }
 }
 
