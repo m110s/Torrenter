@@ -49,7 +49,7 @@ fn set_search_indicator_active(active: bool) {
 }
 
 pub fn create_header_bar(
-    window: &libadwaita::ApplicationWindow,
+    _window: &libadwaita::ApplicationWindow,
     config: Rc<RefCell<AppConfig>>,
 ) -> (libadwaita::HeaderBar, gtk::SearchBar, gtk::SearchEntry) {
     // Header Bar (main area - only search, filter and sort, no add button or menu)
@@ -57,11 +57,8 @@ pub fn create_header_bar(
     // Centralni naslov prazan — NavigationPage ima title samo da GTK ne upozorava
     header_bar.set_show_title(false);
 
-    // win.sort-by / win.sort-direction — dele ih meniji oba header-a
-    install_sort_actions(window, config);
-
     // pack_end: Sort najdesnije, pa Filter, pa Search
-    header_bar.pack_end(&sort_menu_button());
+    header_bar.pack_end(&sort_menu_button(config));
     header_bar.pack_end(&filter_menu_button());
 
     // Search toggle button - pack third (biće najlevlje)
@@ -170,7 +167,7 @@ pub fn create_collapsed_header_bar(
     header_bar.pack_end(&menu_button);
 
     // Sort i Filter (pack_end #2 i #3)
-    header_bar.pack_end(&sort_menu_button());
+    header_bar.pack_end(&sort_menu_button(config.clone()));
     header_bar.pack_end(&filter_menu_button());
 
     // Search toggle button (pack_end #4 - najlevlje)
@@ -212,148 +209,182 @@ const SORT_CRITERIA: [(&str, &str); 6] = [
 /// Statusi u filteru (više izbora; nijedan = svi). Queued obuhvata i 5 i Pending.
 const FILTER_STATUSES: [(&str, u8); 4] = [("Downloading", 4), ("Queued", 3), ("Seeding", 6), ("Stopped", 0)];
 
-/// `win.sort-by` i `win.sort-direction`: stateful akcije sa string parametrom
-/// (radio stavke u meniju) → config + odmah preslaži listu
-fn install_sort_actions(window: &libadwaita::ApplicationWindow, config: Rc<RefCell<AppConfig>>) {
-    let (criteria, direction) = {
-        let c = config.borrow();
-        (c.sort_criteria.clone(), c.sort_direction.clone())
-    };
-    for (name, current, is_criteria) in [("sort-by", criteria, true), ("sort-direction", direction, false)] {
-        let action = gtk::gio::SimpleAction::new_stateful(
-            name,
-            Some(gtk::glib::VariantTy::STRING),
-            &current.to_variant(),
-        );
-        let config = config.clone();
-        action.connect_change_state(move |action, value| {
-            let Some(value) = value.and_then(|v| v.get::<String>()) else { return };
-            action.set_state(&value.to_variant());
-            {
-                let mut c = config.borrow_mut();
-                let field = if is_criteria { &mut c.sort_criteria } else { &mut c.sort_direction };
-                if *field == value {
-                    return;
-                }
-                *field = value.clone();
-            }
-            println!("🔄 Sort {} → {}", if is_criteria { "criteria" } else { "direction" }, value);
-            if let Err(e) = config.borrow().save() {
-                println!("❌ Failed to save config: {}", e);
-            }
-            // Odmah preslaži listu iz poslednjih podataka (bez čekanja na sledeći fetch)
-            crate::ui::torrent_list::apply_view_change();
-        });
-        window.add_action(&action);
+/// Red menija sa kvačicom bez okvira levo (kao meni u Windows 11 Explorer-u);
+/// kad nije izabran, kvačica je providna da se natpisi poravnaju
+struct CheckRow {
+    button: gtk::Button,
+    check: gtk::Image,
+}
+
+impl CheckRow {
+    fn new(label: &str) -> Self {
+        let check = gtk::Image::from_icon_name("object-select-symbolic");
+        let text = gtk::Label::builder().label(label).xalign(0.0).hexpand(true).build();
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        content.append(&check);
+        content.append(&text);
+        let button = gtk::Button::builder().child(&content).build();
+        button.add_css_class("flat");
+        button.add_css_class("check-row");
+        Self { button, check }
+    }
+
+    fn set_checked(&self, on: bool) {
+        self.check.set_opacity(if on { 1.0 } else { 0.0 });
     }
 }
 
-/// Dugme ↑↓ ▾ sa menijem: kriterijum (jedan izbor), pa smer
-fn sort_menu_button() -> gtk::MenuButton {
-    let radio_section = |action: &str, items: &[(&str, &str)]| {
-        let section = gtk::gio::Menu::new();
-        for (name, label) in items {
-            let item = gtk::gio::MenuItem::new(Some(label), None);
-            item.set_action_and_target_value(Some(action), Some(&name.to_variant()));
-            section.append_item(&item);
+/// Popover koji izgleda kao meni: redovi sa kvačicom (klasa .check-menu)
+fn check_menu_popover() -> (gtk::Popover, gtk::Box) {
+    let popover = gtk::Popover::new();
+    popover.add_css_class("check-menu");
+    popover.set_has_arrow(false);
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    popover.set_child(Some(&content));
+    (popover, content)
+}
+
+/// Dugme ↑↓ sa menijem: kriterijum (jedan izbor), pa smer; kvačica na izabranom.
+/// Izbor se upisuje u config i lista se odmah preslaže; meni se zatvara.
+/// Stanje se čita iz config-a pri otvaranju (oba header-a imaju svoje dugme).
+fn sort_menu_button(config: Rc<RefCell<AppConfig>>) -> gtk::MenuButton {
+    let (popover, content) = check_menu_popover();
+    let directions = [("asc", "Ascending"), ("desc", "Descending")];
+    let criteria_rows: Vec<(CheckRow, &'static str)> =
+        SORT_CRITERIA.iter().map(|(name, label)| (CheckRow::new(label), *name)).collect();
+    let direction_rows: Vec<(CheckRow, &'static str)> =
+        directions.iter().map(|(name, label)| (CheckRow::new(label), *name)).collect();
+    for (row, _) in &criteria_rows {
+        content.append(&row.button);
+    }
+    content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    for (row, _) in &direction_rows {
+        content.append(&row.button);
+    }
+
+    let criteria_rows = Rc::new(criteria_rows);
+    let direction_rows = Rc::new(direction_rows);
+    let sync = {
+        let config = config.clone();
+        let criteria_rows = criteria_rows.clone();
+        let direction_rows = direction_rows.clone();
+        move || {
+            let c = config.borrow();
+            for (row, name) in criteria_rows.iter() {
+                row.set_checked(c.sort_criteria == *name);
+            }
+            for (row, name) in direction_rows.iter() {
+                row.set_checked(c.sort_direction == *name);
+            }
         }
-        section
     };
-    let menu = gtk::gio::Menu::new();
-    menu.append_section(None, &radio_section("win.sort-by", &SORT_CRITERIA));
-    menu.append_section(
-        None,
-        &radio_section("win.sort-direction", &[("asc", "Ascending"), ("desc", "Descending")]),
-    );
+    sync();
+    let sync = Rc::new(sync);
+    popover.connect_show({
+        let sync = sync.clone();
+        move |_| sync()
+    });
+
+    for (rows, is_criteria) in [(criteria_rows.clone(), true), (direction_rows.clone(), false)] {
+        for (row, name) in rows.iter() {
+            let config = config.clone();
+            let popover = popover.clone();
+            let name = *name;
+            row.button.connect_clicked(move |_| {
+                popover.popdown();
+                {
+                    let mut c = config.borrow_mut();
+                    let field = if is_criteria { &mut c.sort_criteria } else { &mut c.sort_direction };
+                    if *field == name {
+                        return;
+                    }
+                    *field = name.to_string();
+                }
+                println!("🔄 Sort {} → {}", if is_criteria { "criteria" } else { "direction" }, name);
+                if let Err(e) = config.borrow().save() {
+                    println!("❌ Failed to save config: {}", e);
+                }
+                // Odmah preslaži listu iz poslednjih podataka (bez čekanja na sledeći fetch)
+                crate::ui::torrent_list::apply_view_change();
+            });
+        }
+    }
 
     gtk::MenuButton::builder()
         .icon_name("torrenter-sort-symbolic")
-        .always_show_arrow(true)
-        .menu_model(&menu)
+        .popover(&popover)
         .tooltip_text("Sort torrents")
         .build()
 }
 
-/// Dugme sa menijem filtera: polja za štikliranje (više statusa odjednom) koja
-/// ostaju otvorena dok se ne klikne van menija, i „Show All“ na dnu.
+/// Dugme sa menijem filtera: kvačica po statusu (više statusa odjednom); meni
+/// ostaje otvoren dok se ne klikne van njega, „Show All“ skida sve kvačice i zatvara ga.
 /// Stanje je u FILTER_STATE, pa oba header-a prikazuju isto (čita se pri otvaranju).
 fn filter_menu_button() -> gtk::MenuButton {
-    let popover = gtk::Popover::new();
-    popover.add_css_class("filter-popover");
-    popover.set_has_arrow(false);
-
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    let checks: Vec<(gtk::CheckButton, u8)> = FILTER_STATUSES
+    let (popover, content) = check_menu_popover();
+    let rows: Vec<(CheckRow, u8)> = FILTER_STATUSES
         .iter()
         .map(|(label, code)| {
-            let check = gtk::CheckButton::with_label(label);
-            content.append(&check);
-            (check, *code)
+            let row = CheckRow::new(label);
+            content.append(&row.button);
+            (row, *code)
         })
         .collect();
     content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    let show_all = gtk::Button::builder().label("Show All").build();
-    show_all.add_css_class("flat");
-    if let Some(label) = show_all.child().and_downcast::<gtk::Label>() {
-        label.set_xalign(0.0);
-    }
-    content.append(&show_all);
-    popover.set_child(Some(&content));
+    let show_all = CheckRow::new("Show All");
+    show_all.set_checked(false);
+    content.append(&show_all.button);
+    let rows = Rc::new(rows);
 
-    let updating = Rc::new(std::cell::Cell::new(false));
-    let apply = {
-        let checks = checks.clone();
-        let show_all = show_all.clone();
+    // Kvačice i „Show All“ iz FILTER_STATE
+    let sync = {
+        let rows = rows.clone();
+        let show_all = show_all.button.clone();
         move || {
-            let new_filter: std::collections::HashSet<u8> =
-                checks.iter().filter(|(c, _)| c.is_active()).map(|(_, code)| *code).collect();
-            show_all.set_sensitive(!new_filter.is_empty());
-            // Ikona filtera u accent boji dok je filter aktivan
-            set_filter_indicator_active(!new_filter.is_empty());
-            crate::ui::torrent_list::set_filter_state(new_filter);
-            // Odmah preslaži listu iz poslednjih podataka (bez čekanja na sledeći fetch)
-            crate::ui::torrent_list::apply_view_change();
-        }
-    };
-    let apply = Rc::new(apply);
-
-    // Pri otvaranju: stanje iz FILTER_STATE (drugi header ga je možda promenio)
-    popover.connect_show({
-        let checks = checks.clone();
-        let show_all = show_all.clone();
-        let updating = updating.clone();
-        move |_| {
             let current = crate::ui::torrent_list::types::FILTER_STATE
                 .lock()
                 .map(|f| f.clone())
                 .unwrap_or_default();
-            updating.set(true);
-            for (check, code) in &checks {
-                check.set_active(current.contains(code));
+            for (row, code) in rows.iter() {
+                row.set_checked(current.contains(code));
             }
-            updating.set(false);
             show_all.set_sensitive(!current.is_empty());
+            current
+        }
+    };
+    let sync = Rc::new(sync);
+    popover.connect_show({
+        let sync = sync.clone();
+        move |_| {
+            sync();
         }
     });
-    for (check, _) in &checks {
-        let updating = updating.clone();
-        let apply = apply.clone();
-        check.connect_toggled(move |_| {
-            if !updating.get() {
-                apply();
+
+    let apply = |new_filter: std::collections::HashSet<u8>| {
+        // Ikona filtera u accent boji dok je filter aktivan
+        set_filter_indicator_active(!new_filter.is_empty());
+        crate::ui::torrent_list::set_filter_state(new_filter);
+        // Odmah preslaži listu iz poslednjih podataka (bez čekanja na sledeći fetch)
+        crate::ui::torrent_list::apply_view_change();
+    };
+
+    for (row, code) in rows.iter() {
+        let sync = sync.clone();
+        let code = *code;
+        row.button.connect_clicked(move |_| {
+            let mut filter = sync();
+            if !filter.remove(&code) {
+                filter.insert(code);
             }
+            apply(filter);
+            sync();
         });
     }
-    show_all.connect_clicked({
-        let checks = checks.clone();
+    show_all.button.connect_clicked({
         let popover = popover.clone();
         move |_| {
-            updating.set(true);
-            for (check, _) in &checks {
-                check.set_active(false);
-            }
-            updating.set(false);
-            apply();
+            apply(std::collections::HashSet::new());
+            sync();
             popover.popdown();
         }
     });

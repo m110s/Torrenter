@@ -398,29 +398,19 @@ stackswitcher button image {
     font-weight: bold;
 }
 
-/* Meni filtera: polja za štikliranje kao redovi menija (ostaje otvoren dok se ne
-   klikne van njega) */
-.filter-popover > contents {
+/* Meniji Sort / Filter u header-u: redovi sa kvačicom bez okvira levo */
+.check-menu > contents {
     padding: 6px;
     min-width: 180px;
 }
 
-.filter-popover checkbutton {
-    padding: 6px 10px;
-    border-radius: 6px;
-}
-
-.filter-popover checkbutton:hover {
-    background-color: alpha(currentColor, 0.07);
-}
-
-.filter-popover separator {
-    margin: 6px 0;
-}
-
-.filter-popover button {
+.check-menu button.check-row {
     padding: 6px 10px;
     font-weight: normal;
+}
+
+.check-menu separator {
+    margin: 6px 0;
 }
 
 /* Sidebar: dva ActionRow-a jedan pored drugog, svaki u sopstvenom ListBox-u

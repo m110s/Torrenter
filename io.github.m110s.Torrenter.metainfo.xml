@@ -63,6 +63,7 @@
           <li>The progress bar of a downloading torrent shows which parts have already arrived.</li>
           <li>A small label after the name marks a torrent with an error, one being verified, one fetching its metadata and a stalled one.</li>
           <li>The context menu has a row of quick actions (Start/Stop, Open Folder, Copy Magnet Link, Remove), shows keyboard shortcuts, and the priority is a radio choice.</li>
+          <li>Sort and Filter are menus in the header instead of panels that slide down: Sort has a check mark on the chosen order, Filter stays open while you tick several statuses.</li>
           <li>Choose files before downloading (Add dialog, on by default): the torrent is added stopped and you pick its files in a folder tree; Download starts only the chosen files, Cancel removes the torrent. A magnet link waits for its file list.</li>
         </ul>
       </description>
