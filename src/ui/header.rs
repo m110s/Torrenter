@@ -319,7 +319,8 @@ fn sort_menu_button(config: Rc<RefCell<AppConfig>>) -> gtk::MenuButton {
 }
 
 /// Dugme sa menijem filtera: kvačica po statusu (više statusa odjednom); meni
-/// ostaje otvoren dok se ne klikne van njega, „Show All“ skida sve kvačice i zatvara ga.
+/// ostaje otvoren dok se ne klikne van njega. „Show All“ ima kvačicu kad nijedan
+/// status nije izabran; klik na njega skida sve kvačice i zatvara meni.
 /// Stanje je u FILTER_STATE, pa oba header-a prikazuju isto (čita se pri otvaranju).
 fn filter_menu_button() -> gtk::MenuButton {
     let (popover, content) = check_menu_popover();
@@ -332,15 +333,16 @@ fn filter_menu_button() -> gtk::MenuButton {
         })
         .collect();
     content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    // „Show All“ ima kvačicu kad nijedan status nije izabran (podrazumevano)
     let show_all = CheckRow::new("Show All");
-    show_all.set_checked(false);
     content.append(&show_all.button);
     let rows = Rc::new(rows);
 
     // Kvačice i „Show All“ iz FILTER_STATE
+    let show_all = Rc::new(show_all);
     let sync = {
         let rows = rows.clone();
-        let show_all = show_all.button.clone();
+        let show_all = show_all.clone();
         move || {
             let current = crate::ui::torrent_list::types::FILTER_STATE
                 .lock()
@@ -349,7 +351,7 @@ fn filter_menu_button() -> gtk::MenuButton {
             for (row, code) in rows.iter() {
                 row.set_checked(current.contains(code));
             }
-            show_all.set_sensitive(!current.is_empty());
+            show_all.set_checked(current.is_empty());
             current
         }
     };

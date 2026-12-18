@@ -439,7 +439,8 @@ impl AppView {
 
     /// Filter: meni sa kvačicama (više statusa odjednom; nijedan = svi).
     /// Ostaje otvoren dok se ne klikne van njega (PopupMenu se zatvara posle svakog
-    /// klika), „Show All“ skida sve kvačice i zatvara ga.
+    /// klika). „Show All“ ima kvačicu kad nijedan status nije izabran; klik skida sve
+    /// kvačice i zatvara meni.
     pub fn render_filter_button(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
         let active = !self.filter.is_empty();
         let view = cx.weak_entity();
@@ -490,8 +491,8 @@ impl AppView {
                 let popover = cx.entity();
                 let _ = state;
                 list.child(div().my(s(4.)).h(px(1.)).bg(f.stroke)).child(
-                    row("filter-all".into(), !filter.is_empty())
-                        .child(div().w(s(16.)))
+                    row("filter-all".into(), true)
+                        .child(check_mark(filter.is_empty(), &f))
                         .child("Show All")
                         .on_click(move |_, window, cx| {
                             let _ = view.update(cx, |this, cx| {
