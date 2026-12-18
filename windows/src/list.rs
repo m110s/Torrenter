@@ -277,10 +277,7 @@ impl AppView {
                     )
                     .child(self.row_buttons(t, tips, f, cx)),
             )
-            .child(match self.piece_bars.get(&id).filter(|_| t.status == 4) {
-                Some(cells) => piece_bar(cells, accent, f),
-                None => progress_bar(progress, if stopped { f.text3 } else { accent }, f),
-            })
+            .child(progress_bar(progress, if stopped { f.text3 } else { accent }, f))
             .when(stopped, |d| d.opacity(0.65));
 
         div()
@@ -740,19 +737,6 @@ fn subtitle(t: &TorrentInfo, f: &Fluent) -> Div {
         d = d.child(dot()).child(div().text_color(f.accent).font_weight(FontWeight::BOLD).child("⟳"));
     }
     d
-}
-
-/// Traka napretka kao mapa delova: svaka ćelija to jača što je više delova stiglo
-fn piece_bar(cells: &[f32], color: Hsla, f: &Fluent) -> Div {
-    let n = cells.len().max(1) as f32;
-    div()
-        .w_full()
-        .h(px(4.))
-        .rounded_full()
-        .overflow_hidden()
-        .flex()
-        .bg(f.text1.opacity(0.1))
-        .children(cells.iter().map(|&v| div().h_full().w(relative(1.0 / n)).when(v > 0.0, |d| d.bg(color.opacity(0.25 + 0.75 * v)))))
 }
 
 fn progress_bar(progress: f32, color: Hsla, f: &Fluent) -> Div {

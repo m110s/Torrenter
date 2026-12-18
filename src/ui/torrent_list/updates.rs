@@ -384,11 +384,6 @@ async fn fetch_torrents_and_stats_async(
     if let Some(alt) = snapshot.alt_speed {
         crate::ui::status_bar::store_alt_speed(alt);
     }
-    // Mapa delova za traku napretka torrenata koji se preuzimaju (mali dodatni zahtev)
-    let bars = torrenter_core::live::fetch_piece_bars(url, &snapshot.torrents).await;
-    if let Ok(mut stored) = super::types::PIECE_BARS.lock() {
-        *stored = bars;
-    }
     Ok((snapshot.torrents, snapshot.stats))
 }
 
