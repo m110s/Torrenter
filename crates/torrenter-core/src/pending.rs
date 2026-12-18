@@ -189,3 +189,75 @@ pub async fn check_and_start_auto_resume(url: &str, torrents: &[TorrentInfo]) {
         }
     }
 }
+
+/// Left click on ⏸ / ▶. Starting a pending torrent removes its label; every other pending
+/// torrent gets target + 1 (one more is active) and moves up when it was behind this one.
+pub async fn start_stop(url: &str, torrent_id: i32, start: bool, has_pending: bool) -> anyhow::Result<()> {
+    let mut client = get_transmission_client(url)?;
+    if start && has_pending {
+        let all = client.get_torrents_light().await?;
+        let started_pos = all
+            .iter()
+            .find(|t| t.id == torrent_id)
+            .and_then(|t| extract_pending_queue_position(&t.labels));
+        if let Err(e) = client.set_torrent_labels(torrent_id, vec![]).await {
+            eprintln!("Failed to remove pending label from torrent {}: {}", torrent_id, e);
+        }
+        for other in all.iter().filter(|t| t.id != torrent_id && has_pending_label(&t.labels)) {
+            let (Some(target), Some(pos)) =
+                (extract_pending_target(&other.labels), extract_pending_queue_position(&other.labels))
+            else {
+                continue;
+            };
+            let pos = match started_pos {
+                Some(started) if pos > started => pos - 1,
+                _ => pos,
+            };
+            if let Err(e) = client.set_torrent_labels(other.id, vec![create_pending_label(target + 1, pos)]).await {
+                eprintln!("❌ Failed to update pending torrent {}: {}", other.id, e);
+            }
+        }
+    }
+    let action = if start { "torrent-start" } else { "torrent-stop" };
+    let result = client.set_torrent_action(torrent_id, action).await;
+    if let Some(session_id) = &client.session_id {
+        update_client_session_id(url, session_id.clone());
+    }
+    result
+}
+
+/// Right click on ⏸ of a downloading torrent: stop it and put it at the end of the pending
+/// queue. Needs at least 2 downloading torrents — returns Ok(false) when blocked.
+pub async fn send_to_pending(url: &str, torrent_id: i32) -> anyhow::Result<bool> {
+    let mut client = get_transmission_client(url)?;
+    let all = client.get_torrents_light().await?;
+    let total_active = all.iter().filter(|t| t.status == 4 && !has_pending_label(&t.labels)).count() as i32;
+    if total_active < 2 {
+        eprintln!("⚠️ Pending blocked: needs at least 2 downloading (now {})", total_active);
+        return Ok(false);
+    }
+
+    let existing: Vec<&TorrentInfo> = all.iter().filter(|t| has_pending_label(&t.labels)).collect();
+    let queue_position = existing.len() as i32;
+    // One more waits → every existing pending torrent waits for one less active
+    for p in &existing {
+        if let (Some(target), Some(pos)) =
+            (extract_pending_target(&p.labels), extract_pending_queue_position(&p.labels))
+        {
+            if let Err(e) = client.set_torrent_labels(p.id, vec![create_pending_label(target - 1, pos)]).await {
+                eprintln!("Failed to update pending label for torrent {}: {}", p.id, e);
+            }
+        }
+    }
+
+    client.set_torrent_action(torrent_id, "torrent-stop").await?;
+    // -1: this one goes to pending, -1: it waits until one more finishes
+    let target = total_active - 2;
+    client.set_torrent_labels(torrent_id, vec![create_pending_label(target, queue_position)]).await?;
+    println!("✅ Torrent {} sent to pending queue (target={}, queue_position={})", torrent_id, target, queue_position);
+
+    if let Some(session_id) = &client.session_id {
+        update_client_session_id(url, session_id.clone());
+    }
+    Ok(true)
+}
