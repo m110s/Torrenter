@@ -3,20 +3,56 @@
 
 use crate::AppView;
 use crate::fluent::{Fluent, glyph, icon, s};
-use crate::widgets::{Tip as _, card, cell, pairs};
+use crate::widgets::{Tip as _, card, cell, pair_row, pairs};
 use gpui_kit::*;
 use torrenter_core::transmission::TorrentInfo;
 use torrenter_core::wanted::*;
 use torrenter_core::{format_duration, format_size, format_speed, format_time_ago};
 
+/// Grafikon brzine: poslednji minut (osvežavanje na 2 s)
+pub const SPEED_SAMPLES: usize = 30;
+
+/// Brzine cele sesije za grafikon u kartici Session Speed. Uzorak najviše jednom
+/// u 1,5 s — osvežavanje odmah posle akcije ne sabija vremensku osu.
+#[derive(Default)]
+pub struct SpeedHistory {
+    samples: std::collections::VecDeque<(i64, i64)>,
+    last: Option<std::time::Instant>,
+}
+
+impl SpeedHistory {
+    pub fn push(&mut self, down: i64, up: i64) {
+        let now = std::time::Instant::now();
+        if self.last.is_some_and(|t| now.duration_since(t) < std::time::Duration::from_millis(1500)) {
+            if let Some(last) = self.samples.back_mut() {
+                *last = (down, up);
+            }
+            return;
+        }
+        self.last = Some(now);
+        if self.samples.len() == SPEED_SAMPLES {
+            self.samples.pop_front();
+        }
+        self.samples.push_back((down, up));
+    }
+
+    fn series(&self, upload: bool) -> Vec<i64> {
+        self.samples.iter().map(|&(d, u)| if upload { u } else { d }).collect()
+    }
+}
+
 impl AppView {
-    pub fn render_sidebar(&self, f: &Fluent, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
-        let _ = cx;
-        let (down, up) = self
-            .stats
+    /// ↓ / ↑ cele sesije (session-stats, ili zbir torrenta dok ih nema)
+    pub fn session_speeds(&self) -> (i64, i64) {
+        self.stats
             .as_ref()
             .map(|s| (s.download_speed, s.upload_speed))
-            .unwrap_or_else(|| (self.torrents.iter().map(|t| t.rate_download).sum(), self.torrents.iter().map(|t| t.rate_upload).sum()));
+            .unwrap_or_else(|| (self.torrents.iter().map(|t| t.rate_download).sum(), self.torrents.iter().map(|t| t.rate_upload).sum()))
+    }
+
+    pub fn render_sidebar(&self, f: &Fluent, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
+        let _ = cx;
+        let (down, up) = self.session_speeds();
 
         // Sesija = od pokretanja aplikacije (baseline pri prvom viđenju torrenta)
         let (session_dl, session_ul) = self.torrents.iter().fold((0i64, 0i64), |(d, u), t| {
@@ -38,7 +74,7 @@ impl AppView {
             .pt(s(20.))
             .pb(s(24.))
             .child(section(f, "Session Speed"))
-            .child(pairs(f, vec![[cell(icon::CHEVRON_DOWN, "Download", format!("↓ {}", speed(down))), cell(icon::CHEVRON_UP, "Upload", format!("↑ {}", speed(up)))]]))
+            .child(self.speed_card(f, down, up))
             .child(section(f, "Session Totals"))
             .child(pairs(
                 f,
@@ -77,6 +113,35 @@ impl AppView {
             .border_r_1()
             .border_color(f.stroke)
             .child(div().id("sidebar-scroll").size_full().overflow_y_scroll().child(content))
+    }
+
+    /// Session Speed: ↓ / ↑ i ispod svake stubići za poslednji minut (kao Argus
+    /// grafikoni, ali od običnih kutija — bez putanja i tekstura)
+    fn speed_card(&self, f: &Fluent, down: i64, up: i64) -> impl IntoElement {
+        let column = |upload: bool| {
+            let series = self.speed_hist.series(upload);
+            let peak = series.iter().copied().max().unwrap_or(0);
+            let tip = if peak > 0 {
+                format!("Last minute · peak {} {}", if upload { "↑" } else { "↓" }, format_speed(peak))
+            } else {
+                "Last minute · no transfer".to_string()
+            };
+            div()
+                .id(if upload { "speed-chart-up" } else { "speed-chart-down" })
+                .flex_1()
+                .min_w_0()
+                .px(s(12.))
+                .pb(s(10.))
+                .tip(tip)
+                .child(speed_chart(&series, peak, f))
+        };
+        card(f)
+            .overflow_hidden()
+            .child(pair_row(
+                f,
+                [cell(icon::CHEVRON_DOWN, "Download", format!("↓ {}", speed(down))), cell(icon::CHEVRON_UP, "Upload", format!("↑ {}", speed(up)))],
+            ))
+            .child(div().flex().child(column(false)).child(column(true)))
     }
 
     fn selected_sections(&self, content: Div, t: &TorrentInfo, f: &Fluent) -> Div {
@@ -169,4 +234,33 @@ fn speed(bytes: i64) -> String {
 
 fn section(f: &Fluent, title: &str) -> Div {
     div().pt(s(8.)).pb(s(2.)).font_weight(FontWeight::BOLD).text_color(f.text1).child(title.to_string())
+}
+
+/// Stubići, najnoviji desno; skala = najveća brzina u minutu (prazno → tanka linija)
+fn speed_chart(series: &[i64], peak: i64, f: &Fluent) -> impl IntoElement {
+    let height = 28.;
+    let pad = SPEED_SAMPLES.saturating_sub(series.len());
+    let bar = |value: Option<i64>| {
+        let frac = match value {
+            Some(v) if peak > 0 && v > 0 => (v as f32 / peak as f32).clamp(0.06, 1.0),
+            _ => 0.0,
+        };
+        div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .child(div().w_full().h(relative(frac)).rounded_t(px(1.5)).bg(f.accent.opacity(if value.is_some() { 0.85 } else { 0.0 })))
+    };
+    div()
+        .relative()
+        .h(s(height))
+        .w_full()
+        .flex()
+        .items_end()
+        .gap(px(2.))
+        .children((0..pad).map(|_| bar(None)))
+        .children(series.iter().map(|&v| bar(Some(v))))
+        .child(div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(f.divider))
 }

@@ -101,6 +101,10 @@ pub struct AppView {
     pub app_start: i64,
     /// Preferences › Open properties with single click (klik na već izabran torrent)
     pub single_click_open: bool,
+    /// Brzine cele sesije (↓, ↑) za grafikon u bočnoj traci, najstarija prva
+    pub speed_hist: crate::sidebar::SpeedHistory,
+    /// Sklopljene sekcije liste (`section_rank`), čuvaju se u config-u
+    pub collapsed: HashSet<u8>,
     /// Piece map je otvoren dok postoji kanal (njegova petlja osvežavanja)
     pieces_tx: Option<tokio::sync::mpsc::UnboundedSender<()>>,
     pieces: Option<piece_map::Pieces>,
@@ -176,6 +180,8 @@ impl AppView {
             baseline: HashMap::new(),
             app_start,
             single_click_open: cfg.single_click_open,
+            speed_hist: Default::default(),
+            collapsed: cfg.collapsed_sections.iter().copied().collect(),
             pieces_tx: None,
             pieces: None,
             piece_map_closing: false,
@@ -328,6 +334,8 @@ impl AppView {
                 }
                 self.torrents = snap.torrents;
                 self.stats = snap.stats;
+                let (down, up) = self.session_speeds();
+                self.speed_hist.push(down, up);
                 if snap.alt_speed.is_some() {
                     self.alt = snap.alt_speed;
                 }
@@ -354,6 +362,10 @@ impl AppView {
 
     /// Izabrani torrent nestao (obrisan) ili ga nema → torrent na istom mestu u listi
     /// (sledeći, ili prethodni kad je obrisan poslednji). Linux: SingleSelection autoselect.
+    pub fn keep_selection_public(&mut self, cx: &App) {
+        self.keep_selection(cx);
+    }
+
     fn keep_selection(&mut self, cx: &App) {
         let before = self.selected;
         self.keep_selection_inner(cx);
@@ -442,7 +454,9 @@ impl AppView {
             None => 0,
         };
         self.select(visible[next], cx);
-        self.list_scroll.scroll_to_item(next);
+        if let Some(slot) = self.scroll_slot(visible[next], cx) {
+            self.list_scroll.scroll_to_item(slot);
+        }
     }
 
     pub fn selected_torrent(&self) -> Option<&TorrentInfo> {

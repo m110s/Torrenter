@@ -385,32 +385,34 @@ pub fn cell(icon: char, title: &'static str, value: impl Into<String>) -> Cell {
 /// Kartica sa redovima od po N ćelija (Linux: ActionRow-ovi jedan pored drugog)
 pub fn pairs<const N: usize>(f: &Fluent, rows: Vec<[Cell; N]>) -> Div {
     let count = rows.len();
-    card(f).overflow_hidden().children(rows.into_iter().enumerate().map(|(i, row)| {
+    card(f)
+        .overflow_hidden()
+        .children(rows.into_iter().enumerate().map(|(i, row)| pair_row(f, row).when(i + 1 < count, |d| d.border_b_1().border_color(f.divider))))
+}
+
+/// Jedan red ćelija (ikonica, naslov, vrednost) bez kartice oko njega
+pub fn pair_row<const N: usize>(f: &Fluent, row: [Cell; N]) -> Div {
+    div().flex().children(row.into_iter().enumerate().map(|(j, c)| {
         div()
+            .id(SharedString::from(format!("cell-{}-{}", c.title, j)))
+            .flex_1()
+            .min_w_0()
+            .px(s(12.))
+            .py(s(9.))
             .flex()
-            .when(i + 1 < count, |d| d.border_b_1().border_color(f.divider))
-            .children(row.into_iter().enumerate().map(|(j, c)| {
+            .items_center()
+            .gap(s(12.))
+            .when_some(c.tooltip.clone(), |d, t| d.tip(t))
+            .child(glyph(c.icon).text_color(f.accent))
+            .child(
                 div()
-                    .id(SharedString::from(format!("cell-{}-{}", c.title, j)))
                     .flex_1()
                     .min_w_0()
-                    .px(s(12.))
-                    .py(s(9.))
                     .flex()
-                    .items_center()
-                    .gap(s(12.))
-                    .when_some(c.tooltip.clone(), |d, t| d.tip(t))
-                    .child(glyph(c.icon).text_color(f.accent))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(div().truncate().child(c.title))
-                            .child(div().text_xs().text_color(f.text2).truncate().child(c.value)),
-                    )
-            }))
+                    .flex_col()
+                    .child(div().truncate().child(c.title))
+                    .child(div().text_xs().text_color(f.text2).truncate().child(c.value)),
+            )
     }))
 }
 

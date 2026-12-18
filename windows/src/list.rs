@@ -42,6 +42,12 @@ const SORT_ROWS: [[(SortCriteria, &str, &str); 2]; 3] = [
     ],
 ];
 
+/// Element liste torrenta: zaglavlje sekcije ili red
+pub enum Slot<'a> {
+    Header { rank: u8, count: usize, collapsed: bool },
+    Row(&'a TorrentInfo),
+}
+
 const FILTERS: [(u8, &str); 4] = [
     (FILTER_DOWNLOADING, "Downloading"),
     (FILTER_QUEUED, "Queued"),
@@ -62,8 +68,50 @@ impl AppView {
         list
     }
 
+    /// Torrenti koje korisnik vidi: bez onih u sklopljenim sekcijama (↑/↓, izbor posle brisanja)
     pub fn visible_ids(&self, cx: &App) -> Vec<i32> {
-        self.visible(cx).iter().map(|t| t.id).collect()
+        self.visible(cx).iter().filter(|t| !self.collapsed.contains(&section_rank(t))).map(|t| t.id).collect()
+    }
+
+    /// Elementi liste redom: zaglavlje svake sekcije (sa brojem torrenta), pa
+    /// njeni redovi ako nije sklopljena. Indeks u ovom nizu = indeks deteta u
+    /// skrolu (`ScrollHandle::scroll_to_item`).
+    pub fn list_slots<'a>(&'a self, cx: &App) -> Vec<Slot<'a>> {
+        let visible = self.visible(cx);
+        let mut slots = Vec::with_capacity(visible.len() + 6);
+        let mut i = 0;
+        while i < visible.len() {
+            let rank = section_rank(visible[i]);
+            let end = visible[i..].iter().position(|t| section_rank(t) != rank).map_or(visible.len(), |n| i + n);
+            let collapsed = self.collapsed.contains(&rank);
+            slots.push(Slot::Header { rank, count: end - i, collapsed });
+            if !collapsed {
+                slots.extend(visible[i..end].iter().map(|t| Slot::Row(t)));
+            }
+            i = end;
+        }
+        slots
+    }
+
+    /// Mesto za `scroll_to_item`: prvi red sekcije → njeno zaglavlje (da ostane vidljivo)
+    pub fn scroll_slot(&self, id: i32, cx: &App) -> Option<usize> {
+        let slots = self.list_slots(cx);
+        let ix = slots.iter().position(|s| matches!(s, Slot::Row(t) if t.id == id))?;
+        Some(if ix > 0 && matches!(slots[ix - 1], Slot::Header { .. }) { ix - 1 } else { ix })
+    }
+
+    fn toggle_section(&mut self, rank: u8, cx: &mut Context<Self>) {
+        if !self.collapsed.remove(&rank) {
+            self.collapsed.insert(rank);
+        }
+        if let Ok(mut cfg) = torrenter_core::config::AppConfig::load() {
+            let mut list: Vec<u8> = self.collapsed.iter().copied().collect();
+            list.sort_unstable();
+            cfg.collapsed_sections = list;
+            let _ = cfg.save();
+        }
+        self.keep_selection_public(cx);
+        cx.notify();
     }
 
     pub fn render_list(&self, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -73,13 +121,16 @@ impl AppView {
         }
         // Tooltip reda ispod miša ne sme preko otvorenog dijaloga (dupli klik → Properties)
         let tips = !window.has_active_dialog(cx);
-        let mut rows: Vec<AnyElement> = Vec::with_capacity(visible.len());
-        let mut last_rank = None;
-        for (ix, t) in visible.iter().enumerate() {
-            let rank = section_rank(t);
-            let header = (last_rank != Some(rank)).then(|| section_title(rank));
-            last_rank = Some(rank);
-            rows.push(self.render_row(ix, t, header, tips, f, cx));
+        let slots = self.list_slots(cx);
+        let mut rows: Vec<AnyElement> = Vec::with_capacity(slots.len());
+        for (ix, slot) in slots.iter().enumerate() {
+            rows.push(match slot {
+                Slot::Header { rank, count, collapsed } => self.render_section_header(ix, *rank, *count, *collapsed, f, cx),
+                Slot::Row(t) => {
+                    let after_header = ix > 0 && matches!(slots[ix - 1], Slot::Header { .. });
+                    self.render_row(t, after_header, tips, f, cx)
+                }
+            });
         }
         let view = cx.weak_entity();
         div()
@@ -87,7 +138,12 @@ impl AppView {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.list_scroll)
-            .child(div().px(s(36.)).pt(s(12.)).pb(s(24.)).flex().flex_col().children(rows))
+            .px(s(36.))
+            .pt(s(12.))
+            .pb(s(24.))
+            .flex()
+            .flex_col()
+            .children(rows)
             .context_menu(move |menu, window, cx| match view.upgrade() {
                 Some(this) => this.update(cx, |this, cx| this.torrent_menu(menu, window, cx)),
                 None => menu,
@@ -120,7 +176,43 @@ impl AppView {
             .child(div().text_color(f.text2).text_center().child(text))
     }
 
-    fn render_row(&self, ix: usize, t: &TorrentInfo, header: Option<&str>, tips: bool, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
+    /// Zaglavlje sekcije: strelica, naziv, broj torrenta; klik sklapa / otvara sekciju
+    fn render_section_header(&self, ix: usize, rank: u8, count: usize, collapsed: bool, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
+        let hover = f.subtle_hover;
+        div()
+            .pt(s(if ix == 0 { 4. } else { 14. }))
+            .flex_none()
+            .child(
+                div()
+                    .id(("section", rank as u64))
+                    .flex()
+                    .items_center()
+                    .gap(s(8.))
+                    .px(s(8.))
+                    .py(s(4.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_section(rank, cx)))
+                    .child(glyph_sized(if collapsed { icon::CHEVRON_RIGHT } else { icon::CHEVRON_DOWN }, 10.).text_color(f.text2))
+                    .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(f.text2).child(section_title(rank)))
+                    .child(
+                        div()
+                            .px(s(7.))
+                            .rounded_full()
+                            .bg(f.subtle_pressed)
+                            .border_1()
+                            .border_color(f.stroke)
+                            .text_xs()
+                            .text_color(f.text2)
+                            .child(count.to_string()),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_row(&self, t: &TorrentInfo, after_header: bool, tips: bool, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
         let id = t.id;
         let selected = self.selected == Some(id);
         let pending = has_pending_label(&t.labels);
@@ -189,19 +281,8 @@ impl AppView {
         div()
             .flex()
             .flex_col()
-            .when_some(header, |d, title| {
-                d.child(
-                    div()
-                        .pt(s(if ix == 0 { 4. } else { 18. }))
-                        .pb(s(8.))
-                        .px(s(8.))
-                        .text_sm()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(f.text2)
-                        .child(title.to_string()),
-                )
-            })
-            .when(header.is_none(), |d| d.pt(s(8.)))
+            .flex_none()
+            .pt(s(if after_header { 4. } else { 8. }))
             .child(card)
             .into_any_element()
     }

@@ -40,6 +40,10 @@ pub struct AppConfig {
 
     /// Zatvaranje prozora: false = izlaz, true = aplikacija ostaje u tray-u
     pub close_to_tray: bool,
+
+    /// Sklopljene sekcije liste (`section_rank`) — za sada samo Windows verzija
+    #[serde(default)]
+    pub collapsed_sections: Vec<u8>,
 }
 
 fn default_pex_enabled() -> bool {
@@ -102,6 +106,7 @@ impl Default for AppConfig {
             sort_direction: "asc".to_string(),
             single_click_open: false, // Default: properties na dupli klik
             close_to_tray: false,
+            collapsed_sections: Vec::new(),
         }
     }
 }
