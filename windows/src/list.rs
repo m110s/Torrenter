@@ -267,10 +267,18 @@ impl AppView {
                             .gap(s(2.))
                             .child(
                                 div()
-                                    .font_weight(FontWeight::BOLD)
-                                    .truncate()
-                                    .when(selected, |d| d.text_color(accent))
-                                    .child(t.name.clone()),
+                                    .flex()
+                                    .items_center()
+                                    .gap(s(8.))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .font_weight(FontWeight::BOLD)
+                                            .truncate()
+                                            .when(selected, |d| d.text_color(accent))
+                                            .child(t.name.clone()),
+                                    )
+                                    .when_some(status_badge(t), |d, badge| d.child(render_badge(id, badge, tips, f))),
                             )
                             .child(subtitle(t, f)),
                     )
@@ -548,6 +556,48 @@ fn status_glyph(t: &TorrentInfo, f: &Fluent) -> (char, Hsla) {
         6 => (icon::UPLOAD, f.accent),
         _ => (icon::INFO, f.text2),
     }
+}
+
+/// Oznaka stanja pored imena (kao „Suspended“ u Argus-u) — samo za stanja koja
+/// zahtevaju pažnju, a ne vide se iz sekcije: greška, provera, metadata, zastoj
+enum Badge {
+    Error(String),
+    Verifying,
+    Metadata(f64),
+    Stalled,
+}
+
+fn status_badge(t: &TorrentInfo) -> Option<Badge> {
+    if t.error > 1 {
+        return Some(Badge::Error(t.error_string.clone()));
+    }
+    match t.status {
+        1 | 2 => Some(Badge::Verifying),
+        4 if t.metadata_percent_complete < 1.0 => Some(Badge::Metadata(t.metadata_percent_complete)),
+        4 if t.is_stalled => Some(Badge::Stalled),
+        _ => None,
+    }
+}
+
+fn render_badge(id: i32, badge: Badge, tips: bool, f: &Fluent) -> impl IntoElement {
+    let (text, tip, color, bg): (&str, String, Hsla, Hsla) = match badge {
+        Badge::Error(e) => ("Error", if e.is_empty() { "Transmission reported an error".into() } else { e }, f.critical, f.critical.opacity(0.1)),
+        Badge::Verifying => ("Verifying", "Checking the downloaded data".into(), f.text2, f.subtle_pressed),
+        Badge::Metadata(p) => ("Fetching metadata", format!("Getting the torrent's file list from peers ({:.0}%)", p * 100.0), f.accent, f.accent.opacity(0.1)),
+        Badge::Stalled => ("Stalled", "No data has arrived for a while".into(), f.text2, f.subtle_pressed),
+    };
+    div()
+        .id(("badge", id as u64))
+        .flex_none()
+        .px(s(7.))
+        .rounded_full()
+        .border_1()
+        .border_color(color.opacity(0.35))
+        .bg(bg)
+        .text_xs()
+        .text_color(color)
+        .when(tips, |d| d.tip(tip))
+        .child(text)
 }
 
 /// Podnaslov reda (Linux: row_text::subtitle_markup): napredak, veličina, brzine,

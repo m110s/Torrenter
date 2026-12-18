@@ -254,6 +254,9 @@ const TORRENT_DETAIL_FIELDS: &[&str] = &[
     "uploadLimited",
     "error",
     "errorString",
+    // Male oznake stanja u redu (Windows: Stalled, Fetching metadata)
+    "isStalled",
+    "metadataPercentComplete",
     "labels",
     "sizeWhenDone",
     "leftUntilDone",
