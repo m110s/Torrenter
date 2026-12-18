@@ -105,10 +105,12 @@ pub struct FileTreeState {
     updating: Cell<bool>,
     /// Funkcije za osvežavanje prikazanih redova; vraćaju false kad widget više ne postoji
     updaters: RefCell<Vec<Box<dyn Fn(&FileTreeState) -> bool>>>,
+    /// Izbor fajlova pre preuzimanja (Add): bez napretka, samo veličine i kvadratići
+    choosing: bool,
 }
 
 impl FileTreeState {
-    fn from_torrent(torrent: &TorrentInfo, transmission_url: &str) -> Rc<Self> {
+    fn from_torrent(torrent: &TorrentInfo, transmission_url: &str, choosing: bool) -> Rc<Self> {
         let files = torrent.files.clone().unwrap_or_default();
         let names: Vec<String> = files
             .iter()
@@ -142,6 +144,7 @@ impl FileTreeState {
             root,
             updating: Cell::new(false),
             updaters: RefCell::new(Vec::new()),
+            choosing,
         });
         state.apply_server_data(torrent);
         state
@@ -221,7 +224,7 @@ impl FileTreeState {
         self.updating.set(false);
     }
 
-    fn register(&self, updater: Box<dyn Fn(&FileTreeState) -> bool>) {
+    pub(crate) fn register(&self, updater: Box<dyn Fn(&FileTreeState) -> bool>) {
         self.updating.set(true);
         updater(self);
         self.updating.set(false);
@@ -264,8 +267,19 @@ impl FileTreeState {
         });
     }
 
-    fn total_wanted(&self) -> usize {
+    pub(crate) fn total_wanted(&self) -> usize {
         self.wanted.borrow().iter().filter(|&&w| w).count()
+    }
+
+    /// (izabranih fajlova, svih fajlova, veličina izabranih)
+    pub(crate) fn wanted_summary(&self) -> (usize, usize, i64) {
+        let s = self.stats(&self.root.all_files);
+        (s.wanted_count, s.file_count, s.wanted_size)
+    }
+
+    /// Indeksi fajlova koji se NE preuzimaju
+    pub(crate) fn skipped(&self) -> Vec<usize> {
+        self.wanted.borrow().iter().enumerate().filter(|(_, &w)| !w).map(|(i, _)| i).collect()
     }
 
     // ── Bulk operacije ──
@@ -310,7 +324,23 @@ pub fn create_file_tree_group(
     torrent: &TorrentInfo,
     transmission_url: &str,
 ) -> (libadwaita::PreferencesGroup, Rc<FileTreeState>) {
-    let state = FileTreeState::from_torrent(torrent, transmission_url);
+    build_file_tree_group(torrent, transmission_url, false)
+}
+
+/// Isto stablo za izbor fajlova pre preuzimanja (bez napretka)
+pub fn create_choose_files_group(
+    torrent: &TorrentInfo,
+    transmission_url: &str,
+) -> (libadwaita::PreferencesGroup, Rc<FileTreeState>) {
+    build_file_tree_group(torrent, transmission_url, true)
+}
+
+fn build_file_tree_group(
+    torrent: &TorrentInfo,
+    transmission_url: &str,
+    choosing: bool,
+) -> (libadwaita::PreferencesGroup, Rc<FileTreeState>) {
+    let state = FileTreeState::from_torrent(torrent, transmission_url, choosing);
     let group = libadwaita::PreferencesGroup::new();
 
     if state.file_count() == 0 {
@@ -336,7 +366,11 @@ pub fn create_file_tree_group(
         &state.root
     };
 
-    group.set_title(&format!("File List ({} total)", state.file_count()));
+    group.set_title(&if choosing {
+        "Files".to_string()
+    } else {
+        format!("File List ({} total)", state.file_count())
+    });
     if !root.name.is_empty() {
         group.set_description(Some(&format!("📁 {}", root.name)));
     } else {
@@ -412,12 +446,16 @@ fn fill_folder_list(list: &gtk::ListBox, state: &Rc<FileTreeState>, id: FolderId
 }
 
 fn open_folder_page(widget: &gtk::Widget, state: &Rc<FileTreeState>, id: FolderId) {
-    let Some(dialog) = widget
+    // Properties = PreferencesDialog (push_subpage); izbor fajlova = NavigationView
+    let dialog = widget
         .ancestor(libadwaita::PreferencesDialog::static_type())
-        .and_downcast::<libadwaita::PreferencesDialog>()
-    else {
+        .and_downcast::<libadwaita::PreferencesDialog>();
+    let nav_view = widget
+        .ancestor(libadwaita::NavigationView::static_type())
+        .and_downcast::<libadwaita::NavigationView>();
+    if dialog.is_none() && nav_view.is_none() {
         return;
-    };
+    }
     let node = folder_by_id(state, &id);
 
     let group = libadwaita::PreferencesGroup::new();
@@ -441,7 +479,11 @@ fn open_folder_page(widget: &gtk::Widget, state: &Rc<FileTreeState>, id: FolderI
         .title(&node.name)
         .child(&toolbar)
         .build();
-    dialog.push_subpage(&nav_page);
+    match (dialog, nav_view) {
+        (Some(dialog), _) => dialog.push_subpage(&nav_page),
+        (None, Some(nav_view)) => nav_view.push(&nav_page),
+        _ => {}
+    }
 }
 
 // ── Redovi ────────────────────────────────────────────────────────────────────
@@ -513,16 +555,20 @@ fn create_folder_row(state: &Rc<FileTreeState>, id: FolderId) -> libadwaita::Act
         let node = folder_by_id(state, &id);
         let s = state.stats(&node.all_files);
         let files_text = if s.wanted_count == s.file_count {
-            format!("{} files", s.file_count)
+            files_word(s.file_count)
         } else {
-            format!("{} of {} files", s.wanted_count, s.file_count)
+            format!("{} of {}", s.wanted_count, files_word(s.file_count))
         };
-        row.set_subtitle(&format!(
-            "{}  •  {}  •  {:.1}%",
-            files_text,
-            format_size(s.wanted_size),
-            s.progress() * 100.0
-        ));
+        if state.choosing {
+            row.set_subtitle(&format!("{}  •  {}", files_text, format_size(s.wanted_size)));
+        } else {
+            row.set_subtitle(&format!(
+                "{}  •  {}  •  {:.1}%",
+                files_text,
+                format_size(s.wanted_size),
+                s.progress() * 100.0
+            ));
+        }
         true
     }));
 
@@ -540,6 +586,7 @@ fn create_file_row(state: &Rc<FileTreeState>, index: usize) -> libadwaita::Actio
     progress_bar.set_valign(gtk::Align::Center);
     progress_bar.set_width_request(60);
     progress_bar.add_css_class("osd");
+    progress_bar.set_visible(!state.choosing);
     row.add_suffix(&progress_bar);
 
     let checkbox = gtk::CheckButton::new();
@@ -576,6 +623,11 @@ fn create_file_row(state: &Rc<FileTreeState>, index: usize) -> libadwaita::Actio
         };
         let progress = state.file_progress(index);
         let wanted = state.wanted.borrow()[index];
+        if state.choosing {
+            row.set_subtitle(&format_size(state.lengths[index]));
+            cb.set_active(wanted);
+            return true;
+        }
         row.set_subtitle(&format!(
             "{}  •  {:.1}%{}",
             format_size(state.lengths[index]),
@@ -598,6 +650,11 @@ fn create_file_row(state: &Rc<FileTreeState>, index: usize) -> libadwaita::Actio
     }));
 
     row
+}
+
+/// "1 file" / "N files"
+pub(crate) fn files_word(n: usize) -> String {
+    if n == 1 { "1 file".to_string() } else { format!("{} files", n) }
 }
 
 fn create_file_icon(name: &str) -> gtk::Image {

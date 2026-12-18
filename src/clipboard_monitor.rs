@@ -128,12 +128,16 @@ fn create_notification_widget(window: &libadwaita::ApplicationWindow) -> gtk::Re
             // Dobij poslednji magnet link iz clipboard-a
             let clipboard = window.clipboard();
             let revealer = revealer.clone();
+            let window_for_add = window.clone();
 
             clipboard.read_text_async(None::<&gtk::gio::Cancellable>, move |result| {
                 if let Ok(Some(text)) = result {
                     if is_magnet_link(&text) {
-                        // Dodaj magnet link
-                        add_magnet_link(&text);
+                        // Dodaj magnet link (uz izbor fajlova ako je uključen)
+                        crate::ui::dialogs::choose_files::add_torrent(
+                            &window_for_add,
+                            torrenter_core::transmission::AddSource::Link(text.trim().to_string()),
+                        );
 
                         // Sakrij notifikaciju
                         revealer.set_reveal_child(false);
@@ -292,37 +296,6 @@ fn check_for_magnet_link(text: &str, revealer: &gtk::Revealer) {
         // Prikaži notifikaciju
         revealer.set_reveal_child(true);
     }
-}
-
-fn add_magnet_link(magnet_link: &str) {
-    let transmission_url = crate::config::transmission_url();
-    let magnet_link = magnet_link.to_string();
-
-    // RPC na TOKIO_RUNTIME (reqwest traži Tokio reactor), refresh na GTK threadu
-    gtk::glib::spawn_future_local(async move {
-        crate::run_on_tokio(async move {
-            match crate::get_transmission_client(&transmission_url) {
-                Ok(mut client) => {
-                    match client.add_magnet(&magnet_link, None).await {
-                        Ok(_) => {
-                            println!("✅ Successfully added magnet link from clipboard");
-                        }
-                        Err(e) => {
-                            eprintln!("❌ Failed to add magnet link: {}", e);
-                        }
-                    }
-                    if let Some(session_id) = &client.session_id {
-                        crate::update_client_session_id(&transmission_url, session_id.clone());
-                    }
-                }
-                Err(e) => eprintln!("❌ Failed to create transmission client: {}", e),
-            }
-        })
-        .await;
-
-        // Trigger immediate UI refresh
-        crate::ui::torrent_list::trigger_immediate_refresh();
-    });
 }
 
 // Funkcija za inicijalizaciju clipboard monitoring-a

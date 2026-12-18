@@ -28,6 +28,8 @@ pub fn build_ui(app: &libadwaita::Application) {
         AppConfig::load().unwrap_or_else(|_| AppConfig::default()),
     ));
 
+    APP_CONFIG.with(|c| *c.borrow_mut() = Some(config.clone()));
+
     // Jedna adresa Transmission RPC-a za celu aplikaciju
     crate::config::set_transmission_url(&config.borrow().transmission_url);
 
@@ -402,6 +404,14 @@ fn setup_actions(window: &libadwaita::ApplicationWindow, config: Rc<RefCell<AppC
 
 thread_local! {
     static TOAST_OVERLAY: RefCell<Option<libadwaita::ToastOverlay>> = const { RefCell::new(None) };
+    /// Podešavanja prozora (ista koja se snimaju pri zatvaranju) — za delove koji ih
+    /// inače ne dobijaju (npr. Add dijalog otvoren iz pregledača)
+    static APP_CONFIG: RefCell<Option<Rc<RefCell<AppConfig>>>> = const { RefCell::new(None) };
+}
+
+/// Podešavanja glavnog prozora (samo sa GTK main threada)
+pub fn app_config() -> Option<Rc<RefCell<AppConfig>>> {
+    APP_CONFIG.with(|c| c.borrow().clone())
 }
 
 /// Prikaži toast poruku na dnu prozora (samo sa GTK main threada)

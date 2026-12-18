@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::config::AppConfig;
-use crate::{get_transmission_client, update_client_session_id};
+use torrenter_core::transmission::AddSource;
 
 pub fn show_add_dialog(window: &libadwaita::ApplicationWindow, _config: Rc<RefCell<AppConfig>>) -> libadwaita::AlertDialog {
     show_add_dialog_with_initial(window, _config, None)
@@ -123,6 +123,15 @@ fn build_add_dialog(
     file_group.add(&drop_area);
     content_box.append(&file_group);
 
+    // Torrent se doda zaustavljen i prvo se biraju fajlovi (podrazumevano uključeno)
+    let choose_check = gtk::CheckButton::with_label("Choose files before downloading");
+    choose_check.set_active(super::choose_files::choose_files_enabled());
+    choose_check.set_tooltip_text(Some(
+        "The torrent is added stopped and you pick its files first; Cancel removes it",
+    ));
+    choose_check.connect_toggled(|check| super::choose_files::set_choose_files_enabled(check.is_active()));
+    content_box.append(&choose_check);
+
     let selected_file: Rc<RefCell<Option<std::path::PathBuf>>> = Rc::new(RefCell::new(None));
 
     // Set initial file if provided (torrent file path from command-line)
@@ -231,6 +240,7 @@ fn build_add_dialog(
         None => None,
     };
 
+    let window_for_add = window.clone();
     dialog.connect_response(None, move |dialog, response| {
         if response == "add" {
             let url_text = url_entry.text();
@@ -238,64 +248,21 @@ fn build_add_dialog(
 
             println!("🔵 Add button clicked - URL: '{}', File: {:?}", url_text, file_path);
 
-            if !url_text.is_empty() || file_path.is_some() {
-                // Run transmission operation on GTK main thread using spawn_future_local
-                let transmission_url = crate::config::transmission_url();
-
-                if let Some(path) = file_path {
-                    // Read file and add via transmission
-                    // RPC na TOKIO_RUNTIME (reqwest traži Tokio reactor), refresh na GTK threadu
-                    gtk::glib::spawn_future_local(async move {
-                        crate::run_on_tokio(async move {
-                            match std::fs::read(&path) {
-                                Ok(file_data) => {
-                                    let base64_data = base64::prelude::BASE64_STANDARD.encode(&file_data);
-
-                                    if let Ok(mut client) = get_transmission_client(&transmission_url) {
-                                        match client.add_torrent_file(&base64_data).await {
-                                            Ok(_) => println!("✅ Successfully added torrent file: {:?}", path),
-                                            Err(e) => eprintln!("❌ Failed to add torrent file: {}", e),
-                                        }
-                                        if let Some(session_id) = &client.session_id {
-                                            update_client_session_id(&transmission_url, session_id.clone());
-                                        }
-                                    }
-                                }
-                                Err(e) => eprintln!("❌ Failed to read torrent file {:?}: {}", path, e),
-                            }
-                        })
-                        .await;
-
-                        // Trigger immediate UI refresh (already on main thread)
-                        crate::ui::torrent_list::trigger_immediate_refresh();
-                    });
-                } else {
-                    // Add URL/magnet
-                    // GTK sometimes passes magnet:/// or magnet:// → magnet:?
-                    let url = torrenter_core::magnet::normalize_magnet(&url_text);
-
-                    println!("🟢 Adding torrent from URL/magnet (normalized): {}", url);
-                    gtk::glib::spawn_future_local(async move {
-                        crate::run_on_tokio(async move {
-                            match get_transmission_client(&transmission_url) {
-                                Ok(mut client) => {
-                                    match client.add_torrent_url(&url).await {
-                                        Ok(_) => println!("✅ Successfully added torrent: {}", url),
-                                        Err(e) => eprintln!("❌ Failed to add torrent: {}", e),
-                                    }
-                                    if let Some(session_id) = &client.session_id {
-                                        update_client_session_id(&transmission_url, session_id.clone());
-                                    }
-                                }
-                                Err(e) => eprintln!("❌ Failed to create client: {}", e),
-                            }
-                        })
-                        .await;
-
-                        // Trigger immediate UI refresh (already on main thread)
-                        crate::ui::torrent_list::trigger_immediate_refresh();
-                    });
+            if let Some(path) = file_path {
+                match std::fs::read(&path) {
+                    Ok(data) => {
+                        let data = base64::prelude::BASE64_STANDARD.encode(&data);
+                        super::choose_files::add_torrent(&window_for_add, AddSource::Metainfo(data));
+                    }
+                    Err(e) => {
+                        eprintln!("❌ Failed to read torrent file {:?}: {}", path, e);
+                        crate::ui::window::show_app_toast(&format!("Could not read {}", path.display()));
+                    }
                 }
+            } else if !url_text.is_empty() {
+                // GTK ponekad daje magnet:/// ili magnet:// → magnet:?
+                let url = torrenter_core::magnet::normalize_magnet(&url_text);
+                super::choose_files::add_torrent(&window_for_add, AddSource::Link(url));
             }
         }
         dialog.close();
