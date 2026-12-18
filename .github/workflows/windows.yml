@@ -1,0 +1,166 @@
+name: Windows build
+
+# Windows verzija (windows/, GPUI): .exe + instalacija sa transmission-daemon-om.
+# Rezultat je u Actions › run › Artifacts (setup .exe i portable folder).
+# Release (zajedno sa Linux-om) pravi release.yml na tag v* — poziva ovaj workflow.
+on:
+  workflow_call:
+  push:
+    branches: [master, windows-gui]
+    paths:
+      - "windows/**"
+      - "crates/**"
+      - "resources/icons/**"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Ista verzija kao u Flatpak-u; checksum zvaničnog MSI-ja (github.com/transmission/transmission)
+  TRANSMISSION_VERSION: "4.1.4"
+  TRANSMISSION_MSI_SHA256: cf51e5772f39a3ead3c8f763b689399b9b4b8b016a4c0ca68ab5d6c634be2e1c
+  # Izvorni kod (licence) — isti tarball kao u Flatpak manifestu
+  TRANSMISSION_SRC_SHA256: 86e7aa020cdf64826447034bc85f4d3b7c848d8c0891d9dc9b9fddfb2c805d22
+  CARGO_TERM_COLOR: always
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    outputs:
+      build_tag: ${{ steps.iscc.outputs.build_tag }}
+      version: ${{ steps.iscc.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows -> target
+          cache-on-failure: true
+
+      - name: Build torrenter.exe
+        working-directory: windows
+        run: cargo build --release --locked
+
+      - name: Download Transmission
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $dl = "$env:RUNNER_TEMP\dl"
+          New-Item -ItemType Directory -Force $dl | Out-Null
+          function Get-Checked([string]$url, [string]$file, [string]$sha) {
+            Invoke-WebRequest -Uri $url -OutFile $file
+            $got = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+            if ($got -ne $sha) { throw "Checksum mismatch for ${url}: $got" }
+          }
+          $base = "https://github.com/transmission/transmission/releases/download/$env:TRANSMISSION_VERSION"
+          Get-Checked "$base/transmission-$env:TRANSMISSION_VERSION-x64.msi" "$dl\transmission.msi" $env:TRANSMISSION_MSI_SHA256
+          Get-Checked "$base/transmission-$env:TRANSMISSION_VERSION.tar.xz" "$dl\transmission-src.tar.xz" $env:TRANSMISSION_SRC_SHA256
+          # Administrativna instalacija = samo raspakivanje (prava imena fajlova, bez instalacije)
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/a `"$dl\transmission.msi`" /qn TARGETDIR=`"$dl\transmission`""
+          if ($p.ExitCode -ne 0) { throw "msiexec /a failed ($($p.ExitCode))" }
+          7z x -y "-o$dl" "$dl\transmission-src.tar.xz" | Out-Null
+          7z x -y "-o$dl\src" "$dl\transmission-src.tar" | Out-Null
+          Get-ChildItem -Recurse "$dl\transmission" -Include *.exe, *.dll | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - name: Stage files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dl = "$env:RUNNER_TEMP\dl"
+          $stage = "$env:RUNNER_TEMP\stage"
+          New-Item -ItemType Directory -Force "$stage\bin", "$stage\licenses\Transmission" | Out-Null
+          Copy-Item windows\target\release\torrenter.exe $stage
+          Copy-Item LICENSE "$stage\licenses\Torrenter-LICENSE.txt"
+
+          # transmission-daemon.exe i DLL-ovi koje koristi (bez Qt-a i transmission-qt)
+          $tr = (Get-ChildItem -Recurse "$dl\transmission" -Filter transmission-daemon.exe | Select-Object -First 1).DirectoryName
+          Copy-Item "$tr\transmission-daemon.exe" "$stage\bin"
+          foreach ($dll in 'libcurl.dll', 'libssl-3-x64.dll', 'libcrypto-3-x64.dll', 'z.dll') {
+            Copy-Item "$tr\$dll" "$stage\bin"
+          }
+          # Daemon traži VC++ runtime (MSVCP140, VCRUNTIME140, VCRUNTIME140_1), kojeg na čistom
+          # Windows-u često nema — lokalna kopija pored daemona (Microsoft dozvoljava app-local)
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC" -Directory |
+            ForEach-Object { Join-Path $_.FullName 'x64' } |
+            Where-Object { Test-Path $_ } |
+            ForEach-Object { Get-ChildItem $_ -Directory -Filter 'Microsoft.VC*.CRT' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            Copy-Item (Join-Path $crt.FullName $dll) "$stage\bin"
+          }
+
+          $src = (Get-ChildItem "$dl\src" -Directory | Select-Object -First 1).FullName
+          Copy-Item "$src\COPYING" "$stage\licenses\Transmission\COPYING.txt"
+
+          @"
+          Torrenter bundles the Transmission daemon in the bin folder, unchanged:
+
+          Transmission $env:TRANSMISSION_VERSION (transmission-daemon.exe), GPL v2 or v3
+            https://transmissionbt.com/  -  source: https://github.com/transmission/transmission
+            Taken from the official Windows installer transmission-$env:TRANSMISSION_VERSION-x64.msi,
+            with the libraries it uses: libcurl (curl license, https://curl.se/docs/copyright.html),
+            OpenSSL 3 (Apache License 2.0, https://www.openssl.org/source/license.html),
+            zlib (zlib license, https://zlib.net/zlib_license.html).
+          Microsoft Visual C++ runtime (msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll),
+            redistributable files of Visual Studio.
+
+          Transmission's license is in the Transmission folder.
+          "@ | Set-Content -Encoding utf8 "$stage\licenses\README.txt"
+
+          Get-ChildItem -Recurse $stage | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - name: Check bundled daemon
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = "$env:RUNNER_TEMP\stage\bin"
+          $out = & "$bin\transmission-daemon.exe" --version 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "transmission-daemon.exe does not run (exit $LASTEXITCODE)" }
+          $out | Select-Object -First 1
+
+      - name: Build installer (Inno Setup)
+        id: iscc
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress | Out-Null
+          }
+          $version = (Select-String -Path windows\Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          # Release (tag v*): samo verzija; inače verzija-commit
+          $tag = if ($env:GITHUB_REF -like 'refs/tags/v*') { $version } else { "$version-$($env:GITHUB_SHA.Substring(0, 7))" }
+          "VERSION=$version" >> $env:GITHUB_ENV
+          "BUILD_TAG=$tag" >> $env:GITHUB_ENV
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "build_tag=$tag" >> $env:GITHUB_OUTPUT
+          & $iscc "/DAppVersion=$version" "/DBuildTag=$tag" "/DStageDir=$env:RUNNER_TEMP\stage" "/DOutputDir=$env:RUNNER_TEMP\dist" windows\installer\torrenter.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          Get-ChildItem "$env:RUNNER_TEMP\dist"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Torrenter-${{ env.BUILD_TAG }}-setup
+          path: ${{ runner.temp }}/dist/*.exe
+          compression-level: 0
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: Torrenter-${{ env.BUILD_TAG }}-portable
+          path: ${{ runner.temp }}/stage
+
+  core-tests:
+    # torrenter-core je zajednički sa Linux verzijom — da li testovi prolaze i na Windows-u
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: torrenter-core tests
+        run: cargo test -p torrenter-core --locked

@@ -1,0 +1,64 @@
+name: Linux build
+
+# Linux verzija (GTK4 / libadwaita): provera kompajliranja + Flatpak bundle
+# (isti manifest kao flatpak/build.sh). Rezultat je u Actions › run › Artifacts.
+# Release (zajedno sa Windows-om) pravi release.yml na tag v* — poziva ovaj workflow.
+on:
+  workflow_call:
+  push:
+    branches: [master, windows-gui]
+    paths:
+      - "src/**"
+      - "crates/**"
+      - "resources/**"
+      - "data/**"
+      - "flatpak/**"
+      - "build.rs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "io.github.m110s.Torrenter.*"
+      - ".github/workflows/linux.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    # Fedora ima noviji GTK 4 / libadwaita (Ubuntu runner je stariji)
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: GTK4 / libadwaita / Rust
+        run: dnf install -y --setopt=install_weak_deps=False gcc cargo rust clippy pkgconf-pkg-config gtk4-devel libadwaita-devel
+
+      - name: Versions
+        run: |
+          rustc --version
+          pkg-config --modversion gtk4 libadwaita-1
+
+      - name: cargo check (GTK app + torrenter-core)
+        run: cargo check --locked --workspace --all-targets
+
+      - name: Tests
+        run: cargo test --locked --workspace
+
+  flatpak:
+    needs: check
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: flathub-infra/flatpak-github-actions/flatpak-builder@master
+        with:
+          bundle: torrenter.flatpak
+          manifest-path: flatpak/io.github.m110s.Torrenter.json
+          cache-key: flatpak-builder-${{ hashFiles('flatpak/io.github.m110s.Torrenter.json') }}

@@ -1,0 +1,72 @@
+# Torrenter for Windows
+
+The same app as the GTK/libadwaita version, with a [GPUI Kit](https://gpui-kit.com) UI.
+All logic that is not UI comes from `../crates/torrenter-core`, which the Linux version
+also uses: the Transmission RPC client, settings, starting and stopping the daemon, the
+periodic refresh, list sections, sorting and filtering, the pending queue.
+
+## Install
+
+GitHub Actions builds the app on every push to `windows-gui` (Actions › Windows build ›
+Artifacts):
+
+- `Torrenter-<version>-<commit>-setup` — installer. It installs for the current user
+  without administrator rights (or for all users), adds a Start menu entry, an
+  uninstaller and (optional) opens magnet links and `.torrent` files with Torrenter.
+- `Torrenter-<version>-<commit>-portable` — the same files as a folder; run
+  `torrenter.exe` from it.
+
+Both include the Transmission daemon (`transmission-daemon.exe` from the official
+Transmission installer, with the libraries it needs) in `bin\`, with the licenses in
+`licenses\`. Nothing else needs to be installed.
+
+The app starts its own daemon with its own folder (`%LOCALAPPDATA%\torrenter\transmission`:
+torrents, resume data, daemon settings) on port 9092, so it does not share torrents with
+an installed Transmission (port 9091). The daemon closes when the app closes. Settings are
+kept in `%APPDATA%\torrenter` and stay after uninstalling.
+
+## Build
+
+Requirements: Rust (MSVC toolchain) and Visual Studio Build Tools with the C++ workload
+and the Windows SDK. The app looks for the daemon in `bin\` next to `torrenter.exe`, then
+next to it, then in `Program Files\Transmission` and `PATH`.
+
+```powershell
+cd windows
+cargo run                 # debug, with a console for the log
+cargo build --release     # target\release\torrenter.exe, no console
+```
+
+The installer: put `torrenter.exe`, `bin\` and `licenses\` in one folder and run
+[Inno Setup 6](https://jrsoftware.org/isinfo.php)
+(`iscc /DAppVersion=1.0.5 /DStageDir=<folder> windows\installer\torrenter.iss`),
+or see `.github/workflows/windows.yml`. The exe is linked with the static C runtime
+(`.cargo/config.toml`) and carries the icon and version info (`build.rs`).
+
+This folder is its own Cargo workspace with its own `Cargo.lock`, so the GPUI stack stays
+out of the Linux and Flatpak build. It also builds and runs on Linux (for development;
+the icons need the Segoe Fluent Icons font).
+
+Pass a magnet link or a `.torrent` file on the command line (`torrenter.exe file.torrent`)
+to open the Add Torrent dialog with it.
+
+For testing: `TT_THEME=dark|light` overrides the theme.
+
+## Status
+
+- [x] Sidebar: session speed and totals, the selected torrent (size, progress, transfer,
+      speed limits, timeline)
+- [x] Torrent list by sections (Downloading, Pending, Queued, Stopped, Seeding), progress,
+      seeders / leechers, speed limit indicator, Start / Stop, Remove; right-click menu
+      (Send to Pending, Open Folder, Copy Magnet Link, priority, Remove)
+- [x] Search (Ctrl+F), filter (several statuses at once), sort (saved)
+- [x] Keyboard: ↑ / ↓, Delete, Shift+Delete, Ctrl+O, Ctrl+U, Ctrl+?, Ctrl+Q
+- [x] Status bar: alternative speed limits (turtle), speeds, connection
+- [x] Add Torrent (link, magnet, `.torrent` file), Remove Torrent, Keyboard Shortcuts, About
+- [x] Own daemon (start, Reconnect, close on exit); installer with the daemon (GitHub Actions)
+- [ ] Properties (Info, Peers, Trackers, Files, Limits, Health)
+- [ ] Piece map
+- [ ] Preferences
+- [ ] Clipboard banner for magnet links
+- [ ] Single instance (a magnet link while the app runs opens a second window)
+- [ ] Tray icon (keep running in the notification area)

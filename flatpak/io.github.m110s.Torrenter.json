@@ -87,6 +87,7 @@
                     "path": "..",
                     "skip": [
                         "target",
+                        "windows",
                         ".git",
                         ".claude",
                         "CLAUDE.md",
