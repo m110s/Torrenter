@@ -4,7 +4,7 @@
 
 use crate::fluent::{Fluent, glyph, glyph_sized, icon, s};
 use crate::icons::{self, Svg};
-use crate::widgets::{Tip as _, card, menu_item, toggle_group, toggle_group_multi};
+use crate::widgets::{Tip as _, card, menu_quick_row, menu_row, toggle_group, toggle_group_multi};
 use crate::{AppView, Connection};
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -15,6 +15,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
+use std::rc::Rc;
 use torrenter_core::filter::{FILTER_DOWNLOADING, FILTER_QUEUED, FILTER_SEEDING, FILTER_STOPPED, matches_filter, matches_search};
 use torrenter_core::pending::has_pending_label;
 use torrenter_core::sections::{SortCriteria, SortDirection, compare_in_list, section_rank, section_title};
@@ -121,7 +122,7 @@ impl AppView {
             return self.render_placeholder(f).into_any_element();
         }
         // Tooltip reda ispod miša ne sme preko otvorenog dijaloga (dupli klik → Properties)
-        let tips = !window.has_active_dialog(cx);
+        let tips = !window.has_active_dialog(cx) && !self.menu_open;
         let slots = self.list_slots(cx);
         let mut rows: Vec<AnyElement> = Vec::with_capacity(slots.len());
         for (ix, slot) in slots.iter().enumerate() {
@@ -146,7 +147,22 @@ impl AppView {
             .flex_col()
             .children(rows)
             .context_menu(move |menu, window, cx| match view.upgrade() {
-                Some(this) => this.update(cx, |this, cx| this.torrent_menu(menu, window, cx)),
+                Some(this) => {
+                    // Dok je meni otvoren, tooltip reda ne sme preko njega
+                    let weak = this.downgrade();
+                    cx.subscribe_self(move |_, _: &DismissEvent, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            this.menu_open = false;
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                    this.update(cx, |this, cx| {
+                        this.menu_open = true;
+                        cx.notify();
+                        this.torrent_menu(menu, window, cx)
+                    })
+                }
                 None => menu,
             })
             .into_any_element()
@@ -370,6 +386,7 @@ impl AppView {
     /// Desni klik na torrent (Linux: context_menu.rs)
     fn torrent_menu(&mut self, menu: PopupMenu, _window: &mut Window, cx: &mut Context<Self>) -> PopupMenu {
         let Some(t) = self.selected_torrent().cloned() else { return menu };
+        let t_for_quick = t.clone();
         let view = cx.weak_entity();
         let running = t.status != 0;
         let priority = t.bandwidth_priority;
@@ -381,28 +398,45 @@ impl AppView {
                 let _ = view.update(cx, |this, cx| f(this, &t, window, cx));
             }
         };
-        menu.min_w(px(240.))
-            .item(menu_item(if running { "Stop" } else { "Start" }).on_click(act(|this, t, w, cx| this.start_stop(t, w, cx))))
-            .when(downloading, |m| {
-                m.item(menu_item("Send to Pending").on_click(act(|this, t, w, cx| this.send_to_pending(t.id, w, cx))))
+        // Gornji red ikonica kao u Windows 11 Explorer-u; ostalo su redovi sa
+        // ikonicom i prečicom desno
+        let (qview, qt) = (cx.weak_entity(), t_for_quick);
+        let quick = move |f: fn(&mut AppView, &TorrentInfo, &mut Window, &mut Context<AppView>)| -> Rc<dyn Fn(&mut Window, &mut App)> {
+            let view = qview.clone();
+            let t = qt.clone();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |this, cx| f(this, &t, window, cx));
             })
+        };
+        let quick_row = menu_quick_row(vec![
+            (
+                if running { icon::PAUSE } else { icon::PLAY },
+                if running { "Stop" } else { "Start" },
+                quick(|this, t, w, cx| this.start_stop(t, w, cx)),
+            ),
+            (icon::FOLDER_OPEN, "Open Folder", quick(|this, t, _, _| this.open_folder(t))),
+            (icon::LINK, "Copy Magnet Link", quick(|this, t, w, cx| this.copy_magnet(t.id, w, cx))),
+            (icon::DELETE, "Remove… (Delete)", quick(|this, t, w, cx| this.ask_remove(t.id, false, w, cx))),
+        ]);
+        let check = |on: bool| on.then_some(icon::CHECK_MARK);
+        menu.min_w(px(260.))
+            .item(quick_row)
             .separator()
-            .item(menu_item("Open Folder").on_click(act(|this, t, _, _| this.open_folder(t))))
-            .item(menu_item("Show Piece Map").on_click(act(|this, t, w, cx| {
+            .when(downloading, |m| {
+                m.item(menu_row(Some(icon::CLOCK), "Send to Pending", None).on_click(act(|this, t, w, cx| this.send_to_pending(t.id, w, cx))))
+            })
+            .item(menu_row(Some(icon::VIEW_ALL), "Show Piece Map", Some("Ctrl+M")).on_click(act(|this, t, w, cx| {
                 this.select(t.id, cx);
                 this.open_piece_map(w, cx);
             })))
-            .item(menu_item("Copy Magnet Link").on_click(act(|this, t, w, cx| this.copy_magnet(t.id, w, cx))))
-            .item(menu_item("Update Tracker").on_click(act(|this, t, w, cx| this.reannounce(t.id, w, cx))))
+            .item(menu_row(Some(icon::SYNC), "Update Tracker", None).on_click(act(|this, t, w, cx| this.reannounce(t.id, w, cx))))
             .separator()
-            .item(menu_item("High Priority").checked(priority == 1).on_click(act(|this, t, w, cx| this.set_priority(t.id, 1, w, cx))))
-            .item(menu_item("Normal Priority").checked(priority == 0).on_click(act(|this, t, w, cx| this.set_priority(t.id, 0, w, cx))))
-            .item(menu_item("Low Priority").checked(priority == -1).on_click(act(|this, t, w, cx| this.set_priority(t.id, -1, w, cx))))
+            .item(menu_row(check(priority == 1), "High Priority", None).on_click(act(|this, t, w, cx| this.set_priority(t.id, 1, w, cx))))
+            .item(menu_row(check(priority == 0), "Normal Priority", None).on_click(act(|this, t, w, cx| this.set_priority(t.id, 0, w, cx))))
+            .item(menu_row(check(priority == -1), "Low Priority", None).on_click(act(|this, t, w, cx| this.set_priority(t.id, -1, w, cx))))
             .separator()
-            .item(menu_item("Properties").on_click(act(|this, t, w, cx| this.open_properties(t.id, crate::properties::Tab::Info, w, cx))))
-            .separator()
-            .item(menu_item("Remove…").on_click(act(|this, t, w, cx| this.ask_remove(t.id, false, w, cx))))
-            .item(menu_item("Remove with Data…").on_click(act(|this, t, w, cx| this.ask_remove(t.id, true, w, cx))))
+            .item(menu_row(Some(icon::INFO), "Properties", Some("Enter")).on_click(act(|this, t, w, cx| this.open_properties(t.id, crate::properties::Tab::Info, w, cx))))
+            .item(menu_row(Some(icon::DELETE), "Remove with Data…", Some("Shift+Del")).on_click(act(|this, t, w, cx| this.ask_remove(t.id, true, w, cx))))
     }
 
     // ── Paneli ──────────────────────────────────────────────────────────────

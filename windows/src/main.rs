@@ -107,6 +107,8 @@ pub struct AppView {
     pub collapsed: HashSet<u8>,
     /// Traka napretka kao mapa delova za torrente koji se preuzimaju (id → ćelije 0..1)
     pub piece_bars: HashMap<i32, Vec<f32>>,
+    /// Meni desnog klika je otvoren (bez tooltip-a reda preko njega)
+    pub menu_open: bool,
     /// Piece map je otvoren dok postoji kanal (njegova petlja osvežavanja)
     pieces_tx: Option<tokio::sync::mpsc::UnboundedSender<()>>,
     pieces: Option<piece_map::Pieces>,
@@ -185,6 +187,7 @@ impl AppView {
             speed_hist: Default::default(),
             collapsed: cfg.collapsed_sections.iter().copied().collect(),
             piece_bars: HashMap::new(),
+            menu_open: false,
             pieces_tx: None,
             pieces: None,
             piece_map_closing: false,

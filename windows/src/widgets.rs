@@ -51,6 +51,53 @@ pub fn menu_item(label: impl Into<SharedString>) -> PopupMenuItem {
     .accessibility_label(label)
 }
 
+/// Red menija u stilu Windows 11 (Explorer): kolona ikonica levo, natpis, prečica
+/// desno sivim slovima. `icon` = `None` ostavlja prazno mesto da se natpisi poravnaju.
+/// Prečica je samo natpis — tasteri rade preko akcija prozora.
+pub fn menu_row(icon: Option<char>, label: impl Into<SharedString>, shortcut: Option<&'static str>) -> PopupMenuItem {
+    let label: SharedString = label.into();
+    let text = label.clone();
+    PopupMenuItem::element(move |_, cx| {
+        let f = crate::fluent::fluent(cx);
+        div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .gap(s(12.))
+            .py(s(4.))
+            .text_size(s(14.))
+            .whitespace_nowrap()
+            .child(div().w(s(16.)).flex().justify_center().children(icon.map(|i| crate::fluent::glyph(i).text_color(f.text1))))
+            .child(div().flex_1().child(text.clone()))
+            .children(shortcut.map(|k| div().pl(s(24.)).text_size(s(12.)).text_color(f.text3).child(k)))
+    })
+    .accessibility_label(label)
+}
+
+/// Gornji red menija sa dugmadima ikonica (kao Windows 11 Explorer: isecanje,
+/// kopiranje…). Klik na dugme izvrši radnju, a red kao stavka menija zatvori meni.
+pub fn menu_quick_row(buttons: Vec<(char, &'static str, Rc<dyn Fn(&mut Window, &mut App)>)>) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, cx| {
+        let f = crate::fluent::fluent(cx).clone();
+        div().flex_1().flex().items_center().justify_between().py(s(2.)).children(buttons.iter().enumerate().map(|(ix, (icon, tip, run))| {
+            let run = run.clone();
+            let hover = f.subtle_hover;
+            div()
+                .id(("menu-quick", ix))
+                .size(s(36.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .hover(move |d| d.bg(hover))
+                .tip(*tip)
+                .on_click(move |_, window, cx| run(window, cx))
+                .child(crate::fluent::glyph(*icon).text_color(f.text1))
+        }))
+    })
+    .accessibility_label("Quick actions")
+}
+
 /// Kartica (kao Adwaita .card u Linux verziji: radius 12 px, 1 px ivica).
 pub fn card(f: &Fluent) -> Div {
     div()
