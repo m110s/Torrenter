@@ -224,8 +224,29 @@ pub fn toggle_group(
     selected: usize,
     on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> Div {
-    let id: SharedString = id.into();
-    let on_select = Rc::new(on_select);
+    segmented_with(id.into(), f, labels, |ix| ix == selected, on_select)
+}
+
+/// Isti Segmented sa višestrukim izborom (filter; Toolkit: SelectionMode="Multiple")
+pub fn toggle_group_multi(
+    id: impl Into<SharedString>,
+    f: &Fluent,
+    labels: &[&str],
+    is_on: impl Fn(usize) -> bool,
+    on_click: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    segmented_with(id.into(), f, labels, is_on, on_click)
+}
+
+/// Segmented: siva podloga sa ivicom; izabrana stavka = kartica + accent crtica
+fn segmented_with(
+    id: SharedString,
+    f: &Fluent,
+    labels: &[&str],
+    is_on: impl Fn(usize) -> bool,
+    on_click: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    let on_click = Rc::new(on_click);
     div()
         .w_full()
         .flex()
@@ -236,8 +257,8 @@ pub fn toggle_group(
         .border_color(f.stroke)
         .bg(f.subtle_pressed)
         .children(labels.iter().enumerate().map(|(ix, label)| {
-            let on_select = on_select.clone();
-            let is_sel = ix == selected;
+            let on_click = on_click.clone();
+            let is_sel = is_on(ix);
             div()
                 .id(SharedString::from(format!("{id}-{ix}")))
                 .relative()
@@ -253,37 +274,8 @@ pub fn toggle_group(
                 .when(!is_sel, |d| d.hover(|st| st.bg(f.subtle_hover)))
                 .child(label.to_string())
                 .when(is_sel, |d| d.child(selection_pill(f, format!("{id}-pill-{ix}"))))
-                .on_click(move |_, window, cx| on_select(ix, window, cx))
+                .on_click(move |_, window, cx| on_click(ix, window, cx))
         }))
-}
-
-/// Višestruki izbor (filter) kao WinUI ToggleButton-i: uključen = accent podloga
-pub fn toggle_buttons(
-    id: &str,
-    f: &Fluent,
-    labels: &[&str],
-    is_on: impl Fn(usize) -> bool,
-    on_click: impl Fn(usize, &mut Window, &mut App) + 'static,
-) -> Div {
-    let on_click = Rc::new(on_click);
-    div().w_full().flex().gap(s(8.)).children(labels.iter().enumerate().map(|(ix, label)| {
-        let on_click = on_click.clone();
-        let on = is_on(ix);
-        div()
-            .id(SharedString::from(format!("{id}-{ix}")))
-            .flex_1()
-            .h(s(32.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(4.))
-            .border_1()
-            .cursor_pointer()
-            .when(on, |d| d.bg(f.accent).border_color(f.accent).text_color(f.on_accent).hover(|st| st.opacity(0.9)))
-            .when(!on, |d| d.bg(f.card).border_color(f.stroke).hover(|st| st.bg(f.subtle_hover)))
-            .child(label.to_string())
-            .on_click(move |_, window, cx| on_click(ix, window, cx))
-    }))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

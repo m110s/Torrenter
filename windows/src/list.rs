@@ -4,7 +4,7 @@
 
 use crate::fluent::{Fluent, glyph, glyph_sized, icon, s};
 use crate::icons::{self, Svg};
-use crate::widgets::{Tip as _, card, menu_item, toggle_buttons, toggle_group};
+use crate::widgets::{Tip as _, card, menu_item, toggle_group, toggle_group_multi};
 use crate::{AppView, Connection};
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -320,7 +320,7 @@ impl AppView {
         labels.extend(FILTERS.iter().map(|(_, l)| *l));
         let filter = &self.filter;
         let view = cx.weak_entity();
-        let row = toggle_buttons(
+        let row = toggle_group_multi(
             "filter",
             f,
             &labels,

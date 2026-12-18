@@ -908,7 +908,7 @@ pub fn open(app: WeakEntity<AppView>, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| PreferencesView::new(app, window, cx));
     window.open_dialog(cx, move |dialog, _, cx| {
         dialog
-            .bg(fluent(cx).card)
+            .bg(fluent(cx).chrome_solid)
             .title("Preferences")
             .w(px(600.))
             // Enter pripada poljima: ne zatvara dijalog
