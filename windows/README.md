@@ -7,8 +7,9 @@ periodic refresh, list sections, sorting and filtering, the pending queue.
 
 ## Install
 
-GitHub Actions builds the app on every push to `windows-gui` (Actions › Windows build ›
-Artifacts):
+Releases (with the Linux Flatpak) are on the
+[Releases](https://github.com/m110s/Torrenter/releases) page. GitHub Actions also builds the
+app on every push (Actions › Windows build › Artifacts):
 
 - `Torrenter-<version>-<commit>-setup` — installer. It installs for the current user
   without administrator rights (or for all users), adds a Start menu entry, an

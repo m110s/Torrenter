@@ -54,6 +54,19 @@
     <content_attribute id="social-info">mild</content_attribute>
   </content_rating>
   <releases>
+    <release version="1.1.0" date="2026-12-18">
+      <description>
+        <p>New in the torrent list, sidebar and Add dialog (Linux and Windows):</p>
+        <ul>
+          <li>Session Speed in the sidebar has a small bar chart of the last minute of download and upload speed; the peak is in the tooltip.</li>
+          <li>Section headers show how many torrents they have; a click hides or shows the section, and the choice is remembered.</li>
+          <li>The progress bar of a downloading torrent shows which parts have already arrived.</li>
+          <li>A small label after the name marks a torrent with an error, one being verified, one fetching its metadata and a stalled one.</li>
+          <li>The context menu has a row of quick actions (Start/Stop, Open Folder, Copy Magnet Link, Remove), shows keyboard shortcuts, and the priority is a radio choice.</li>
+          <li>Choose files before downloading (Add dialog, on by default): the torrent is added stopped and you pick its files in a folder tree; Download starts only the chosen files, Cancel removes the torrent. A magnet link waits for its file list.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.5" date="2026-12-13">
       <description>
         <p>The torrent list stays on the selected torrent after removing a torrent from the middle of the list, instead of scrolling back to the top.</p>

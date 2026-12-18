@@ -13,9 +13,12 @@ and shows your torrents grouped by what they are doing: downloading, waiting and
 
 ## Features
 
-- **Torrent list** grouped into *Downloading*, *Pending* and *Seeding*, with search, filters and sorting;
-  progress, speeds, peers and ETA at a glance.
-- **Sidebar** with session speeds and totals, and the selected torrent's transfer, limits and timeline.
+- **Torrent list** grouped into *Downloading*, *Pending* and *Seeding* (sections can be collapsed),
+  with search, filters and sorting; progress, speeds, peers and ETA at a glance. The progress bar of a
+  downloading torrent shows which parts have arrived, and a small label marks errors, verifying,
+  fetching metadata and stalled torrents.
+- **Choose files before downloading** — a new torrent waits while you pick its files in a folder tree.
+- **Sidebar** with session speeds (and a chart of the last minute) and totals, and the selected torrent's transfer, limits and timeline.
 - **Piece map** of the selected torrent.
 - **Properties** — information, peers (with countries), trackers, files (select, skip, priorities),
   speed limits and torrent health.
@@ -57,6 +60,13 @@ The Flatpak is a separate installation with its own torrents and settings.
 4. Start *Torrenter* from the app menu, or with `flatpak run io.github.m110s.Torrenter`.
 
 A newer version is installed the same way, over the old one. Remove: `flatpak uninstall --user io.github.m110s.Torrenter`
+
+## Install (Windows)
+
+Download `Torrenter-<version>-setup.exe` (installer: Start menu, uninstall in Settings › Apps) or
+`Torrenter-<version>-portable.zip` (unzip and start `torrenter.exe`) from the
+[latest release](https://github.com/m110s/Torrenter/releases/latest). Both include their own
+Transmission daemon; see [windows/README.md](windows/README.md).
 
 ## Building from source
 
