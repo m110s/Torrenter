@@ -1257,7 +1257,7 @@ impl PropertiesView {
 }
 
 /// Ikonica fajla po tipu (Linux: media accent, PDF crveno, arhive narandžasto, ostalo sivo)
-fn file_icon(name: &str, f: &Fluent) -> (char, Hsla) {
+pub(crate) fn file_icon(name: &str, f: &Fluent) -> (char, Hsla) {
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
     match ext.as_str() {
         "mkv" | "mp4" | "avi" | "mov" | "webm" | "m4v" | "wmv" | "ts" => (icon::VIDEO, f.accent),

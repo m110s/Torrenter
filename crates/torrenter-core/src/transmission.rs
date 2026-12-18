@@ -309,6 +309,20 @@ const TORRENT_LIGHT_FIELDS: &[&str] = &[
     "wanted",
 ];
 
+/// What `add_paused` adds
+pub enum AddSource {
+    /// Magnet link or torrent URL
+    Link(String),
+    /// `.torrent` file, base64
+    Metainfo(String),
+}
+
+pub struct AddedTorrent {
+    pub id: i32,
+    pub name: String,
+    pub duplicate: bool,
+}
+
 impl TransmissionClient {
     pub fn new(url: &str) -> anyhow::Result<Self> {
         Ok(Self {
@@ -642,6 +656,48 @@ impl TransmissionClient {
     // Dodana metoda za URL/magnet
     pub async fn add_torrent_url(&mut self, url: &str) -> anyhow::Result<()> {
         self.add_magnet(url, None).await
+    }
+
+    /// Add a torrent STOPPED (to choose its files first): `source` is a magnet / URL
+    /// (`filename`) or base64 `.torrent` data (`metainfo`). Returns the new torrent, or the
+    /// one already in the list (`duplicate`).
+    pub async fn add_paused(&mut self, source: &AddSource) -> anyhow::Result<AddedTorrent> {
+        let mut arguments = serde_json::json!({ "paused": true });
+        match source {
+            AddSource::Link(link) => arguments["filename"] = serde_json::json!(link),
+            AddSource::Metainfo(data) => arguments["metainfo"] = serde_json::json!(data),
+        }
+        let response = self.make_request("torrent-add", arguments).await?;
+        if response.result != "success" {
+            return Err(anyhow::anyhow!("Failed to add torrent: {}", response.result));
+        }
+        let args = response.arguments.unwrap_or_default();
+        let (torrent, duplicate) = match (args.get("torrent-added"), args.get("torrent-duplicate")) {
+            (Some(t), _) => (t, false),
+            (None, Some(t)) => (t, true),
+            _ => return Err(anyhow::anyhow!("torrent-add: no torrent in the response")),
+        };
+        Ok(AddedTorrent {
+            id: torrent.get("id").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
+            name: torrent.get("name").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+            duplicate,
+        })
+    }
+
+    /// File list of one torrent and how much of its metadata has arrived (a magnet has
+    /// no files until then) — for choosing files of a newly added torrent
+    pub async fn get_file_list(&mut self, id: i32) -> anyhow::Result<Option<TorrentInfo>> {
+        Ok(self
+            .torrent_get(
+                &[
+                    "id", "name", "status", "percentDone", "rateDownload", "rateUpload", "totalSize", "downloadedEver",
+                    "uploadedEver", "leftUntilDone", "files", "wanted", "metadataPercentComplete",
+                ],
+                Some(&[id]),
+            )
+            .await?
+            .into_iter()
+            .next())
     }
 
     // Ažurirana metoda za fajlove - prima base64 string umesto file path

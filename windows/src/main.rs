@@ -10,6 +10,7 @@
 
 mod about;
 mod add;
+mod choose_files;
 mod clipboard;
 #[allow(dead_code)]
 mod fluent;

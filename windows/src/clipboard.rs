@@ -6,7 +6,7 @@
 //! i kad prozor postane aktivan. Isti tekst se nudi samo jednom.
 
 use crate::fluent::{glyph, icon, s};
-use crate::{AppView, rpc};
+use crate::AppView;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::*;
 use torrenter_core::magnet::{display_name, is_magnet_link, magnet_info_hash, normalize_magnet};
@@ -46,15 +46,7 @@ impl AppView {
         let Some(link) = self.clip_offer.clone() else { return };
         self.dismiss_clipboard(cx);
         let link = normalize_magnet(&link);
-        self.run_action(
-            "Add magnet link",
-            rpc::call(move |mut c| async move {
-                let r = c.add_magnet(&link, None).await;
-                (c, r)
-            }),
-            window,
-            cx,
-        );
+        self.add_torrent(torrenter_core::transmission::AddSource::Link(link), window, cx);
     }
 
     pub fn render_clipboard_banner(&self, cx: &mut Context<Self>) -> AnyElement {

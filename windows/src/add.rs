@@ -8,8 +8,10 @@ use crate::widgets::group;
 use gpui_kit::component::{
     Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
+    checkbox::Checkbox,
     input::InputState,
 };
+use torrenter_core::transmission::AddSource;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::path::PathBuf;
@@ -25,6 +27,8 @@ pub enum Initial {
 pub struct AddForm {
     link: Entity<InputState>,
     file: Option<PathBuf>,
+    /// Pre preuzimanja izaberi fajlove (config `choose_files_on_add`)
+    choose: bool,
 }
 
 impl AddForm {
@@ -148,6 +152,19 @@ impl Render for AddForm {
                 vec![self.render_drop_area(&f, this, cx).into_any_element()],
                 false,
             ))
+            .child(
+                Checkbox::new("add-choose-files")
+                    .label("Choose files before downloading")
+                    .checked(self.choose)
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.choose = *checked;
+                        if let Ok(mut cfg) = torrenter_core::config::AppConfig::load() {
+                            cfg.choose_files_on_add = *checked;
+                            let _ = cfg.save();
+                        }
+                        cx.notify();
+                    })),
+            )
     }
 }
 
@@ -162,6 +179,7 @@ pub fn open(view: WeakEntity<AppView>, initial: Initial, window: &mut Window, cx
             Initial::File(p) => Some(p.clone()),
             _ => None,
         },
+        choose: torrenter_core::config::AppConfig::load().map(|c| c.choose_files_on_add).unwrap_or(true),
     });
     if matches!(initial, Initial::Empty | Initial::Link(_)) {
         let link = form.read(cx).link.clone();
@@ -210,42 +228,67 @@ fn submit(view: &WeakEntity<AppView>, form: &Entity<AddForm>, window: &mut Windo
         (form.link.read(cx).value().trim().to_string(), form.file.clone())
     };
     if let Some(path) = file {
-        let result = std::fs::read(&path).map_err(|e| e.to_string());
-        let _ = view.update(cx, |this, cx| match result {
+        match std::fs::read(&path) {
             Ok(bytes) => {
                 use base64::Engine as _;
                 let data = base64::prelude::BASE64_STANDARD.encode(bytes);
-                this.run_action(
-                    "Add torrent",
-                    crate::rpc::call(move |mut c| async move {
-                        let r = c.add_torrent_file(&data).await;
-                        (c, r)
-                    }),
-                    window,
-                    cx,
-                );
+                let _ = view.update(cx, |this, cx| this.add_torrent(AddSource::Metainfo(data), window, cx));
             }
             Err(e) => window.push_notification(
                 gpui_kit::component::notification::Notification::error(format!("Could not read {}: {}", path.display(), e)),
                 cx,
             ),
-        });
+        }
         return true;
     }
     if link.is_empty() {
         return false;
     }
     let link = torrenter_core::magnet::normalize_magnet(&link);
-    let _ = view.update(cx, |this, cx| {
-        this.run_action(
-            "Add torrent",
-            crate::rpc::call(move |mut c| async move {
-                let r = if link.starts_with("magnet:") { c.add_magnet(&link, None).await } else { c.add_torrent_url(&link).await };
-                (c, r)
-            }),
-            window,
-            cx,
-        );
-    });
+    let _ = view.update(cx, |this, cx| this.add_torrent(AddSource::Link(link), window, cx));
     true
+}
+
+impl AppView {
+    /// Dodaj torrent. Uz „Choose files before downloading“ se dodaje zaustavljen i otvara
+    /// izbor fajlova (`choose_files`); inače odmah počinje preuzimanje.
+    pub fn add_torrent(&mut self, source: AddSource, window: &mut Window, cx: &mut Context<Self>) {
+        let choose = torrenter_core::config::AppConfig::load().map(|c| c.choose_files_on_add).unwrap_or(true);
+        if !choose {
+            self.run_action(
+                "Add torrent",
+                crate::rpc::call(move |mut c| async move {
+                    let r = match &source {
+                        AddSource::Metainfo(data) => c.add_torrent_file(data).await,
+                        AddSource::Link(link) => c.add_magnet(link, None).await,
+                    };
+                    (c, r)
+                }),
+                window,
+                cx,
+            );
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            let result = crate::rpc::call(move |mut c| async move {
+                let r = c.add_paused(&source).await;
+                (c, r)
+            })
+            .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                use gpui_kit::component::notification::Notification;
+                match result {
+                    Ok(added) if added.duplicate => {
+                        window.push_notification(Notification::info(format!("\"{}\" is already in the list", added.name)), cx);
+                    }
+                    Ok(added) => {
+                        this.refresh();
+                        crate::choose_files::open(cx.entity().downgrade(), added.id, added.name, window, cx);
+                    }
+                    Err(e) => window.push_notification(Notification::error(format!("Add torrent: {}", e)), cx),
+                }
+            });
+        })
+        .detach();
+    }
 }

@@ -44,6 +44,14 @@ pub struct AppConfig {
     /// Sklopljene sekcije liste (`section_rank`) — za sada samo Windows verzija
     #[serde(default)]
     pub collapsed_sections: Vec<u8>,
+
+    /// Add Torrent: choose the files before the download starts (Windows)
+    #[serde(default = "default_true")]
+    pub choose_files_on_add: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_pex_enabled() -> bool {
@@ -107,6 +115,7 @@ impl Default for AppConfig {
             single_click_open: false, // Default: properties na dupli klik
             close_to_tray: false,
             collapsed_sections: Vec::new(),
+            choose_files_on_add: true,
         }
     }
 }
