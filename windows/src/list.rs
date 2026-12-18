@@ -8,7 +8,7 @@ use crate::widgets::{Tip as _, card, menu_item, menu_quick_row, menu_row};
 use crate::{AppView, Connection};
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
-    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu},
+    menu::PopupMenu,
     popover::Popover,
     spinner::Spinner,
     Sizable as _, WindowExt as _,
@@ -130,7 +130,6 @@ impl AppView {
                 }
             });
         }
-        let view = cx.weak_entity();
         div()
             .id("torrent-list")
             .size_full()
@@ -142,25 +141,7 @@ impl AppView {
             .flex()
             .flex_col()
             .children(rows)
-            .context_menu(move |menu, window, cx| match view.upgrade() {
-                Some(this) => {
-                    // Dok je meni otvoren, tooltip reda ne sme preko njega
-                    let weak = this.downgrade();
-                    cx.subscribe_self(move |_, _: &DismissEvent, cx| {
-                        let _ = weak.update(cx, |this, cx| {
-                            this.menu_open = false;
-                            cx.notify();
-                        });
-                    })
-                    .detach();
-                    this.update(cx, |this, cx| {
-                        this.menu_open = true;
-                        cx.notify();
-                        this.torrent_menu(menu, window, cx)
-                    })
-                }
-                None => menu,
-            })
+            .on_mouse_down(MouseButton::Right, cx.listener(|this, e: &MouseDownEvent, window, cx| this.open_torrent_menu(e.position, window, cx)))
             .into_any_element()
     }
 
@@ -379,11 +360,54 @@ impl AppView {
             )
     }
 
-    /// Desni klik na torrent (Linux: context_menu.rs)
-    fn torrent_menu(&mut self, menu: PopupMenu, _window: &mut Window, cx: &mut Context<Self>) -> PopupMenu {
-        let Some(t) = self.selected_torrent().cloned() else { return menu };
-        let t_for_quick = t.clone();
+    /// Desni klik: meni za izabrani torrent (red ga je već izabrao) na mestu klika
+    pub fn open_torrent_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(t) = self.selected_torrent().cloned() else { return };
         let view = cx.weak_entity();
+        let menu = PopupMenu::build(window, cx, move |menu, _, _| Self::torrent_menu(view, t, menu));
+        // Posle ovog klika GPUI fokusira listu (track_focus), pa fokus ide u meni
+        // tek posle obrade događaja — inače Esc i strelice ne stižu do menija
+        let focus = menu.focus_handle(cx);
+        window.defer(cx, move |window, cx| focus.focus(window, cx));
+        let sub = cx.subscribe(&menu, |this, menu, _: &DismissEvent, cx| {
+            // Desni klik dok je meni otvoren: stari se zatvara posle otvaranja novog
+            if this.ctx_menu.as_ref().is_some_and(|m| m.menu == menu) {
+                this.ctx_menu = None;
+                this.menu_open = false;
+                cx.notify();
+            }
+        });
+        self.ctx_menu = Some(CtxMenu { menu, position, _sub: sub });
+        // Dok je meni otvoren, tooltip reda ne sme preko njega
+        self.menu_open = true;
+        cx.notify();
+    }
+
+    /// Meni desnog klika iznad svega, sa senkom kao Windows 11
+    pub fn render_ctx_menu(&self, f: &Fluent, cx: &App) -> Option<AnyElement> {
+        let m = self.ctx_menu.as_ref()?;
+        Some(
+            deferred(
+                div()
+                    .absolute()
+                    .size_full()
+                    // Lista iza menija se ne pomera točkićem (kao `context_menu`)
+                    .on_scroll(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        anchored().position(m.position).snap_to_window_with_margin(px(8.)).child(
+                            div().rounded(crate::widgets::menu_radius(cx)).shadow(crate::widgets::menu_shadow(f)).child(m.menu.clone()),
+                        ),
+                    ),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
+    }
+
+    /// Desni klik na torrent (Linux: context_menu.rs)
+    fn torrent_menu(view: WeakEntity<AppView>, t: TorrentInfo, menu: PopupMenu) -> PopupMenu {
+        let t_for_quick = t.clone();
+        let qview = view.clone();
         let running = t.status != 0;
         let priority = t.bandwidth_priority;
         let downloading = t.status == 4;
@@ -396,7 +420,7 @@ impl AppView {
         };
         // Gornji red ikonica kao u Windows 11 Explorer-u; ostalo su redovi sa
         // ikonicom i prečicom desno
-        let (qview, qt) = (cx.weak_entity(), t_for_quick);
+        let qt = t_for_quick;
         let quick = move |f: fn(&mut AppView, &TorrentInfo, &mut Window, &mut Context<AppView>)| -> Rc<dyn Fn(&mut Window, &mut App)> {
             let view = qview.clone();
             let t = qt.clone();
@@ -446,6 +470,7 @@ impl AppView {
         let view = cx.weak_entity();
         Popover::new("filter-menu")
             .anchor(Anchor::TopRight)
+            .shadow(crate::widgets::menu_shadow(f))
             .trigger(
                 Button::new("filter")
                     .ghost()
@@ -506,14 +531,11 @@ impl AppView {
     }
 
     /// Sortiranje: meni sa kvačicom na izabranom kriterijumu, pa smer
-    pub fn render_sort_button(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn render_sort_button(&self, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (sort, direction) = (self.sort, self.direction);
         let view = cx.weak_entity();
-        Button::new("sort")
-            .ghost()
-            .tooltip("Sort torrents")
-            .child(img(icons::image(Svg::Sort, f.text1)).size(s(16.)))
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+        let trigger = Button::new("sort").ghost().tooltip("Sort torrents").child(img(icons::image(Svg::Sort, f.text1)).size(s(16.)));
+        crate::widgets::shadow_dropdown("sort-menu", Anchor::TopRight, trigger, f, window, cx, move |mut menu, _, _| {
                 for (criteria, label) in SORT_CRITERIA {
                     let view = view.clone();
                     menu = menu.item(menu_item(label).checked(criteria == sort).on_click(move |_, _, cx| {
@@ -795,4 +817,11 @@ fn tooltip_text(t: &TorrentInfo) -> String {
         }
     ));
     lines.join("\n")
+}
+
+/// Otvoren meni desnog klika (`AppView::ctx_menu`)
+pub struct CtxMenu {
+    menu: Entity<PopupMenu>,
+    position: Point<Pixels>,
+    _sub: Subscription,
 }

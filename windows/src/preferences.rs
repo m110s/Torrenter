@@ -15,7 +15,6 @@ use gpui_kit::component::{
     Disableable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState},
-    menu::DropdownMenu as _,
     notification::Notification,
     scroll::ScrollableElement as _,
     switch::Switch,
@@ -724,7 +723,7 @@ impl PreferencesView {
         vec![location.into_any_element(), speed.into_any_element(), alt, queue]
     }
 
-    fn network_page(&mut self, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn network_page(&mut self, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let loaded = self.loaded();
         let (encryption, random, forwarding) = match &self.daemon {
             Daemon::Loaded(s) => (s.encryption.clone(), s.peer_port_random, s.port_forwarding_enabled),
@@ -734,7 +733,7 @@ impl PreferencesView {
             f,
             "Connection Encryption",
             "BitTorrent Protocol Encryption for improved privacy",
-            vec![self.encryption_row(&encryption, loaded, f, cx)],
+            vec![self.encryption_row(&encryption, loaded, f, window, cx)],
         );
         let port = self.daemon_group(
             f,
@@ -864,41 +863,37 @@ impl PreferencesView {
     }
 
     /// Encryption Mode (Linux: ComboRow): vrednost + strelica, meni
-    fn encryption_row(&self, current: &str, enabled: bool, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
+    fn encryption_row(&self, current: &str, enabled: bool, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.weak_entity();
         let current = current.to_string();
         let label = ENCRYPTION.iter().find(|(v, _)| *v == current).map(|(_, l)| *l).unwrap_or(ENCRYPTION[0].1);
+        let trigger = Button::new("encryption").ghost().disabled(!enabled).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(s(8.))
+                .text_base()
+                .font_weight(FontWeight::NORMAL)
+                .child(label)
+                .child(glyph_sized(icon::CHEVRON_DOWN, 10.)),
+        );
+        let menu = crate::widgets::shadow_dropdown("encryption-menu", Anchor::TopRight, trigger, f, window, cx, move |mut menu, _, _| {
+            menu = menu.min_w(px(180.));
+            for (value, label) in ENCRYPTION {
+                let view = view.clone();
+                menu = menu.item(menu_item(label).checked(value == current).on_click(move |_, window, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.with_daemon(|s| s.encryption = value.to_string());
+                        this.session_set("Encryption mode", serde_json::json!({ "encryption": value }), window, cx);
+                        cx.notify();
+                    });
+                }));
+            }
+            menu
+        });
         row()
             .child(row_title(f, "Encryption Mode", None))
-            .child(
-                Button::new("encryption")
-                    .ghost()
-                    .disabled(!enabled)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(s(8.))
-                            .text_base()
-                            .font_weight(FontWeight::NORMAL)
-                            .child(label)
-                            .child(glyph_sized(icon::CHEVRON_DOWN, 10.)),
-                    )
-                    .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
-                        menu = menu.min_w(px(180.));
-                        for (value, label) in ENCRYPTION {
-                            let view = view.clone();
-                            menu = menu.item(menu_item(label).checked(value == current).on_click(move |_, window, cx| {
-                                let _ = view.update(cx, |this, cx| {
-                                    this.with_daemon(|s| s.encryption = value.to_string());
-                                    this.session_set("Encryption mode", serde_json::json!({ "encryption": value }), window, cx);
-                                    cx.notify();
-                                });
-                            }));
-                        }
-                        menu
-                    }),
-            )
+            .child(menu)
             .into_any_element()
     }
 }

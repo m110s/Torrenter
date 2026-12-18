@@ -1,7 +1,7 @@
 //! Small Fluent-style building blocks shared by the tabs.
 
 use crate::fluent::{Fluent, glyph, s};
-use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -534,4 +534,67 @@ pub fn text_input(
     gpui_kit::component::input::Input::new(state)
         .focus_bordered(false)
         .when(focused, |i| i.border_color(f.accent))
+}
+
+// ── Meniji sa senkom (Windows 11) ───────────────────────────────────────────
+
+/// Senka menija kao Windows 11 flyout (CSS ~ `0 8px 16px`, ovde je blur sigma = pola
+/// CSS vrednosti). GPUI Kit meniji imaju samo tanku senku od 2–3 px; ova ide ispod
+/// nje i podiže meni od prozora.
+pub fn menu_shadow(f: &Fluent) -> Vec<BoxShadow> {
+    let (wide, near) = if f.dark { (0.5, 0.3) } else { (0.2, 0.1) };
+    vec![
+        BoxShadow::new(px(0.), px(8.), hsla(0., 0., 0., wide)).blur_radius(px(8.)),
+        BoxShadow::new(px(0.), px(2.), hsla(0., 0., 0., near)).blur_radius(px(2.)),
+    ]
+}
+
+/// Zaobljenje menija (GPUI Kit: `theme.radius`, najviše 8 px) — senka mora da prati ivicu
+pub fn menu_radius(cx: &App) -> Pixels {
+    use gpui_kit::component::ActiveTheme as _;
+    cx.theme().radius.min(px(8.))
+}
+
+/// Padajući meni (kao `dropdown_menu_with_anchor`) sa senkom [`menu_shadow`].
+/// Isto ponašanje: meni se pravi pri otvaranju, zatvara se posle klika na stavku.
+pub fn shadow_dropdown(
+    id: impl Into<SharedString>,
+    anchor: Anchor,
+    trigger: gpui_kit::component::button::Button,
+    f: &Fluent,
+    window: &mut Window,
+    cx: &mut App,
+    builder: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+) -> gpui_kit::component::popover::Popover {
+    let id: SharedString = id.into();
+    let builder = Rc::new(builder);
+    let menu_state = window.use_keyed_state(SharedString::from(format!("{id}-menu")), cx, |_, _| None::<Entity<PopupMenu>>);
+    gpui_kit::component::popover::Popover::new(id)
+        .appearance(false)
+        .overlay_closable(false)
+        .trigger(trigger)
+        .anchor(anchor)
+        .rounded(menu_radius(cx))
+        .shadow(menu_shadow(f))
+        .content(move |_, window, cx| {
+            if let Some(menu) = menu_state.read(cx).clone() {
+                return menu;
+            }
+            let builder = builder.clone();
+            let menu = PopupMenu::build(window, cx, move |menu, window, cx| builder(menu, window, cx));
+            menu.focus_handle(cx).focus(window, cx);
+            // Weak: meni živi u menu_state, jaka referenca bi napravila krug
+            let popover = cx.entity().downgrade();
+            let state = menu_state.downgrade();
+            window
+                .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
+                    if let Some(popover) = popover.upgrade() {
+                        popover.update(cx, |p, cx| p.dismiss(window, cx));
+                    }
+                    let _ = state.update(cx, |s, _| *s = None);
+                })
+                .detach();
+            menu_state.update(cx, |s, _| *s = Some(menu.clone()));
+            menu
+        })
 }

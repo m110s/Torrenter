@@ -35,7 +35,6 @@ use gpui_kit::component::{
     TitleBar, WindowExt as _,
     button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState},
-    menu::DropdownMenu as _,
     notification::Notification,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -106,6 +105,8 @@ pub struct AppView {
     pub piece_bars: HashMap<i32, Vec<f32>>,
     /// Meni desnog klika je otvoren (bez tooltip-a reda preko njega)
     pub menu_open: bool,
+    /// Meni desnog klika: sopstveni umesto `context_menu`, da bi imao senku (list.rs)
+    pub ctx_menu: Option<list::CtxMenu>,
     /// Piece map je otvoren dok postoji kanal (njegova petlja osvežavanja)
     pieces_tx: Option<tokio::sync::mpsc::UnboundedSender<()>>,
     pieces: Option<piece_map::Pieces>,
@@ -181,6 +182,7 @@ impl AppView {
             collapsed: cfg.collapsed_sections.iter().copied().collect(),
             piece_bars: HashMap::new(),
             menu_open: false,
+            ctx_menu: None,
             pieces_tx: None,
             pieces: None,
             piece_map_closing: false,
@@ -771,7 +773,7 @@ impl AppView {
 
     /// Dve header trake u jednom title bar-u: sidebar (+, „Torrenter“, meni) i
     /// lista (pretraga, filter, sortiranje desno), pa dugmad prozora
-    fn render_title_bar(&self, f: &Fluent, sidebar_w: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_title_bar(&self, f: &Fluent, sidebar_w: Pixels, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let search_active = !self.search.read(cx).value().is_empty();
         TitleBar::new()
             .pl_0()
@@ -823,7 +825,7 @@ impl AppView {
                             .bottom_0()
                             .flex()
                             .items_center()
-                            .child(self.main_menu()),
+                            .child(self.main_menu(f, window, cx)),
                     ),
             )
             .child(
@@ -844,7 +846,7 @@ impl AppView {
                         cx.listener(|this, _, window, cx| this.toggle_search(window, cx)),
                     ))
                     .child(self.render_filter_button(f, cx))
-                    .child(self.render_sort_button(f, cx)),
+                    .child(self.render_sort_button(f, window, cx)),
             )
     }
 
@@ -862,13 +864,10 @@ impl AppView {
     }
 
     /// Glavni meni (Linux: gio::Menu u sidebar header-u)
-    fn main_menu(&self) -> impl IntoElement {
+    fn main_menu(&self, f: &Fluent, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focus = self.focus.clone();
-        Button::new("main-menu")
-            .ghost()
-            .tooltip("Main Menu")
-            .child(glyph(icon::MENU))
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        let trigger = Button::new("main-menu").ghost().tooltip("Main Menu").child(glyph(icon::MENU));
+        crate::widgets::shadow_dropdown("main-menu-popup", Anchor::TopRight, trigger, f, window, cx, move |menu, _, _| {
                 menu.min_w(px(280.))
                     .action_context(focus.clone())
                     .item(menu_item("Add Torrent File…").action(Box::new(AddFile)))
@@ -908,7 +907,8 @@ impl Render for AppView {
             .bg(f.layer)
             .font_family(fluent::ui_font())
             .text_color(f.text1)
-            .child(self.render_title_bar(&f, sidebar_w, cx))
+            .when_some(self.render_ctx_menu(&f, cx), |d, menu| d.child(menu))
+            .child(self.render_title_bar(&f, sidebar_w, window, cx))
             .child(
                 div()
                     .flex()

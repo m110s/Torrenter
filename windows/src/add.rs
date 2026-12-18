@@ -3,13 +3,13 @@
 //! fajla, Ctrl+U fokusira polje za link.
 
 use crate::AppView;
-use crate::fluent::{fluent, glyph, icon, s};
+use crate::fluent::{fluent, glyph, icon, s, Fluent};
 use crate::widgets::group;
 use gpui_kit::component::{
     Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
-    input::InputState,
+    input::{Input, InputEvent, InputState},
 };
 use torrenter_core::transmission::AddSource;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -127,6 +127,18 @@ fn dropped_torrent(paths: &[PathBuf]) -> Option<PathBuf> {
     paths.iter().find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("torrent")) && p.is_file()).cloned()
 }
 
+impl AddForm {
+    /// Polje za link bez sopstvenog okvira: plava ivica fokusa ide oko cele kartice
+    fn render_link_card(&self, f: &Fluent, window: &Window, cx: &App) -> Div {
+        let focused = self.link.read(cx).focus_handle(cx).is_focused(window);
+        crate::widgets::card(f)
+            .when(focused, |d| d.border_color(f.accent))
+            .px(s(12.))
+            .py(s(10.))
+            .child(Input::new(&self.link).appearance(false).cleanable(true).prefix(glyph(icon::LINK).text_color(f.text2)))
+    }
+}
+
 impl Render for AddForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
@@ -141,8 +153,8 @@ impl Render for AddForm {
                 "From URL or Magnet Link",
                 Some("Paste a torrent URL or magnet link below"),
                 None,
-                vec![div().p(s(12.)).child(crate::widgets::text_input(&self.link, &f, window, cx).cleanable(true).prefix(glyph(icon::LINK).text_color(f.text2))).into_any_element()],
-                true,
+                vec![self.render_link_card(&f, window, cx).into_any_element()],
+                false,
             ))
             .child(group(
                 &f,
@@ -174,13 +186,23 @@ pub fn open(view: WeakEntity<AppView>, initial: Initial, window: &mut Window, cx
         Initial::Link(l) => l.clone(),
         _ => String::new(),
     };
-    let form = cx.new(|cx| AddForm {
-        link: cx.new(|cx| InputState::new(window, cx).placeholder("Torrent URL or Magnet Link").default_value(link_value)),
-        file: match &initial {
-            Initial::File(p) => Some(p.clone()),
-            _ => None,
-        },
-        choose: torrenter_core::config::AppConfig::load().map(|c| c.choose_files_on_add).unwrap_or(true),
+    let form = cx.new(|cx| {
+        let link = cx.new(|cx| InputState::new(window, cx).placeholder("Torrent URL or Magnet Link").default_value(link_value));
+        // Okvir kartice prati fokus polja
+        cx.subscribe(&link, |_, _, e: &InputEvent, cx| {
+            if matches!(e, InputEvent::Focus | InputEvent::Blur) {
+                cx.notify();
+            }
+        })
+        .detach();
+        AddForm {
+            link,
+            file: match &initial {
+                Initial::File(p) => Some(p.clone()),
+                _ => None,
+            },
+            choose: torrenter_core::config::AppConfig::load().map(|c| c.choose_files_on_add).unwrap_or(true),
+        }
     });
     if matches!(initial, Initial::Empty | Initial::Link(_)) {
         let link = form.read(cx).link.clone();
