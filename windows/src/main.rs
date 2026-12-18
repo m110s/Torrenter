@@ -10,6 +10,7 @@
 
 mod about;
 mod add;
+mod clipboard;
 #[allow(dead_code)]
 mod fluent;
 mod icons;
@@ -21,6 +22,7 @@ mod remove;
 mod rpc;
 mod shell;
 mod shortcuts;
+mod single_instance;
 mod sidebar;
 #[allow(dead_code)]
 mod widgets;
@@ -90,6 +92,9 @@ pub struct AppView {
     /// Piece map je otvoren dok postoji kanal (njegova petlja osvežavanja)
     pieces_tx: Option<tokio::sync::mpsc::UnboundedSender<()>>,
     pieces: Option<piece_map::Pieces>,
+    /// Clipboard banner: poslednji viđeni tekst i magnet koji se nudi
+    clip_last: String,
+    clip_offer: Option<String>,
     refresh_tx: tokio::sync::mpsc::UnboundedSender<()>,
     pub list_scroll: ScrollHandle,
     pub list_focus: FocusHandle,
@@ -100,11 +105,22 @@ pub struct AppView {
 }
 
 impl AppView {
-    fn new(dark: bool, mica: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        dark: bool,
+        mica: bool,
+        messages: Option<futures::channel::mpsc::UnboundedReceiver<String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let cfg = AppConfig::load().unwrap_or_default();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search torrents"));
         let subscriptions = vec![
             cx.observe_window_appearance(window, |this: &mut Self, window, cx| this.apply_theme(window, cx)),
+            cx.observe_window_activation(window, |this: &mut Self, window, cx| {
+                if window.is_window_active() {
+                    this.check_clipboard(cx);
+                }
+            }),
             cx.subscribe_in(&search, window, |_, _, e: &InputEvent, _, cx| {
                 if matches!(e, InputEvent::Change) {
                     cx.notify();
@@ -137,6 +153,8 @@ impl AppView {
             single_click_open: cfg.single_click_open,
             pieces_tx: None,
             pieces: None,
+            clip_last: String::new(),
+            clip_offer: None,
             refresh_tx,
             list_scroll: ScrollHandle::new(),
             list_focus,
@@ -150,6 +168,24 @@ impl AppView {
         // torrenter.exe <magnet | .torrent> („Open with“, magnet linkovi iz pregledača)
         if let Some(arg) = std::env::args().nth(1) {
             this.open_argument(arg, window, cx);
+        }
+        // Sledeća pokretanja (single instance): prozor napred, Add Torrent sa argumentom
+        if let Some(mut messages) = messages {
+            cx.spawn_in(window, async move |this, cx| {
+                use futures::StreamExt as _;
+                while let Some(message) = messages.next().await {
+                    let ok = this.update_in(cx, |this, window, cx| {
+                        window.activate_window();
+                        if !message.is_empty() {
+                            this.open_argument(message, window, cx);
+                        }
+                    });
+                    if ok.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
         }
         this
     }
@@ -253,6 +289,7 @@ impl AppView {
                     self.alt = snap.alt_speed;
                 }
                 self.keep_selection(cx);
+                self.check_clipboard(cx);
                 cx.notify();
                 Some(self.torrents.clone())
             }
@@ -755,7 +792,14 @@ impl Render for AppView {
                             .when(self.filter_open, |d| d.child(self.render_filter_panel(&f, cx)))
                             .when(self.sort_open, |d| d.child(self.render_sort_panel(&f, cx)))
                             .child(self.render_banner(&f, cx))
-                            .child(div().flex_1().min_h_0().child(self.render_list(&f, window, cx)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .relative()
+                                    .child(self.render_list(&f, window, cx))
+                                    .child(self.render_clipboard_banner(cx)),
+                            )
                             .child(self.render_status_bar(&f, cx)),
                     ),
             )
@@ -851,6 +895,12 @@ fn quit(window: &mut Window, cx: &mut App) {
 }
 
 fn main() {
+    // Već radi: pošalji mu argument (magnet link / .torrent) i izađi
+    let messages = match single_instance::claim(&single_instance::message(std::env::args().nth(1))) {
+        single_instance::Claim::Primary(rx) => rx,
+        single_instance::Claim::Secondary => return,
+    };
+    let mut messages = Some(messages);
     let cfg = AppConfig::load().unwrap_or_default();
     config::set_transmission_url(&cfg.transmission_url);
 
@@ -898,7 +948,8 @@ fn main() {
                 torrenter_core::daemon::stop_daemon_if_started_by_us();
                 true
             });
-            cx.new(|cx| AppView::new(dark, mica, window, cx))
+            let messages = messages.take();
+            cx.new(|cx| AppView::new(dark, mica, messages, window, cx))
         })
         .detach_and_log_err(cx);
     });

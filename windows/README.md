@@ -70,6 +70,7 @@ For testing: `TT_THEME=dark|light` overrides the theme.
   connection test, DHT / PEX, download folder, speed limits, alternative limits, queue,
   encryption, port, peer limits
 - [x] Piece map (Ctrl+M, title bar button, "Show Piece Map" in the torrent menu)
-- [ ] Clipboard banner for magnet links
-- [ ] Single instance (a magnet link while the app runs opens a second window)
+- [x] Clipboard banner for magnet links (not for torrents already in the list)
+- [x] Single instance: a magnet link or `.torrent` file opened while the app runs goes to the
+  running window (named pipe)
 - [ ] Tray icon (keep running in the notification area)
