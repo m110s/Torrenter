@@ -94,6 +94,8 @@ pub struct AppView {
     /// Tekst banera ostaje dok se baner zatvara
     conn_shown: String,
     clip_shown: String,
+    /// Torrenti za koje je „Download Completed“ već prijavljen (ili su bili gotovi na startu)
+    completed_seen: HashSet<i32>,
     /// (downloaded_ever, uploaded_ever) pri prvom viđenju — „Session“ vrednosti
     pub baseline: HashMap<i32, (i64, i64)>,
     pub app_start: i64,
@@ -170,6 +172,7 @@ impl AppView {
             clip_reveal: Default::default(),
             conn_shown: String::new(),
             clip_shown: String::new(),
+            completed_seen: HashSet::new(),
             baseline: HashMap::new(),
             app_start,
             single_click_open: cfg.single_click_open,
@@ -329,6 +332,7 @@ impl AppView {
                     self.alt = snap.alt_speed;
                 }
                 self.keep_selection(cx);
+                self.check_completions(cx);
                 self.check_clipboard(cx);
                 self.update_tray();
                 cx.notify();
@@ -506,6 +510,40 @@ impl AppView {
             });
         })
         .detach();
+    }
+
+    /// Update Tracker (Linux: context meni › torrent-reannounce)
+    pub fn reannounce(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_action(
+            "Update Tracker",
+            rpc::call(move |mut c| async move {
+                let r = c.set_torrent_action(id, "torrent-reannounce").await;
+                (c, r)
+            }),
+            window,
+            cx,
+        );
+    }
+
+    /// „Download Completed“ (Linux: torrent_list/refresh.rs): obaveštenje kad torrent
+    /// završi preuzimanje. Prvih 30 s se završeni samo beleže (bez obaveštenja za
+    /// torrente koji su već bili gotovi); merilo je ukupni napredak, ne wanted fajlovi.
+    fn check_completions(&mut self, cx: &mut Context<Self>) {
+        let startup = now() - self.app_start < 30;
+        for t in &self.torrents {
+            if t.percent_done >= 1.0 && t.status == 6 {
+                if self.completed_seen.insert(t.id) && !startup {
+                    cx.show_system_notification(SystemNotification {
+                        tag: "download-completed".into(),
+                        title: "Download Completed".into(),
+                        body: format!("✅ {}", torrenter_core::truncate_chars(&t.name, 50)).into(),
+                        actions: Vec::new(),
+                    });
+                }
+            } else if t.percent_done < 1.0 {
+                self.completed_seen.remove(&t.id);
+            }
+        }
     }
 
     pub fn set_priority(&mut self, id: i32, priority: i32, window: &mut Window, cx: &mut Context<Self>) {
@@ -1039,6 +1077,14 @@ fn main() {
 
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
+        // Windows AppUserModelID — potreban za toast obaveštenja („Download Completed“)
+        cx.set_app_identity("io.github.m110s.Torrenter", "Torrenter");
+        // Klik na obaveštenje: prikaži prozor (i kad je sakriven u tray-u)
+        cx.on_system_notification_response(|_, cx| {
+            for handle in cx.windows() {
+                let _ = handle.update(cx, |_, window, _| tray::show_window(window));
+            }
+        });
         cx.bind_keys([
             KeyBinding::new("ctrl-o", AddFile, None),
             KeyBinding::new("ctrl-u", AddMagnet, None),

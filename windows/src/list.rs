@@ -300,6 +300,7 @@ impl AppView {
                 this.open_piece_map(w, cx);
             })))
             .item(menu_item("Copy Magnet Link").on_click(act(|this, t, w, cx| this.copy_magnet(t.id, w, cx))))
+            .item(menu_item("Update Tracker").on_click(act(|this, t, w, cx| this.reannounce(t.id, w, cx))))
             .separator()
             .item(menu_item("High Priority").checked(priority == 1).on_click(act(|this, t, w, cx| this.set_priority(t.id, 1, w, cx))))
             .item(menu_item("Normal Priority").checked(priority == 0).on_click(act(|this, t, w, cx| this.set_priority(t.id, 0, w, cx))))

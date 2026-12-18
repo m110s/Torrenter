@@ -1,11 +1,12 @@
 //! Add Torrent (Linux: dialogs/add_torrent.rs): torrent URL ili magnet link, ili .torrent
-//! fajl (Browse files…). Ctrl+O odmah otvara izbor fajla, Ctrl+U fokusira polje za link.
+//! fajl (Browse files… ili prevlačenje u isprekidani okvir). Ctrl+O odmah otvara izbor
+//! fajla, Ctrl+U fokusira polje za link.
 
 use crate::AppView;
 use crate::fluent::{fluent, glyph, icon, s};
 use crate::widgets::group;
 use gpui_kit::component::{
-    WindowExt as _,
+    Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     input::{Input, InputState},
 };
@@ -51,14 +52,80 @@ impl AddForm {
     }
 }
 
+impl AddForm {
+    /// Linux .torrent-drop-area: isprekidan okvir, „Drag .torrent file here“, or, Browse
+    fn render_drop_area(&self, f: &crate::fluent::Fluent, this: Entity<Self>, cx: &mut Context<Self>) -> impl IntoElement {
+        let accent = f.accent;
+        let (status, selected) = match &self.file {
+            Some(p) => (format!("Selected: {}", p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()), true),
+            None => ("No file selected".to_string(), false),
+        };
+        div()
+            .id("torrent-drop-area")
+            .m(s(4.))
+            .min_h(s(120.))
+            .p(s(16.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(s(8.))
+            .rounded(px(12.))
+            .border(px(3.))
+            .border_dashed()
+            .border_color(f.text3.opacity(0.3))
+            .hover(move |st| st.border_color(accent).bg(accent.opacity(0.05)))
+            .drag_over::<ExternalPaths>(move |st, _, _, _| st.border_color(accent).bg(accent.opacity(0.12)))
+            .can_drop(|value, _, _| value.downcast_ref::<ExternalPaths>().is_some_and(|p| dropped_torrent(p.paths()).is_some()))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                if let Some(path) = dropped_torrent(paths.paths()) {
+                    this.file = Some(path);
+                    cx.notify();
+                }
+            }))
+            .child(glyph(icon::DOCUMENT).text_size(s(32.)).text_color(f.text2))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child("Drag .torrent file here"))
+            .child(div().text_sm().text_color(f.text2).child("or"))
+            .child(
+                Button::new("browse")
+                    .primary()
+                    .label("Browse files…")
+                    .on_click(move |_, window, cx| AddForm::pick_file(this.clone(), window, cx)),
+            )
+            .child(
+                div()
+                    .max_w_full()
+                    .flex()
+                    .items_center()
+                    .gap(s(4.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
+                            .when(!selected, |d| d.text_color(f.text2))
+                            .child(status),
+                    )
+                    .when(selected, |d| {
+                        d.child(Button::new("clear-file").ghost().small().child(glyph(icon::CANCEL)).on_click(cx.listener(|this, _, _, cx| {
+                            this.file = None;
+                            cx.notify();
+                        })))
+                    }),
+            )
+    }
+}
+
+/// Prvi prevučen .torrent fajl (Linux prihvata samo .torrent)
+fn dropped_torrent(paths: &[PathBuf]) -> Option<PathBuf> {
+    paths.iter().find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("torrent")) && p.is_file()).cloned()
+}
+
 impl Render for AddForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
         let this = cx.entity();
-        let file_text = match &self.file {
-            Some(p) => format!("Selected: {}", p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()),
-            None => "No file selected".to_string(),
-        };
         div()
             .flex()
             .flex_col()
@@ -75,25 +142,9 @@ impl Render for AddForm {
             .child(group(
                 &f,
                 "From Torrent File",
-                Some("Select a .torrent file"),
+                Some("Select a .torrent file or drag and drop it below"),
                 None,
-                vec![div()
-                    .flex()
-                    .items_center()
-                    .gap(s(12.))
-                    .child(
-                        Button::new("browse")
-                            .label("Browse files…")
-                            .on_click(move |_, window, cx| AddForm::pick_file(this.clone(), window, cx)),
-                    )
-                    .child(div().flex_1().min_w_0().truncate().text_color(f.text2).child(file_text))
-                    .when(self.file.is_some(), |d| {
-                        d.child(Button::new("clear-file").ghost().child(glyph(icon::CANCEL)).on_click(cx.listener(|this, _, _, cx| {
-                            this.file = None;
-                            cx.notify();
-                        })))
-                    })
-                    .into_any_element()],
+                vec![self.render_drop_area(&f, this, cx).into_any_element()],
                 false,
             ))
     }

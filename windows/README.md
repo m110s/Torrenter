@@ -58,11 +58,12 @@ For testing: `TT_THEME=dark|light` overrides the theme.
       speed limits, timeline)
 - [x] Torrent list by sections (Downloading, Pending, Queued, Stopped, Seeding), progress,
       seeders / leechers, speed limit indicator, Start / Stop, Remove; right-click menu
-      (Send to Pending, Open Folder, Copy Magnet Link, priority, Remove)
+      (Send to Pending, Open Folder, Show Piece Map, Copy Magnet Link, Update Tracker, priority,
+      Properties, Remove)
 - [x] Search (Ctrl+F), filter (several statuses at once), sort (saved)
 - [x] Keyboard: ↑ / ↓, Enter, Delete, Shift+Delete, Ctrl+O, Ctrl+U, Ctrl+M, Ctrl+,, Ctrl+?, Ctrl+Q
 - [x] Status bar: alternative speed limits (turtle), speeds, connection
-- [x] Add Torrent (link, magnet, `.torrent` file), Remove Torrent, Keyboard Shortcuts, About
+- [x] Add Torrent (link, magnet, `.torrent` file — Browse or drag and drop), Remove Torrent, Keyboard Shortcuts, About
 - [x] Properties (Info, Peers, Trackers, Files with folders, Limits, Health): double click, Enter,
       right-click menu, or the speed limit icon (opens Limits); Ctrl+PageUp / PageDown
 - [x] Own daemon (start, Reconnect, close on exit); installer with the daemon (GitHub Actions)
@@ -73,5 +74,7 @@ For testing: `TT_THEME=dark|light` overrides the theme.
 - [x] Clipboard banner for magnet links (not for torrents already in the list)
 - [x] Single instance: a magnet link or `.torrent` file opened while the app runs goes to the
       running window (named pipe)
+- [x] "Download Completed" Windows notification (not for torrents that were already done at
+      start); clicking it shows the window
 - [x] Tray icon: Preferences › Keep running in the tray — closing the window hides it; tray
       menu Show, Resume All, Pause All, Alternative Speed Limits, Quit
