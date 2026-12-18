@@ -22,63 +22,88 @@ pub fn show_torrent_context_menu(
         *menu_open = true;
     }
 
-    // Meni u GNOME stilu: red ikonica gore (najčešće akcije), zatim stavke sa prečicama
-    // desno, prioritet kao radio izbor, pa Properties / brisanje sa podacima
+    // Kreiraj menu model
     let menu = gtk::gio::Menu::new();
+
+    // === GRUPA 1: Play/Pause/Pending ===
+    let group1 = gtk::gio::Menu::new();
+
+    if torrent_status == 0 {
+        // Stopped - show only Start
+        group1.append(Some("Start"), Some("torrent.start"));
+    } else {
+        // Active - show Stop and Send to Pending
+        group1.append(Some("Stop"), Some("torrent.pause"));
+        group1.append(Some("Send to Pending"), Some("torrent.pending"));
+    }
+
+    // Disable "Send to Pending" for non-downloading torrents (only available for status 4)
     let is_downloading = torrent_status == 4;
 
-    // === Red ikonica (display-hint horizontal-buttons; naziv je tooltip) ===
-    let quick = gtk::gio::Menu::new();
-    let icon_item = |label: &str, action: &str, icon: &str| {
-        let item = gtk::gio::MenuItem::new(Some(label), Some(action));
-        item.set_attribute_value("verb-icon", Some(&icon.to_variant()));
-        item
-    };
-    if torrent_status == 0 {
-        quick.append_item(&icon_item("Start", "torrent.start", "media-playback-start-symbolic"));
-    } else {
-        quick.append_item(&icon_item("Stop", "torrent.pause", "media-playback-pause-symbolic"));
-    }
-    quick.append_item(&icon_item("Open Folder", "torrent.open-folder", "folder-open-symbolic"));
-    quick.append_item(&icon_item("Copy Magnet Link", "torrent.copy-magnet", "edit-copy-symbolic"));
-    quick.append_item(&icon_item("Remove (Delete)", "torrent.remove", "user-trash-symbolic"));
-    let quick_section = gtk::gio::MenuItem::new_section(None, &quick);
-    quick_section.set_attribute_value("display-hint", Some(&"horizontal-buttons".to_variant()));
-    menu.append_item(&quick_section);
+    menu.append_section(None, &group1);
 
-    // Stavka sa prečicom prikazanom desno (prečice su na prozoru: Ctrl+M, Enter, Shift+Delete)
-    let accel_item = |label: &str, action: &str, accel: &str| {
-        let item = gtk::gio::MenuItem::new(Some(label), Some(action));
-        item.set_attribute_value("accel", Some(&accel.to_variant()));
-        item
-    };
+    // === GRUPA 2: Open Folder + Set Priority ===
+    let group2 = gtk::gio::Menu::new();
 
-    // === Pending, piece map, tracker ===
-    let tools = gtk::gio::Menu::new();
-    if is_downloading {
-        tools.append(Some("Send to Pending"), Some("torrent.pending"));
-    }
-    tools.append_item(&accel_item("Show Piece Map", "torrent.show-pieces", "<Control>m"));
-    tools.append(Some("Update Tracker"), Some("torrent.reannounce"));
-    menu.append_section(None, &tools);
+    // Open folder opcija
+    group2.append(Some("Open Folder"), Some("torrent.open-folder"));
 
-    // === Prioritet: radio izbor (stanje akcije = trenutni prioritet) ===
+    // Show piece map opcija
+    group2.append(Some("Show Piece Map"), Some("torrent.show-pieces"));
+
+    // Priority submenu - show checkmark on currently active priority
+    let priority_submenu = gtk::gio::Menu::new();
+
+    // Read fresh priority from cache (updated on refresh)
     let current_priority = super::types::TORRENT_PRIORITY_CACHE
         .lock()
         .ok()
         .and_then(|cache| cache.get(&torrent_id).copied())
-        .unwrap_or(0);
-    let priority = gtk::gio::Menu::new();
-    priority.append(Some("High Priority"), Some("torrent.priority::high"));
-    priority.append(Some("Normal Priority"), Some("torrent.priority::normal"));
-    priority.append(Some("Low Priority"), Some("torrent.priority::low"));
-    menu.append_section(None, &priority);
+        .unwrap_or(0); // Default to normal if not found
 
-    // === Properties + brisanje sa podacima ===
-    let last = gtk::gio::Menu::new();
-    last.append_item(&accel_item("Properties", "torrent.properties", "Return"));
-    last.append_item(&accel_item("Remove with Data…", "torrent.delete", "<Shift>Delete"));
-    menu.append_section(None, &last);
+    // Checkmark before text, text aligned at same position
+    // Use em-space (U+2003) which is wider and matches checkmark width better
+    let space = "\u{2003}";
+    let indent = "    "; // Indent submenu items to align better with title
+    let high_text = if current_priority == 1 {
+        format!("{}✓{}High", indent, space)
+    } else {
+        format!("{}{}{}High", indent, space, space)
+    };
+    let normal_text = if current_priority == 0 {
+        format!("{}✓{}Normal", indent, space)
+    } else {
+        format!("{}{}{}Normal", indent, space, space)
+    };
+    let low_text = if current_priority == -1 {
+        format!("{}✓{}Low", indent, space)
+    } else {
+        format!("{}{}{}Low", indent, space, space)
+    };
+
+    priority_submenu.append(Some(&high_text), Some("torrent.priority-high"));
+    priority_submenu.append(Some(&normal_text), Some("torrent.priority-normal"));
+    priority_submenu.append(Some(&low_text), Some("torrent.priority-low"));
+    group2.append_submenu(Some("Set Priority"), &priority_submenu);
+
+    menu.append_section(None, &group2);
+
+    // === GRUPA 3: Copy Magnet + Update Tracker ===
+    let group3 = gtk::gio::Menu::new();
+    group3.append(Some("Copy Magnet Link"), Some("torrent.copy-magnet"));
+    group3.append(Some("Update Tracker"), Some("torrent.reannounce"));
+    menu.append_section(None, &group3);
+
+    // === GRUPA 4: Remove opcije ===
+    let group4 = gtk::gio::Menu::new();
+    group4.append(Some("Remove"), Some("torrent.remove"));
+    group4.append(Some("Delete Files and Remove"), Some("torrent.delete"));
+    menu.append_section(None, &group4);
+
+    // === GRUPA 5: Properties - sama na dnu ===
+    let group5 = gtk::gio::Menu::new();
+    group5.append(Some("Properties"), Some("torrent.properties"));
+    menu.append_section(None, &group5);
 
     // Kreiraj popover
     let popover = gtk::PopoverMenu::from_model(Some(&menu));
@@ -336,31 +361,27 @@ pub fn show_torrent_context_menu(
     auto_resume_action.set_enabled(is_downloading);
     action_group.add_action(&auto_resume_action);
 
-    // Prioritet: jedna akcija sa stanjem ("high" / "normal" / "low") → radio stavke u meniju
-    let state = match current_priority {
-        1 => "high",
-        -1 => "low",
-        _ => "normal",
-    };
-    let priority_action = gtk::gio::SimpleAction::new_stateful(
-        "priority",
-        Some(gtk::glib::VariantTy::STRING),
-        &state.to_variant(),
-    );
-    priority_action.connect_activate(move |action, parameter| {
+    // ISPRAVKA: Priority actions - koristi pravu Transmission RPC metodu
+    let priority_high_action = gtk::gio::SimpleAction::new("priority-high", None);
+    priority_high_action.connect_activate(move |_, _| {
         if let Ok(mut menu_open) = CONTEXT_MENU_OPEN.lock() {
             *menu_open = false;
         }
-        let Some(level) = parameter.and_then(|p| p.get::<String>()) else { return };
-        action.set_state(&level.to_variant());
+
+        // ISPRAVKA: Koristi set_torrent_priority metodu
         let transmission_url = crate::config::transmission_url();
         crate::TOKIO_RUNTIME.spawn(async move {
             match get_transmission_client(&transmission_url) {
                 Ok(mut client) => {
-                    if let Err(e) = client.set_torrent_priority(torrent_id, &level).await {
-                        eprintln!("Failed to set {} priority for torrent {}: {}", level, torrent_id, e);
+                    if let Err(e) = client.set_torrent_priority(torrent_id, "high").await {
+                        eprintln!(
+                            "Failed to set high priority for torrent {}: {}",
+                            torrent_id, e
+                        );
                     } else {
-                        // Thread-safe (Mutex + mpsc) — NE MainContext::spawn_local sa ove niti
+                        println!("✅ Set high priority for torrent {}", torrent_id);
+                        // Trigger immediate UI refresh (thread-safe: Mutex + mpsc).
+                        // NE MainContext::spawn_local — sa ovog threada panikuje.
                         super::trigger_immediate_refresh();
                     }
                     if let Some(session_id) = &client.session_id {
@@ -371,7 +392,69 @@ pub fn show_torrent_context_menu(
             }
         });
     });
-    action_group.add_action(&priority_action);
+    action_group.add_action(&priority_high_action);
+
+    let priority_normal_action = gtk::gio::SimpleAction::new("priority-normal", None);
+    priority_normal_action.connect_activate(move |_, _| {
+        if let Ok(mut menu_open) = CONTEXT_MENU_OPEN.lock() {
+            *menu_open = false;
+        }
+
+        let transmission_url = crate::config::transmission_url();
+        crate::TOKIO_RUNTIME.spawn(async move {
+            match get_transmission_client(&transmission_url) {
+                Ok(mut client) => {
+                    if let Err(e) = client.set_torrent_priority(torrent_id, "normal").await {
+                        eprintln!(
+                            "Failed to set normal priority for torrent {}: {}",
+                            torrent_id, e
+                        );
+                    } else {
+                        println!("✅ Set normal priority for torrent {}", torrent_id);
+                        // Trigger immediate UI refresh (thread-safe: Mutex + mpsc).
+                        // NE MainContext::spawn_local — sa ovog threada panikuje.
+                        super::trigger_immediate_refresh();
+                    }
+                    if let Some(session_id) = &client.session_id {
+                        update_client_session_id(&transmission_url, session_id.clone());
+                    }
+                }
+                Err(e) => eprintln!("Failed to create client: {}", e),
+            }
+        });
+    });
+    action_group.add_action(&priority_normal_action);
+
+    let priority_low_action = gtk::gio::SimpleAction::new("priority-low", None);
+    priority_low_action.connect_activate(move |_, _| {
+        if let Ok(mut menu_open) = CONTEXT_MENU_OPEN.lock() {
+            *menu_open = false;
+        }
+
+        let transmission_url = crate::config::transmission_url();
+        crate::TOKIO_RUNTIME.spawn(async move {
+            match get_transmission_client(&transmission_url) {
+                Ok(mut client) => {
+                    if let Err(e) = client.set_torrent_priority(torrent_id, "low").await {
+                        eprintln!(
+                            "Failed to set low priority for torrent {}: {}",
+                            torrent_id, e
+                        );
+                    } else {
+                        println!("✅ Set low priority for torrent {}", torrent_id);
+                        // Trigger immediate UI refresh (thread-safe: Mutex + mpsc).
+                        // NE MainContext::spawn_local — sa ovog threada panikuje.
+                        super::trigger_immediate_refresh();
+                    }
+                    if let Some(session_id) = &client.session_id {
+                        update_client_session_id(&transmission_url, session_id.clone());
+                    }
+                }
+                Err(e) => eprintln!("Failed to create client: {}", e),
+            }
+        });
+    });
+    action_group.add_action(&priority_low_action);
 
     // ISPRAVKA: Open folder action - koristi torrent download directory umesto hardkodovanog
     let open_folder_action = gtk::gio::SimpleAction::new("open-folder", None);
