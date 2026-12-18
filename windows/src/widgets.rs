@@ -262,7 +262,7 @@ pub fn view_switcher(
         }))
 }
 
-/// Jedan izbor od nekoliko vrednosti (Light / Auto / Dark, Sort By, Direction) kao
+/// Jedan izbor od nekoliko vrednosti (Light / Auto / Dark) kao
 /// WinUI (Community Toolkit) Segmented, razvučen na punu širinu.
 pub fn toggle_group(
     id: impl Into<SharedString>,
@@ -272,17 +272,6 @@ pub fn toggle_group(
     on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> Div {
     segmented_with(id.into(), f, labels, |ix| ix == selected, on_select)
-}
-
-/// Isti Segmented sa višestrukim izborom (filter; Toolkit: SelectionMode="Multiple")
-pub fn toggle_group_multi(
-    id: impl Into<SharedString>,
-    f: &Fluent,
-    labels: &[&str],
-    is_on: impl Fn(usize) -> bool,
-    on_click: impl Fn(usize, &mut Window, &mut App) + 'static,
-) -> Div {
-    segmented_with(id.into(), f, labels, is_on, on_click)
 }
 
 /// Segmented: siva podloga sa ivicom; izabrana stavka = kartica + accent crtica

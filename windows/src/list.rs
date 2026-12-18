@@ -1,14 +1,15 @@
 //! Lista torrenta (Linux: torrent_list/list_view.rs + row.rs + row_text.rs): sekcije,
 //! kartica po torrentu (ikonica stanja, ime, podnaslov, traka napretka, dugmad),
-//! paneli za filter i sortiranje, statusna traka.
+//! meniji za filter i sortiranje, statusna traka.
 
 use crate::fluent::{Fluent, glyph, glyph_sized, icon, s};
 use crate::icons::{self, Svg};
-use crate::widgets::{Tip as _, card, menu_quick_row, menu_row, toggle_group, toggle_group_multi};
+use crate::widgets::{Tip as _, card, menu_item, menu_quick_row, menu_row};
 use crate::{AppView, Connection};
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
-    menu::{ContextMenuExt as _, PopupMenu},
+    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu},
+    popover::Popover,
     spinner::Spinner,
     Sizable as _, WindowExt as _,
 };
@@ -29,19 +30,14 @@ const LIMIT_COLOR: u32 = 0xe66100;
 const SEEDERS_COLOR: u32 = 0x2d7d32;
 const LEECHERS_COLOR: u32 = 0x1976d2;
 
-const SORT_ROWS: [[(SortCriteria, &str, &str); 2]; 3] = [
-    [
-        (SortCriteria::Name, "Name", "Sort by name (A → Z when ascending)"),
-        (SortCriteria::Progress, "Progress", "Sort by progress (finished torrents by finished date)"),
-    ],
-    [
-        (SortCriteria::AddedDate, "Added Date", "Sort by the date the torrent was added"),
-        (SortCriteria::FinishedDate, "Finished Date", "Sort by the date the download finished"),
-    ],
-    [
-        (SortCriteria::Size, "Size", "Sort by size (wanted files only when some are skipped)"),
-        (SortCriteria::UploadRatio, "Upload Ratio", "Sort by upload ratio"),
-    ],
+/// Kriterijumi sortiranja u meniju (Linux: header.rs SORT_CRITERIA)
+const SORT_CRITERIA: [(SortCriteria, &str); 6] = [
+    (SortCriteria::Name, "Name"),
+    (SortCriteria::Progress, "Progress"),
+    (SortCriteria::AddedDate, "Added Date"),
+    (SortCriteria::FinishedDate, "Finished Date"),
+    (SortCriteria::Size, "Size"),
+    (SortCriteria::UploadRatio, "Upload Ratio"),
 ];
 
 /// Element liste torrenta: zaglavlje sekcije ili red
@@ -439,59 +435,105 @@ impl AppView {
             .item(menu_row(Some(icon::DELETE), "Remove with Data…", Some("Shift+Del")).on_click(act(|this, t, w, cx| this.ask_remove(t.id, true, w, cx))))
     }
 
-    // ── Paneli ──────────────────────────────────────────────────────────────
+    // ── Filter i sortiranje (meniji u naslovnoj traci) ─────────────────────
 
-    /// Filter: VIŠESTRUKI izbor (Linux: multi-toggle-group). All = nijedan status
-    pub fn render_filter_panel(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut labels = vec!["All"];
-        labels.extend(FILTERS.iter().map(|(_, l)| *l));
-        let filter = &self.filter;
+    /// Filter: meni sa kvačicama (više statusa odjednom; nijedan = svi).
+    /// Ostaje otvoren dok se ne klikne van njega (PopupMenu se zatvara posle svakog
+    /// klika), „Show All“ skida sve kvačice i zatvara ga.
+    pub fn render_filter_button(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
+        let active = !self.filter.is_empty();
         let view = cx.weak_entity();
-        let row = toggle_group_multi(
-            "filter",
-            f,
-            &labels,
-            |ix| if ix == 0 { filter.is_empty() } else { filter.contains(&FILTERS[ix - 1].0) },
-            move |ix, _, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    if ix == 0 {
-                        this.filter.clear();
-                    } else if !this.filter.remove(&FILTERS[ix - 1].0) {
-                        this.filter.insert(FILTERS[ix - 1].0);
-                    }
-                    this.view_changed(cx);
-                });
-            },
-        );
-        panel(f, "Torrent Filter", row)
+        Popover::new("filter-menu")
+            .anchor(Anchor::TopRight)
+            .trigger(
+                Button::new("filter")
+                    .ghost()
+                    .tooltip("Filter torrents")
+                    .child(img(icons::image(Svg::Filter, if active { f.accent } else { f.text1 })).size(s(16.))),
+            )
+            .content(move |state, _, cx| {
+                let f = crate::fluent::fluent(cx).clone();
+                let filter = view.upgrade().map(|v| v.read(cx).filter.clone()).unwrap_or_default();
+                let row = |id: SharedString, enabled: bool| {
+                    div()
+                        .id(id)
+                        .h(s(34.))
+                        .px(s(10.))
+                        .flex()
+                        .items_center()
+                        .gap(s(12.))
+                        .rounded(px(4.))
+                        .text_size(s(14.))
+                        .whitespace_nowrap()
+                        .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(f.subtle_hover)))
+                        .when(!enabled, |d| d.text_color(f.text3))
+                };
+                let mut list = div().min_w(s(200.)).flex().flex_col().gap(px(2.));
+                for (code, label) in FILTERS {
+                    let on = filter.contains(&code);
+                    let view = view.clone();
+                    list = list.child(
+                        row(SharedString::from(format!("filter-{code}")), true)
+                            .child(check_mark(on, &f))
+                            .child(label)
+                            .on_click(move |_, _, cx| {
+                                let _ = view.update(cx, |this, cx| {
+                                    if !this.filter.remove(&code) {
+                                        this.filter.insert(code);
+                                    }
+                                    this.view_changed(cx);
+                                });
+                            }),
+                    );
+                }
+                let view = view.clone();
+                let popover = cx.entity();
+                let _ = state;
+                list.child(div().my(s(4.)).h(px(1.)).bg(f.stroke)).child(
+                    row("filter-all".into(), !filter.is_empty())
+                        .child(div().w(s(16.)))
+                        .child("Show All")
+                        .on_click(move |_, window, cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                this.filter.clear();
+                                this.view_changed(cx);
+                            });
+                            popover.update(cx, |state, cx| state.dismiss(window, cx));
+                        }),
+                )
+            })
     }
 
-    /// Sort By (tri reda po dva, međusobno isključivi) + Direction
-    pub fn render_sort_panel(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut body = div().flex().flex_col().gap(s(8.)).child(subheading(f, "Sort By"));
-        for (r, items) in SORT_ROWS.iter().enumerate() {
-            let selected = items.iter().position(|(c, _, _)| *c == self.sort).unwrap_or(usize::MAX);
-            let labels: Vec<&str> = items.iter().map(|(_, l, _)| *l).collect();
-            let items = *items;
-            let view = cx.weak_entity();
-            body = body.child(toggle_group(format!("sort-row-{r}"), f, &labels, selected, move |ix, _, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    this.sort = items[ix].0;
-                    this.view_changed(cx);
-                });
-            }));
-        }
+    /// Sortiranje: meni sa kvačicom na izabranom kriterijumu, pa smer
+    pub fn render_sort_button(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
+        let (sort, direction) = (self.sort, self.direction);
         let view = cx.weak_entity();
-        let dir = if self.direction == SortDirection::Ascending { 0 } else { 1 };
-        body = body
-            .child(subheading(f, "Direction").pt(s(8.)))
-            .child(toggle_group("sort-dir", f, &["↑ Ascending", "↓ Descending"], dir, move |ix, _, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    this.direction = if ix == 0 { SortDirection::Ascending } else { SortDirection::Descending };
-                    this.view_changed(cx);
-                });
-            }));
-        panel(f, "Sort Options", body)
+        Button::new("sort")
+            .ghost()
+            .tooltip("Sort torrents")
+            .child(img(icons::image(Svg::Sort, f.text1)).size(s(16.)))
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+                for (criteria, label) in SORT_CRITERIA {
+                    let view = view.clone();
+                    menu = menu.item(menu_item(label).checked(criteria == sort).on_click(move |_, _, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.sort = criteria;
+                            this.view_changed(cx);
+                        });
+                    }));
+                }
+                menu = menu.separator();
+                for (dir, label) in [(SortDirection::Ascending, "Ascending"), (SortDirection::Descending, "Descending")] {
+                    let view = view.clone();
+                    menu = menu.item(menu_item(label).checked(dir == direction).on_click(move |_, _, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.direction = dir;
+                            this.view_changed(cx);
+                        });
+                    }));
+                }
+                menu.min_w(px(200.))
+            })
     }
 
     // ── Statusna traka ──────────────────────────────────────────────────────
@@ -553,22 +595,15 @@ impl AppView {
     }
 }
 
-/// Panel ispod header-a (Linux: .sort-panel u Revealer-u)
-/// Panel ispod naslovne trake: naslov + sadržaj u zasebnoj kartici (Linux: .sort-panel)
-fn panel(f: &Fluent, title: &str, body: impl IntoElement) -> Div {
-    div().px(s(36.)).pt(s(12.)).pb(s(4.)).child(
-        card(f)
-            .p(s(16.))
-            .flex()
-            .flex_col()
-            .gap(s(12.))
-            .child(div().font_weight(FontWeight::BOLD).child(title.to_string()))
-            .child(body),
-    )
-}
-
-fn subheading(f: &Fluent, text: &str) -> Div {
-    div().text_sm().font_weight(FontWeight::BOLD).text_color(f.text2).child(text.to_string())
+/// Kvačica bez okvira kao u meniju Windows 11 Explorer-a (prazno mesto kad nije izabrano,
+/// da se natpisi poravnaju)
+fn check_mark(on: bool, f: &Fluent) -> Div {
+    div()
+        .w(s(16.))
+        .flex_none()
+        .flex()
+        .justify_center()
+        .when(on, |d| d.child(glyph(icon::CHECK_MARK).text_color(f.text1)))
 }
 
 fn speed(bytes: i64) -> String {

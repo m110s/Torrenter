@@ -10,13 +10,34 @@ pub enum Svg {
     Turtle,
     SpeedLimit,
     App,
+    /// Header: filter (tri linije) i sort (↑↓) — tanje (1 px) od Linux ikonica
+    /// (1,5 px), kao Segoe Fluent ikonice pored njih
+    Filter,
+    Sort,
 }
+
+const FILTER_THIN: &str = r##"<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+ <rect x="1" y="3.5" width="14" height="1" rx=".5" fill="#2e3436"/>
+ <rect x="3.5" y="7.5" width="9" height="1" rx=".5" fill="#2e3436"/>
+ <rect x="5.5" y="11.5" width="5" height="1" rx=".5" fill="#2e3436"/>
+</svg>"##;
+
+const SORT_THIN: &str = r##"<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+ <rect x="4.5" y="2" width="1" height="12" rx=".5" fill="#2e3436"/>
+ <rect x="4.5" y="2" width="1" height="4.74" rx=".5" transform="rotate(45 5 2.5)" fill="#2e3436"/>
+ <rect x="4.5" y="2" width="1" height="4.74" rx=".5" transform="rotate(-45 5 2.5)" fill="#2e3436"/>
+ <rect x="10.5" y="2" width="1" height="12" rx=".5" fill="#2e3436"/>
+ <rect x="10.5" y="9.26" width="1" height="4.74" rx=".5" transform="rotate(45 11 13.5)" fill="#2e3436"/>
+ <rect x="10.5" y="9.26" width="1" height="4.74" rx=".5" transform="rotate(-45 11 13.5)" fill="#2e3436"/>
+</svg>"##;
 
 fn source(kind: Svg) -> &'static str {
     match kind {
         Svg::Turtle => include_str!("../../resources/icons/scalable/actions/torrenter-turtle-symbolic.svg"),
         Svg::SpeedLimit => include_str!("../../resources/icons/scalable/actions/torrenter-speed-limit-symbolic.svg"),
         Svg::App => include_str!("../../resources/icons/scalable/apps/io.github.m110s.Torrenter.svg"),
+        Svg::Filter => FILTER_THIN,
+        Svg::Sort => SORT_THIN,
     }
 }
 

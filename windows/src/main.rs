@@ -84,12 +84,8 @@ pub struct AppView {
     pub filter: HashSet<u8>,
     pub search: Entity<InputState>,
     pub search_open: bool,
-    pub filter_open: bool,
-    pub sort_open: bool,
-    /// SlideDown animacije (GtkRevealer) za pretragu, filter, sortiranje i banere
+    /// SlideDown animacije (GtkRevealer) za pretragu i banere
     search_reveal: widgets::Reveal,
-    filter_reveal: widgets::Reveal,
-    sort_reveal: widgets::Reveal,
     conn_reveal: widgets::Reveal,
     clip_reveal: widgets::Reveal,
     /// Tekst banera ostaje dok se baner zatvara
@@ -172,11 +168,7 @@ impl AppView {
             filter: HashSet::new(),
             search,
             search_open: false,
-            filter_open: false,
-            sort_open: false,
             search_reveal: Default::default(),
-            filter_reveal: Default::default(),
-            sort_reveal: Default::default(),
             conn_reveal: Default::default(),
             clip_reveal: Default::default(),
             conn_shown: String::new(),
@@ -780,7 +772,6 @@ impl AppView {
     /// Dve header trake u jednom title bar-u: sidebar (+, „Torrenter“, meni) i
     /// lista (pretraga, filter, sortiranje desno), pa dugmad prozora
     fn render_title_bar(&self, f: &Fluent, sidebar_w: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
-        let filter_active = !self.filter.is_empty();
         let search_active = !self.search.read(cx).value().is_empty();
         TitleBar::new()
             .pl_0()
@@ -852,28 +843,8 @@ impl AppView {
                         f,
                         cx.listener(|this, _, window, cx| this.toggle_search(window, cx)),
                     ))
-                    .child(title_bar_button(
-                        "filter",
-                        icon::FILTER,
-                        "Filter torrents",
-                        self.filter_open || filter_active,
-                        f,
-                        cx.listener(|this, _, _, cx| {
-                            this.filter_open = !this.filter_open;
-                            cx.notify();
-                        }),
-                    ))
-                    .child(title_bar_button(
-                        "sort",
-                        icon::SORT,
-                        "Sort torrents",
-                        self.sort_open,
-                        f,
-                        cx.listener(|this, _, _, cx| {
-                            this.sort_open = !this.sort_open;
-                            cx.notify();
-                        }),
-                    )),
+                    .child(self.render_filter_button(f, cx))
+                    .child(self.render_sort_button(f, cx)),
             )
     }
 
@@ -973,12 +944,6 @@ impl Render for AppView {
                             .child(self.search_reveal.render("search-reveal", || {
                                 self.render_search_bar(&f, window, cx).into_any_element()
                             }))
-                            .child(self.filter_reveal.render("filter-reveal", || {
-                                self.render_filter_panel(&f, cx).into_any_element()
-                            }))
-                            .child(self.sort_reveal.render("sort-reveal", || {
-                                self.render_sort_panel(&f, cx).into_any_element()
-                            }))
                             .child(self.conn_reveal.render("conn-reveal", || self.render_banner(&f, cx)))
                             .child(self.clip_reveal.render("clip-reveal", || self.render_clipboard_banner(cx)))
                             .child(div().flex_1().min_h_0().child(self.render_list(&f, window, cx)))
@@ -993,8 +958,6 @@ impl AppView {
     /// Stanje panela / banera → revealer-i (animacija kreće pri promeni)
     fn sync_reveals(&mut self) {
         self.search_reveal.sync(self.search_open);
-        self.filter_reveal.sync(self.filter_open);
-        self.sort_reveal.sync(self.sort_open);
         if let Connection::Lost(error) = &self.conn {
             self.conn_shown = error.clone();
         }
