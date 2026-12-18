@@ -6926,6 +6926,7 @@ dependencies = [
  "embed-resource",
  "futures",
  "gpui-kit",
+ "raw-window-handle",
  "rfd",
  "serde",
  "serde_json",

@@ -67,10 +67,11 @@ For testing: `TT_THEME=dark|light` overrides the theme.
       right-click menu, or the speed limit icon (opens Limits); Ctrl+PageUp / PageDown
 - [x] Own daemon (start, Reconnect, close on exit); installer with the daemon (GitHub Actions)
 - [x] Preferences (General, Downloading, Network): theme, single click, daemon address and
-  connection test, DHT / PEX, download folder, speed limits, alternative limits, queue,
-  encryption, port, peer limits
+      connection test, DHT / PEX, download folder, speed limits, alternative limits, queue,
+      encryption, port, peer limits
 - [x] Piece map (Ctrl+M, title bar button, "Show Piece Map" in the torrent menu)
 - [x] Clipboard banner for magnet links (not for torrents already in the list)
 - [x] Single instance: a magnet link or `.torrent` file opened while the app runs goes to the
-  running window (named pipe)
-- [ ] Tray icon (keep running in the notification area)
+      running window (named pipe)
+- [x] Tray icon: Preferences › Keep running in the tray — closing the window hides it; tray
+      menu Show, Resume All, Pause All, Alternative Speed Limits, Quit

@@ -487,6 +487,38 @@ impl PreferencesView {
             true,
         );
 
+        let available = crate::tray::is_available();
+        let background = group(
+            f,
+            "Background",
+            None,
+            None,
+            vec![self.switch_row(
+                "close-to-tray",
+                "Keep running in the tray",
+                Some(if available {
+                    "Closing the window keeps torrents downloading — click the tray icon to open it again"
+                } else {
+                    "Needs a system tray"
+                }),
+                self.cfg.close_to_tray && available,
+                available,
+                f,
+                cx,
+                |this, on, window, cx| {
+                    this.save(|c| c.close_to_tray = on);
+                    let _ = this.app.update(cx, |app, cx| {
+                        if on {
+                            app.start_tray(window, cx);
+                        } else {
+                            app.stop_tray();
+                        }
+                    });
+                },
+            )],
+            true,
+        );
+
         let connection = group(
             f,
             "Connection",
@@ -573,6 +605,7 @@ impl PreferencesView {
         vec![
             appearance.into_any_element(),
             interaction.into_any_element(),
+            background.into_any_element(),
             connection.into_any_element(),
             test.into_any_element(),
             discovery,

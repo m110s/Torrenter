@@ -23,6 +23,7 @@ mod rpc;
 mod shell;
 mod shortcuts;
 mod single_instance;
+mod tray;
 mod sidebar;
 #[allow(dead_code)]
 mod widgets;
@@ -95,6 +96,8 @@ pub struct AppView {
     /// Clipboard banner: poslednji viđeni tekst i magnet koji se nudi
     clip_last: String,
     clip_offer: Option<String>,
+    /// Tray ikonica (Preferences › Keep running in the tray)
+    tray: Option<tray::Tray>,
     refresh_tx: tokio::sync::mpsc::UnboundedSender<()>,
     pub list_scroll: ScrollHandle,
     pub list_focus: FocusHandle,
@@ -155,6 +158,7 @@ impl AppView {
             pieces: None,
             clip_last: String::new(),
             clip_offer: None,
+            tray: None,
             refresh_tx,
             list_scroll: ScrollHandle::new(),
             list_focus,
@@ -164,6 +168,21 @@ impl AppView {
             _subscriptions: subscriptions,
         };
         this.start_refresh_loop(refresh_rx, window, cx);
+        if cfg.close_to_tray && tray::is_available() {
+            this.start_tray(window, cx);
+        }
+        // Zatvaranje prozora: sa tray-om samo sakrij, inače izlaz (gasi naš daemon)
+        let view = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            window_state::save(window.window_bounds());
+            let to_tray = view.update(cx, |this, _| this.hide_to_tray()).unwrap_or(false);
+            if to_tray {
+                tray::hide_window(window);
+                return false;
+            }
+            torrenter_core::daemon::stop_daemon_if_started_by_us();
+            true
+        });
 
         // torrenter.exe <magnet | .torrent> („Open with“, magnet linkovi iz pregledača)
         if let Some(arg) = std::env::args().nth(1) {
@@ -175,7 +194,7 @@ impl AppView {
                 use futures::StreamExt as _;
                 while let Some(message) = messages.next().await {
                     let ok = this.update_in(cx, |this, window, cx| {
-                        window.activate_window();
+                        tray::show_window(window);
                         if !message.is_empty() {
                             this.open_argument(message, window, cx);
                         }
@@ -290,6 +309,7 @@ impl AppView {
                 }
                 self.keep_selection(cx);
                 self.check_clipboard(cx);
+                self.update_tray();
                 cx.notify();
                 Some(self.torrents.clone())
             }
@@ -561,6 +581,77 @@ impl AppView {
         let Some(t) = self.torrents.iter().find(|t| t.id == id).cloned() else { return };
         let base = self.baseline.get(&id).copied().unwrap_or((t.downloaded_ever, t.uploaded_ever));
         properties::open(self.refresh_tx.clone(), t, tab, base, self.app_start, window, cx);
+    }
+
+    // ── Tray ────────────────────────────────────────────────────────────────
+
+    pub fn start_tray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tray.is_some() {
+            return;
+        }
+        let (tx, mut rx) = futures::channel::mpsc::unbounded();
+        self.tray = tray::Tray::start(tx);
+        if self.tray.is_none() {
+            eprintln!("⚠️ Tray icon could not start");
+            return;
+        }
+        self.update_tray();
+        cx.spawn_in(window, async move |this, cx| {
+            use futures::StreamExt as _;
+            while let Some(event) = rx.next().await {
+                let ok = this.update_in(cx, |this, window, cx| match event {
+                    tray::TrayEvent::Show => tray::show_window(window),
+                    tray::TrayEvent::ResumeAll => this.all_torrents("torrent-start", window, cx),
+                    tray::TrayEvent::PauseAll => this.all_torrents("torrent-stop", window, cx),
+                    tray::TrayEvent::AltSpeed(on) => this.set_alt_speed(on, window, cx),
+                    tray::TrayEvent::Quit => quit(window, cx),
+                });
+                if ok.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Opcija isključena: ikonica nestaje (Drop), zatvaranje prozora opet gasi aplikaciju
+    pub fn stop_tray(&mut self) {
+        self.tray = None;
+    }
+
+    /// Zatvaranje prozora sa tray-om: jednom po pokretanju obaveštenje da aplikacija radi
+    fn hide_to_tray(&mut self) -> bool {
+        static NOTIFIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let Some(tray) = &self.tray else { return false };
+        if !NOTIFIED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            tray.notify(
+                "Torrenter is still running",
+                "Torrents keep downloading. Open the window or quit from the tray icon.",
+            );
+        }
+        true
+    }
+
+    fn update_tray(&self) {
+        let Some(tray) = &self.tray else { return };
+        let (down, up) = self.torrents.iter().fold((0, 0), |(d, u), t| (d + t.rate_download, u + t.rate_upload));
+        tray.update(
+            &format!("Torrenter\n↓ {} · ↑ {}", torrenter_core::format_speed(down), torrenter_core::format_speed(up)),
+            self.alt.map(|a| a.enabled),
+        );
+    }
+
+    /// Resume All / Pause All iz tray menija (bez `ids` = svi torrenti)
+    fn all_torrents(&mut self, method: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_action(
+            if method == "torrent-start" { "Resume all" } else { "Pause all" },
+            rpc::call(move |mut c| async move {
+                let r = c.raw_request(method, serde_json::json!({})).await;
+                (c, r)
+            }),
+            window,
+            cx,
+        );
     }
 
     fn open_preferences(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -943,11 +1034,6 @@ fn main() {
             ..TitleBar::window_options()
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
-            window.on_window_should_close(cx, |window, _| {
-                window_state::save(window.window_bounds());
-                torrenter_core::daemon::stop_daemon_if_started_by_us();
-                true
-            });
             let messages = messages.take();
             cx.new(|cx| AppView::new(dark, mica, messages, window, cx))
         })
