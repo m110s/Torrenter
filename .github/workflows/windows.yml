@@ -63,8 +63,11 @@ jobs:
           # Administrativna instalacija = samo raspakivanje (prava imena fajlova, bez instalacije)
           $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/a `"$dl\transmission.msi`" /qn TARGETDIR=`"$dl\transmission`""
           if ($p.ExitCode -ne 0) { throw "msiexec /a failed ($($p.ExitCode))" }
+          # Iz izvornog koda treba samo licenca (ceo tar ima symlink-ove koje 7z odbija → izlazni kod 2)
           7z x -y "-o$dl" "$dl\transmission-src.tar.xz" | Out-Null
-          7z x -y "-o$dl\src" "$dl\transmission-src.tar" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "7z (xz) failed ($LASTEXITCODE)" }
+          7z x -y "-o$dl\src" "$dl\transmission-src.tar" "transmission-$env:TRANSMISSION_VERSION/COPYING" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "7z (tar) failed ($LASTEXITCODE)" }
           Get-ChildItem -Recurse "$dl\transmission" -Include *.exe, *.dll | Select-Object FullName, Length | Format-Table -AutoSize
 
       - name: Stage files
