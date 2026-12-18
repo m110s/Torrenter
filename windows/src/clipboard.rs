@@ -59,21 +59,19 @@ impl AppView {
     }
 
     pub fn render_clipboard_banner(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(link) = &self.clip_offer else { return div().into_any_element() };
-        let label = format!("Add magnet link \"{}\"", truncate_chars(&display_name(link), 50));
+        // Tekst ostaje i dok se baner zatvara (clip_offer je tada već None)
+        let label = format!("Add magnet link \"{}\"", truncate_chars(&display_name(&self.clip_shown), 50));
         // Adwaita .toolbar.osd: tamna podloga, svetao tekst (u obe teme)
         let osd = hsla(0., 0., 0.1, 0.9);
+        // U samoj listi iznad torrenta (Linux: GtkRevealer SlideDown), gura listu na dole
         div()
-            .absolute()
-            .top(s(12.))
-            .left_0()
-            .right_0()
+            .pt(s(12.))
+            .px(s(12.))
             .flex()
             .justify_center()
             .child(
                 div()
                     .id("clipboard-banner")
-                    .occlude()
                     .max_w(s(640.))
                     .min_h(s(48.))
                     .flex()
@@ -84,7 +82,6 @@ impl AppView {
                     .py(s(6.))
                     .rounded(px(12.))
                     .bg(osd)
-                    .shadow_lg()
                     .text_color(gpui_kit::white())
                     .child(glyph(icon::LINK).text_size(s(18.)))
                     .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(label))

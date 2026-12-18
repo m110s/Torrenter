@@ -1,14 +1,17 @@
-//! Piece map (Ctrl+M; Linux: ui/piece_map_panel.rs) — panel sa desne strane preko
-//! liste: prenos izabranog torrenta i mapa delova (preuzet = accent, nedostaje = sivo).
+//! Piece map (Ctrl+M; Linux: ui/piece_map_panel.rs) — panel s desne strane preko cele
+//! aplikacije, i preko title bar-a (kao Rename panel u MKV Processor-u): prenos
+//! izabranog torrenta i mapa delova (preuzet = accent, nedostaje = sivo).
 //! Zatvara se dugmetom Close, klikom van panela, Ctrl+M ili dugmetom u title bar-u.
 //!
 //! Delovi (`pieces`, veliki base64) se NIKAD ne traže u periodičnom fetch-u liste —
 //! samo ovde, za izabrani torrent, na 3 s i samo dok je panel otvoren.
 
 use crate::fluent::{Fluent, glyph, icon, s};
+use crate::widgets::Tip as _;
 use crate::{AppView, HEADER_HEIGHT, rpc};
 use base64::Engine as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::TitleBar;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::time::Duration;
 use torrenter_core::transmission::TorrentInfo;
@@ -17,6 +20,9 @@ use torrenter_core::{details, format_size, format_speed, truncate_chars};
 const REFRESH_INTERVAL: Duration = Duration::from_secs(3);
 /// Linux: 500 px
 const PANEL_WIDTH: f32 = 500.;
+/// Kao Rename u MKV Processor-u: ulaz ease-out, izlaz brži i ubrzava
+const OPEN_DURATION: Duration = Duration::from_millis(250);
+const CLOSE_DURATION: Duration = Duration::from_millis(170);
 const SQUARE: f32 = 8.;
 const STEP: f32 = 9.;
 
@@ -50,6 +56,8 @@ impl AppView {
         }
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
         self.pieces_tx = Some(tx);
+        self.piece_map_closing = false;
+        self.piece_map_anim += 1;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| loop {
             let Ok(selected) = this.read_with(cx, |this, _| this.selected) else { break };
@@ -99,9 +107,27 @@ impl AppView {
     }
 
     pub fn close_piece_map(&mut self, cx: &mut Context<Self>) {
+        if self.pieces_tx.is_none() {
+            return;
+        }
         // Zatvoren kanal završava petlju
         self.pieces_tx = None;
+        self.piece_map_closing = true;
+        self.piece_map_anim += 1;
+        let anim = self.piece_map_anim;
         cx.notify();
+        // Posle animacije panel više ne treba crtati (osim ako je u međuvremenu ponovo otvoren)
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CLOSE_DURATION).await;
+            this.update(cx, |this, cx| {
+                if this.piece_map_anim == anim {
+                    this.piece_map_closing = false;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Izabran drugi torrent: delovi odmah, ne posle 3 s
@@ -112,41 +138,70 @@ impl AppView {
     }
 
     pub fn render_piece_map(&self, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
-        if self.pieces_tx.is_none() {
+        if self.pieces_tx.is_none() && !self.piece_map_closing {
             return div().into_any_element();
         }
         let torrent = self.selected_torrent();
         let title = torrent.map(|t| truncate_chars(&t.name, 61)).unwrap_or_else(|| "Select a torrent".into());
+        // Header je TitleBar bez dugmadi prozora (samo pomeranje prozora), kao Rename u
+        // MKV Processor-u; panel pokriva dugmad prozora — ✕ bi zatvorio celu aplikaciju,
+        // zato crveno „Close“ (Linux .close-panel-btn). Naslov je preklop centriran na
+        // ceo panel.
         let header = div()
-            .h(s(HEADER_HEIGHT))
+            .relative()
             .flex_none()
-            .flex()
-            .items_center()
-            .px(s(8.))
-            .gap(s(8.))
-            .border_b_1()
-            .border_color(f.stroke)
-            .child(div().w(s(64.)))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_center()
-                    .font_weight(FontWeight::BOLD)
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(title),
+                TitleBar::new()
+                    .window_controls(false)
+                    .pl_0()
+                    .h(s(HEADER_HEIGHT))
+                    .bg(f.chrome_solid)
+                    .border_color(f.stroke),
             )
             .child(
-                // Linux .close-panel-btn: crven tekst, ravno dugme
-                div().w(s(64.)).flex().justify_end().child(
-                    Button::new("close-piece-map")
-                        .ghost()
-                        .tooltip("Close panel")
-                        .child(div().text_color(f.critical).font_weight(FontWeight::BOLD).child("Close"))
-                        .on_click(cx.listener(|this, _, _, cx| this.close_piece_map(cx))),
-                ),
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .px(s(88.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_base()
+                            .font_weight(FontWeight::BOLD)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(title),
+                    ),
+            )
+            .child(
+                // Reaguje na mouse down: u Windows title bar-u otpuštanje „pojede“ sistem
+                div()
+                    .id("close-piece-map")
+                    .tip("Close panel")
+                    .absolute()
+                    .right(s(8.))
+                    .top(s(8.))
+                    .h(s(HEADER_HEIGHT - 16.))
+                    .px(s(12.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .hover(|st| st.bg(f.critical.opacity(0.1)))
+                    .text_color(f.critical)
+                    .font_weight(FontWeight::BOLD)
+                    .child("Close")
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.close_piece_map(cx);
+                        }),
+                    ),
             );
         let body = match torrent {
             None => div()
@@ -203,28 +258,45 @@ impl AppView {
                     .into_any_element()
             }
         };
+        // Panel klizi s desne ivice, zatamnjenje prati isti tok
+        let open = self.pieces_tx.is_some();
+        let animation = if open {
+            Animation::new(OPEN_DURATION).with_easing(ease_out_quint())
+        } else {
+            Animation::new(CLOSE_DURATION).with_easing(|t: f32| t * t * t)
+        };
+        let progress = move |delta: f32| if open { delta } else { 1. - delta };
         div()
             .absolute()
-            .top(s(HEADER_HEIGHT))
-            .left_0()
-            .right_0()
-            .bottom_0()
+            .inset_0()
             .child(
-                // Klik van panela zatvara (Linux: OverlaySplitView zatamni sadržaj)
+                // Klik van panela zatvara (Linux: OverlaySplitView zatamni sadržaj);
+                // occlude: ispod je title bar — klik zatvara panel, ne pomera prozor
                 div()
-                    .id("piece-map-dim")
+                    .id("piece-map-shade")
                     .absolute()
                     .inset_0()
-                    .bg(gpui_kit::black().opacity(if f.dark { 0.35 } else { 0.2 }))
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_piece_map(cx))),
+                    .when(open, |d| {
+                        d.occlude().on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.close_piece_map(cx);
+                            }),
+                        )
+                    })
+                    .with_animation(
+                        ElementId::NamedInteger("piece-map-shade".into(), self.piece_map_anim),
+                        animation.clone(),
+                        move |d, delta| d.bg(gpui_kit::black().opacity(0.25 * progress(delta))),
+                    ),
             )
             .child(
                 div()
                     .id("piece-map-panel")
-                    .occlude()
+                    .when(open, |d| d.occlude())
                     .absolute()
                     .top_0()
-                    .right_0()
                     .bottom_0()
                     .w(px(PANEL_WIDTH))
                     .flex()
@@ -234,7 +306,12 @@ impl AppView {
                     .border_color(f.stroke)
                     .shadow_lg()
                     .child(header)
-                    .child(body),
+                    .child(body)
+                    .with_animation(
+                        ElementId::NamedInteger("piece-map-panel".into(), self.piece_map_anim),
+                        animation,
+                        move |d, delta| d.right(px(-PANEL_WIDTH * (1. - progress(delta)))),
+                    ),
             )
             .into_any_element()
     }

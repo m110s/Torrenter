@@ -85,6 +85,15 @@ pub struct AppView {
     pub search_open: bool,
     pub filter_open: bool,
     pub sort_open: bool,
+    /// SlideDown animacije (GtkRevealer) za pretragu, filter, sortiranje i banere
+    search_reveal: widgets::Reveal,
+    filter_reveal: widgets::Reveal,
+    sort_reveal: widgets::Reveal,
+    conn_reveal: widgets::Reveal,
+    clip_reveal: widgets::Reveal,
+    /// Tekst banera ostaje dok se baner zatvara
+    conn_shown: String,
+    clip_shown: String,
     /// (downloaded_ever, uploaded_ever) pri prvom viđenju — „Session“ vrednosti
     pub baseline: HashMap<i32, (i64, i64)>,
     pub app_start: i64,
@@ -93,6 +102,9 @@ pub struct AppView {
     /// Piece map je otvoren dok postoji kanal (njegova petlja osvežavanja)
     pieces_tx: Option<tokio::sync::mpsc::UnboundedSender<()>>,
     pieces: Option<piece_map::Pieces>,
+    /// Animacija panela (kao Rename u MKV Processor-u): zatvara se još CLOSE_DURATION
+    piece_map_closing: bool,
+    piece_map_anim: u64,
     /// Clipboard banner: poslednji viđeni tekst i magnet koji se nudi
     clip_last: String,
     clip_offer: Option<String>,
@@ -125,7 +137,7 @@ impl AppView {
                 }
             }),
             cx.subscribe_in(&search, window, |_, _, e: &InputEvent, _, cx| {
-                if matches!(e, InputEvent::Change) {
+                if matches!(e, InputEvent::Change | InputEvent::Focus | InputEvent::Blur) {
                     cx.notify();
                 }
             }),
@@ -151,11 +163,20 @@ impl AppView {
             search_open: false,
             filter_open: false,
             sort_open: false,
+            search_reveal: Default::default(),
+            filter_reveal: Default::default(),
+            sort_reveal: Default::default(),
+            conn_reveal: Default::default(),
+            clip_reveal: Default::default(),
+            conn_shown: String::new(),
+            clip_shown: String::new(),
             baseline: HashMap::new(),
             app_start,
             single_click_open: cfg.single_click_open,
             pieces_tx: None,
             pieces: None,
+            piece_map_closing: false,
+            piece_map_anim: 0,
             clip_last: String::new(),
             clip_offer: None,
             tray: None,
@@ -828,6 +849,7 @@ impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
         let sidebar_w = Self::sidebar_width(window);
+        self.sync_reveals();
         div()
             .size_full()
             .flex()
@@ -879,18 +901,18 @@ impl Render for AppView {
                                     this.ask_remove(id, true, window, cx);
                                 }
                             }))
-                            .when(self.search_open, |d| d.child(self.render_search_bar(&f)))
-                            .when(self.filter_open, |d| d.child(self.render_filter_panel(&f, cx)))
-                            .when(self.sort_open, |d| d.child(self.render_sort_panel(&f, cx)))
-                            .child(self.render_banner(&f, cx))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .relative()
-                                    .child(self.render_list(&f, window, cx))
-                                    .child(self.render_clipboard_banner(cx)),
-                            )
+                            .child(self.search_reveal.render("search-reveal", || {
+                                self.render_search_bar(&f, window, cx).into_any_element()
+                            }))
+                            .child(self.filter_reveal.render("filter-reveal", || {
+                                self.render_filter_panel(&f, cx).into_any_element()
+                            }))
+                            .child(self.sort_reveal.render("sort-reveal", || {
+                                self.render_sort_panel(&f, cx).into_any_element()
+                            }))
+                            .child(self.conn_reveal.render("conn-reveal", || self.render_banner(&f, cx)))
+                            .child(self.clip_reveal.render("clip-reveal", || self.render_clipboard_banner(cx)))
+                            .child(div().flex_1().min_h_0().child(self.render_list(&f, window, cx)))
                             .child(self.render_status_bar(&f, cx)),
                     ),
             )
@@ -899,7 +921,24 @@ impl Render for AppView {
 }
 
 impl AppView {
-    fn render_search_bar(&self, f: &Fluent) -> impl IntoElement {
+    /// Stanje panela / banera → revealer-i (animacija kreće pri promeni)
+    fn sync_reveals(&mut self) {
+        self.search_reveal.sync(self.search_open);
+        self.filter_reveal.sync(self.filter_open);
+        self.sort_reveal.sync(self.sort_open);
+        if let Connection::Lost(error) = &self.conn {
+            self.conn_shown = error.clone();
+        }
+        self.conn_reveal.sync(matches!(self.conn, Connection::Lost(_)));
+        if let Some(link) = &self.clip_offer {
+            self.clip_shown = link.clone();
+        }
+        self.clip_reveal.sync(self.clip_offer.is_some());
+    }
+
+    fn render_search_bar(&self, f: &Fluent, window: &Window, cx: &App) -> impl IntoElement {
+        // Tanak okvir u boji akcenta umesto debelog focus ring-a
+        let focused = self.search.read(cx).focus_handle(cx).is_focused(window);
         div()
             .flex()
             .justify_center()
@@ -909,18 +948,21 @@ impl AppView {
             .child(
                 div()
                     .w(s(400.))
-                    .child(Input::new(&self.search).cleanable(true).prefix(glyph(icon::SEARCH).text_color(f.text2))),
+                    .child(
+                        Input::new(&self.search)
+                            .cleanable(true)
+                            .focus_bordered(false)
+                            .when(focused, |i| i.border_color(f.accent))
+                            .prefix(glyph(icon::SEARCH).text_color(f.text2)),
+                    ),
             )
     }
 
     /// „Not connected to Transmission“ + Reconnect (Linux: AdwBanner)
     fn render_banner(&self, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
-        let Connection::Lost(error) = &self.conn else {
-            return div().into_any_element();
-        };
         div()
             .id("conn-banner")
-            .tip(error.clone())
+            .tip(self.conn_shown.clone())
             .flex()
             .items_center()
             .justify_center()

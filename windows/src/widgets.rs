@@ -366,3 +366,73 @@ pub fn pairs<const N: usize>(f: &Fluent, rows: Vec<[Cell; N]>) -> Div {
             }))
     }))
 }
+
+/// Trajanje GtkRevealer SlideDown animacije (Linux: sort / filter / clipboard 300 ms)
+pub const REVEAL_DURATION: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Stanje „revealer-a“ (GtkRevealer SlideDown): sadržaj klizi odozgo i gura
+/// ono ispod sebe. Visina sadržaja se meri pri crtanju, pa se animira visina
+/// spoljnog okvira od 0 do pune (i nazad pri zatvaranju).
+#[derive(Default)]
+pub struct Reveal {
+    open: bool,
+    changed: Option<std::time::Instant>,
+    anim: u64,
+    height: Rc<std::cell::Cell<f32>>,
+}
+
+impl Reveal {
+    /// Uskladi sa željenim stanjem (poziva se iz render-a); vraća da li se promenilo
+    pub fn sync(&mut self, open: bool) -> bool {
+        if self.open == open {
+            return false;
+        }
+        self.open = open;
+        self.changed = Some(std::time::Instant::now());
+        self.anim += 1;
+        true
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Otvoren, ili se još zatvara
+    pub fn visible(&self) -> bool {
+        self.open || self.changed.is_some_and(|t| t.elapsed() < REVEAL_DURATION)
+    }
+
+    /// `content` se gradi samo dok je vidljiv
+    pub fn render(&self, id: &'static str, content: impl FnOnce() -> AnyElement) -> AnyElement {
+        if !self.visible() {
+            return div().into_any_element();
+        }
+        let open = self.open;
+        let animating = self.changed.is_some_and(|t| t.elapsed() < REVEAL_DURATION);
+        let measured = self.height.clone();
+        let height = self.height.clone();
+        let inner = div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .justify_end()
+            .on_children_prepainted(move |bounds, _, _| {
+                if let Some(b) = bounds.first() {
+                    measured.set(f32::from(b.size.height));
+                }
+            })
+            .child(div().flex_none().child(content()));
+        if !animating && open {
+            return inner.into_any_element();
+        }
+        // GtkRevealer: ease-out-cubic u oba smera
+        let animation = Animation::new(REVEAL_DURATION).with_easing(|t: f32| 1. - (1. - t).powi(3));
+        inner
+            .with_animation(ElementId::NamedInteger(id.into(), self.anim), animation, move |d, delta| {
+                let progress = if open { delta } else { 1. - delta };
+                d.h(px(height.get() * progress))
+            })
+            .into_any_element()
+    }
+}
