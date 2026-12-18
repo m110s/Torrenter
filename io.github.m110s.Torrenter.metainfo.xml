@@ -54,6 +54,13 @@
     <content_attribute id="social-info">mild</content_attribute>
   </content_rating>
   <releases>
+    <release version="1.1.2" date="2026-12-18">
+      <description>
+        <ul>
+          <li>A downloading torrent shows the ordinary progress bar again instead of the piece map bar, so it is easy to see how far the download has got.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.1" date="2026-12-18">
       <description>
         <p>Windows only: menus cast a soft shadow like Windows 11 menus, and the link field in Add Torrent shows its focus ring around the whole box. Linux is unchanged.</p>
