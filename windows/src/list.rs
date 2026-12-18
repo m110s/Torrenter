@@ -14,6 +14,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::collections::HashMap;
 use torrenter_core::filter::{FILTER_DOWNLOADING, FILTER_QUEUED, FILTER_SEEDING, FILTER_STOPPED, matches_filter, matches_search};
 use torrenter_core::pending::has_pending_label;
 use torrenter_core::sections::{SortCriteria, SortDirection, compare_in_list, section_rank, section_title};
@@ -275,7 +276,10 @@ impl AppView {
                     )
                     .child(self.row_buttons(t, tips, f, cx)),
             )
-            .child(progress_bar(progress, if stopped { f.text3 } else { accent }, f))
+            .child(match self.piece_bars.get(&id).filter(|_| t.status == 4) {
+                Some(cells) => piece_bar(cells, accent, f),
+                None => progress_bar(progress, if stopped { f.text3 } else { accent }, f),
+            })
             .when(stopped, |d| d.opacity(0.65));
 
         div()
@@ -615,6 +619,54 @@ fn subtitle(t: &TorrentInfo, f: &Fluent) -> Div {
     d
 }
 
+/// Ćelija trake = jedan odsek torrenta (ideja: „molten bar“ iz rustyfiles)
+const BAR_CELLS: usize = 120;
+/// Najviše torrenata u preuzimanju za koje se traže delovi (jedan RPC zahtev)
+const BAR_TORRENTS: usize = 20;
+
+/// Delovi torrenata koji se preuzimaju → ćelije trake (udeo preuzetih delova u odseku).
+/// Mali dodatni zahtev samo za te torrente; nikad za celu listu.
+pub async fn fetch_piece_bars(url: &str, torrents: &[TorrentInfo]) -> HashMap<i32, Vec<f32>> {
+    use base64::Engine as _;
+    let ids: Vec<i32> = torrents.iter().filter(|t| t.status == 4 && t.percent_done < 1.0).take(BAR_TORRENTS).map(|t| t.id).collect();
+    if ids.is_empty() {
+        return HashMap::new();
+    }
+    let Ok(mut client) = torrenter_core::client::get_transmission_client(url) else { return HashMap::new() };
+    let Ok(raw) = client.get_pieces_of(&ids).await else { return HashMap::new() };
+    raw.into_iter()
+        .filter_map(|(id, (b64, count))| {
+            let bits = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
+            (count > 0).then(|| (id, piece_cells(&bits, count, BAR_CELLS)))
+        })
+        .collect()
+}
+
+/// Bitfield (MSB prvo) → `cells` odseka, svaki = udeo preuzetih delova u njemu
+fn piece_cells(bits: &[u8], count: usize, cells: usize) -> Vec<f32> {
+    let cells = cells.min(count).max(1);
+    let done = |i: usize| bits.get(i / 8).is_some_and(|b| (b >> (7 - i % 8)) & 1 == 1);
+    (0..cells)
+        .map(|c| {
+            let (start, end) = (c * count / cells, ((c + 1) * count / cells).max(c * count / cells + 1));
+            (start..end).filter(|&i| done(i)).count() as f32 / (end - start) as f32
+        })
+        .collect()
+}
+
+/// Traka napretka kao mapa delova: svaka ćelija to jača što je više delova stiglo
+fn piece_bar(cells: &[f32], color: Hsla, f: &Fluent) -> Div {
+    let n = cells.len().max(1) as f32;
+    div()
+        .w_full()
+        .h(px(4.))
+        .rounded_full()
+        .overflow_hidden()
+        .flex()
+        .bg(f.text1.opacity(0.1))
+        .children(cells.iter().map(|&v| div().h_full().w(relative(1.0 / n)).when(v > 0.0, |d| d.bg(color.opacity(0.25 + 0.75 * v)))))
+}
+
 fn progress_bar(progress: f32, color: Hsla, f: &Fluent) -> Div {
     div()
         .w_full()
@@ -677,4 +729,18 @@ fn tooltip_text(t: &TorrentInfo) -> String {
         }
     ));
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::piece_cells;
+
+    #[test]
+    fn piece_cells_share_per_stretch() {
+        // 16 delova: prvih 8 preuzeto, od drugih 8 samo poslednji
+        let bits = [0xFF, 0x01];
+        assert_eq!(piece_cells(&bits, 16, 4), vec![1.0, 1.0, 0.0, 0.25]);
+        // manje delova nego ćelija → ćelija po delu
+        assert_eq!(piece_cells(&[0b1010_0000], 3, 120), vec![1.0, 0.0, 1.0]);
+    }
 }

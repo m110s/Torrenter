@@ -440,6 +440,30 @@ impl TransmissionClient {
         Ok(None)
     }
 
+    /// Pieces bitfields of several torrents in ONE request: id → (base64 bitfield, pieceCount).
+    /// Only for the few torrents that are downloading — never for the whole list.
+    pub async fn get_pieces_of(&mut self, ids: &[i32]) -> anyhow::Result<HashMap<i32, (String, usize)>> {
+        let mut result = HashMap::new();
+        if ids.is_empty() {
+            return Ok(result);
+        }
+        let response = self
+            .make_request("torrent-get", serde_json::json!({ "fields": ["id", "pieces", "pieceCount"], "ids": ids }))
+            .await?;
+        if let Some(torrents) = response.arguments.as_ref().and_then(|a| a.get("torrents")).and_then(|t| t.as_array()) {
+            for t in torrents {
+                if let (Some(id), Some(bits), Some(count)) = (
+                    t.get("id").and_then(|v| v.as_i64()),
+                    t.get("pieces").and_then(|v| v.as_str()),
+                    t.get("pieceCount").and_then(|v| v.as_u64()),
+                ) {
+                    result.insert(id as i32, (bits.to_string(), count as usize));
+                }
+            }
+        }
+        Ok(result)
+    }
+
     /// Free space where `path` is (RPC `free-space`; works for a remote daemon and on Windows)
     pub async fn free_space(&mut self, path: &str) -> anyhow::Result<i64> {
         let response = self.make_request("free-space", serde_json::json!({ "path": path })).await?;

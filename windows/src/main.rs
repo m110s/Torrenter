@@ -105,6 +105,8 @@ pub struct AppView {
     pub speed_hist: crate::sidebar::SpeedHistory,
     /// Sklopljene sekcije liste (`section_rank`), čuvaju se u config-u
     pub collapsed: HashSet<u8>,
+    /// Traka napretka kao mapa delova za torrente koji se preuzimaju (id → ćelije 0..1)
+    pub piece_bars: HashMap<i32, Vec<f32>>,
     /// Piece map je otvoren dok postoji kanal (njegova petlja osvežavanja)
     pieces_tx: Option<tokio::sync::mpsc::UnboundedSender<()>>,
     pieces: Option<piece_map::Pieces>,
@@ -182,6 +184,7 @@ impl AppView {
             single_click_open: cfg.single_click_open,
             speed_hist: Default::default(),
             collapsed: cfg.collapsed_sections.iter().copied().collect(),
+            piece_bars: HashMap::new(),
             pieces_tx: None,
             pieces: None,
             piece_map_closing: false,
@@ -254,16 +257,26 @@ impl AppView {
             loop {
                 let Ok(selected) = this.read_with(cx, |this, _| this.selected) else { break };
                 let url = config::transmission_url();
-                let result = rpc::run(async move {
-                    match tokio::time::timeout(Duration::from_secs(10), torrenter_core::fetch::fetch_snapshot(&url, selected)).await {
+                let (result, bars) = rpc::run(async move {
+                    let result = match tokio::time::timeout(Duration::from_secs(10), torrenter_core::fetch::fetch_snapshot(&url, selected)).await {
                         Ok(result) => result,
                         Err(_) => Err("Transmission did not respond within 10 s".to_string()),
-                    }
+                    };
+                    let bars = match &result {
+                        Ok(snap) => list::fetch_piece_bars(&url, &snap.torrents).await,
+                        Err(_) => HashMap::new(),
+                    };
+                    (result, bars)
                 })
                 .await
-                .unwrap_or_else(|| Err("The request was cancelled".into()));
+                .unwrap_or_else(|| (Err("The request was cancelled".into()), HashMap::new()));
 
-                let Ok(pending_check) = this.update(cx, |this, cx| this.apply_snapshot(result, cx)) else { break };
+                let Ok(pending_check) = this.update(cx, |this, cx| {
+                    this.piece_bars = bars;
+                    this.apply_snapshot(result, cx)
+                }) else {
+                    break;
+                };
                 // Pending red: pokreni prvi kad padne broj aktivnih (RPC, isto kao Linux)
                 if let Some(torrents) = pending_check {
                     let url = config::transmission_url();
