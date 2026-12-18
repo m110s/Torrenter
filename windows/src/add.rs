@@ -8,7 +8,7 @@ use crate::widgets::group;
 use gpui_kit::component::{
     Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
-    input::{Input, InputState},
+    input::InputState,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -123,7 +123,7 @@ fn dropped_torrent(paths: &[PathBuf]) -> Option<PathBuf> {
 }
 
 impl Render for AddForm {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
         let this = cx.entity();
         div()
@@ -136,7 +136,7 @@ impl Render for AddForm {
                 "From URL or Magnet Link",
                 Some("Paste a torrent URL or magnet link below"),
                 None,
-                vec![div().p(s(4.)).child(Input::new(&self.link).cleanable(true).prefix(glyph(icon::LINK).text_color(f.text2))).into_any_element()],
+                vec![div().p(s(4.)).child(crate::widgets::text_input(&self.link, &f, window, cx).cleanable(true).prefix(glyph(icon::LINK).text_color(f.text2))).into_any_element()],
                 false,
             ))
             .child(group(

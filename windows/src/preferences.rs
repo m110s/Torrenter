@@ -14,7 +14,7 @@ use crate::AppView;
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
-    input::{Input, InputEvent, InputState},
+    input::{InputEvent, InputState},
     menu::DropdownMenu as _,
     notification::Notification,
     scroll::ScrollableElement as _,
@@ -409,9 +409,9 @@ impl Render for PreferencesView {
         let height = (f32::from(window.viewport_size().height) - 140.).clamp(320., 820.);
         let this = cx.entity().downgrade();
         let page = match self.page {
-            0 => self.general_page(&f, cx),
-            1 => self.downloading_page(&f, cx),
-            _ => self.network_page(&f, cx),
+            0 => self.general_page(&f, window, cx),
+            1 => self.downloading_page(&f, window, cx),
+            _ => self.network_page(&f, window, cx),
         };
         div()
             .h(px(height))
@@ -446,7 +446,7 @@ impl Render for PreferencesView {
 // ── Stranice ─────────────────────────────────────────────────────────────────
 
 impl PreferencesView {
-    fn general_page(&mut self, f: &Fluent, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn general_page(&mut self, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let this = cx.entity().downgrade();
         let theme_ix = THEMES.iter().position(|(id, _)| *id == self.cfg.theme).unwrap_or(1);
         let labels: Vec<&str> = THEMES.iter().map(|(_, l)| *l).collect();
@@ -524,7 +524,7 @@ impl PreferencesView {
             "Connection",
             Some("Configure connection to Transmission daemon"),
             None,
-            vec![self.entry_row(Field::Url, "Transmission URL", None, true, s(340.), f, cx)],
+            vec![self.entry_row(Field::Url, "Transmission URL", None, true, s(340.), f, window, cx)],
             true,
         );
 
@@ -612,7 +612,7 @@ impl PreferencesView {
         ]
     }
 
-    fn downloading_page(&mut self, f: &Fluent, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn downloading_page(&mut self, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let dir = self.cfg.download_dir.to_string_lossy().to_string();
         let free = self.free_space.map(|b| format!("{} free", format_size(b)));
         let location = group(
@@ -668,7 +668,7 @@ impl PreferencesView {
                         this.apply_speed_limits(window, cx);
                     },
                 ),
-                self.entry_row(Field::Download, "Download speed limit (KB/s)", None, self.cfg.download_speed_enabled, s(140.), f, cx),
+                self.entry_row(Field::Download, "Download speed limit (KB/s)", None, self.cfg.download_speed_enabled, s(140.), f, window, cx),
                 self.switch_row(
                     "limit-upload",
                     "Limit upload speed",
@@ -682,7 +682,7 @@ impl PreferencesView {
                         this.apply_speed_limits(window, cx);
                     },
                 ),
-                self.entry_row(Field::Upload, "Upload speed limit (KB/s)", None, self.cfg.upload_speed_enabled, s(140.), f, cx),
+                self.entry_row(Field::Upload, "Upload speed limit (KB/s)", None, self.cfg.upload_speed_enabled, s(140.), f, window, cx),
             ],
             true,
         );
@@ -693,8 +693,8 @@ impl PreferencesView {
             "Alternative Speed Limits",
             "Used while the turtle button in the status bar is on — e.g. while you watch something",
             vec![
-                self.entry_row(Field::AltDown, "Alternative download limit (KB/s)", None, loaded, s(140.), f, cx),
-                self.entry_row(Field::AltUp, "Alternative upload limit (KB/s)", None, loaded, s(140.), f, cx),
+                self.entry_row(Field::AltDown, "Alternative download limit (KB/s)", None, loaded, s(140.), f, window, cx),
+                self.entry_row(Field::AltUp, "Alternative upload limit (KB/s)", None, loaded, s(140.), f, window, cx),
             ],
         );
 
@@ -717,14 +717,14 @@ impl PreferencesView {
                         this.session_set("Download queue", serde_json::json!({ "download-queue-enabled": on }), window, cx);
                     },
                 ),
-                self.entry_row(Field::QueueSize, "Maximum Active Downloads", None, loaded && queue_on, s(140.), f, cx),
+                self.entry_row(Field::QueueSize, "Maximum Active Downloads", None, loaded && queue_on, s(140.), f, window, cx),
             ],
         );
 
         vec![location.into_any_element(), speed.into_any_element(), alt, queue]
     }
 
-    fn network_page(&mut self, f: &Fluent, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn network_page(&mut self, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let loaded = self.loaded();
         let (encryption, random, forwarding) = match &self.daemon {
             Daemon::Loaded(s) => (s.encryption.clone(), s.peer_port_random, s.port_forwarding_enabled),
@@ -741,7 +741,7 @@ impl PreferencesView {
             "Listening Port",
             "Port used for incoming peer connections",
             vec![
-                self.entry_row(Field::Port, "Port", None, loaded, s(140.), f, cx),
+                self.entry_row(Field::Port, "Port", None, loaded, s(140.), f, window, cx),
                 self.switch_row(
                     "random-port",
                     "Random Port",
@@ -775,8 +775,8 @@ impl PreferencesView {
             "Peer Limits",
             "Control maximum number of peer connections",
             vec![
-                self.entry_row(Field::PeersTorrent, "Maximum Peers per Torrent", None, loaded, s(140.), f, cx),
-                self.entry_row(Field::PeersGlobal, "Maximum Peers Overall", None, loaded, s(140.), f, cx),
+                self.entry_row(Field::PeersTorrent, "Maximum Peers per Torrent", None, loaded, s(140.), f, window, cx),
+                self.entry_row(Field::PeersGlobal, "Maximum Peers Overall", None, loaded, s(140.), f, window, cx),
             ],
         );
         vec![encryption, port, peers]
@@ -839,6 +839,7 @@ impl PreferencesView {
         enabled: bool,
         width: Rems,
         f: &Fluent,
+        window: &Window,
         cx: &App,
     ) -> AnyElement {
         let error = self.invalid(field, cx).then(|| {
@@ -858,7 +859,7 @@ impl PreferencesView {
                     .when_some(error, |d, e| d.child(div().text_xs().text_color(f.critical).child(e)))
                     .when_some(subtitle, |d, sub| d.child(div().text_xs().text_color(f.text2).child(sub.to_string()))),
             )
-            .child(div().w(width).child(Input::new(self.input(field)).disabled(!enabled)))
+            .child(div().w(width).child(crate::widgets::text_input(self.input(field), f, window, cx).disabled(!enabled)))
             .into_any_element()
     }
 

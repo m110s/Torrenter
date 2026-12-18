@@ -15,7 +15,7 @@ use gpui_kit::component::{
     Disableable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
-    input::{Input, InputEvent, InputState},
+    input::{InputEvent, InputState},
     notification::Notification,
     scroll::ScrollableElement as _,
     switch::Switch,
@@ -474,9 +474,9 @@ impl Render for PropertiesView {
         let page = match self.tab {
             0 => self.info_page(&f),
             1 => self.peers_page(&f),
-            2 => self.trackers_page(&f, cx),
+            2 => self.trackers_page(&f, window, cx),
             3 => self.files_page(&f, cx),
-            4 => self.limits_page(&f, cx),
+            4 => self.limits_page(&f, window, cx),
             _ => self.health_page(&f),
         };
         div()
@@ -707,7 +707,7 @@ impl PropertiesView {
         ]
     }
 
-    fn trackers_page(&self, f: &Fluent, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn trackers_page(&self, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let trackers = details::trackers(&self.torrent);
         let actions = group(
             f,
@@ -752,7 +752,7 @@ impl PropertiesView {
                 row()
                     .py(s(8.))
                     .child(glyph(icon::NETWORK).text_color(f.text2))
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.tracker_url).cleanable(true)))
+                    .child(div().flex_1().min_w_0().child(crate::widgets::text_input(&self.tracker_url, f, window, cx).cleanable(true)))
                     .child(
                         Button::new("add-tracker-ok")
                             .label("Add")
@@ -1109,7 +1109,7 @@ impl PropertiesView {
         group(f, &title, description.as_deref(), suffix, rows, true).into_any_element()
     }
 
-    fn limits_page(&self, f: &Fluent, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn limits_page(&self, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let cfg = AppConfig::load().unwrap_or_default();
         let global = |on: bool, value: u32| if on { format!("{} KB/s", value) } else { "Unlimited".to_string() };
         let dl_bad = self.dl_on && Self::limit_value(&self.dl_input, cx).is_none();
@@ -1128,7 +1128,7 @@ impl PropertiesView {
             row()
                 .when(!on, |d| d.opacity(0.5))
                 .child(row_title(f, title, bad.then_some("Enter a number of 1 or more")))
-                .child(div().w(s(140.)).child(Input::new(input).disabled(!on)))
+                .child(div().w(s(140.)).child(crate::widgets::text_input(input, f, window, cx).disabled(!on)))
                 .into_any_element()
         };
         vec![

@@ -436,3 +436,17 @@ impl Reveal {
             .into_any_element()
     }
 }
+
+/// Polje za unos sa tankim okvirom u boji akcenta kad ima fokus (umesto debelog
+/// focus ring-a GPUI Kit-a; korisnik: „tanji okvir“)
+pub fn text_input(
+    state: &Entity<gpui_kit::component::input::InputState>,
+    f: &Fluent,
+    window: &Window,
+    cx: &App,
+) -> gpui_kit::component::input::Input {
+    let focused = state.read(cx).focus_handle(cx).is_focused(window);
+    gpui_kit::component::input::Input::new(state)
+        .focus_bordered(false)
+        .when(focused, |i| i.border_color(f.accent))
+}

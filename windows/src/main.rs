@@ -33,7 +33,7 @@ use fluent::{Fluent, fluent, glyph, icon, s};
 use gpui_kit::component::{
     TitleBar, WindowExt as _,
     button::{Button, ButtonVariants as _},
-    input::{Input, InputEvent, InputState},
+    input::{InputEvent, InputState},
     menu::DropdownMenu as _,
     notification::Notification,
 };
@@ -975,8 +975,6 @@ impl AppView {
     }
 
     fn render_search_bar(&self, f: &Fluent, window: &Window, cx: &App) -> impl IntoElement {
-        // Tanak okvir u boji akcenta umesto debelog focus ring-a
-        let focused = self.search.read(cx).focus_handle(cx).is_focused(window);
         div()
             .flex()
             .justify_center()
@@ -987,10 +985,8 @@ impl AppView {
                 div()
                     .w(s(400.))
                     .child(
-                        Input::new(&self.search)
+                        crate::widgets::text_input(&self.search, f, window, cx)
                             .cleanable(true)
-                            .focus_bordered(false)
-                            .when(focused, |i| i.border_color(f.accent))
                             .prefix(glyph(icon::SEARCH).text_color(f.text2)),
                     ),
             )
