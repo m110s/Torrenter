@@ -234,11 +234,12 @@ impl CheckRow {
     }
 }
 
-/// Popover koji izgleda kao meni: redovi sa kvačicom (klasa .check-menu)
+/// Popover koji izgleda kao meni: redovi sa kvačicom (klasa .check-menu), sa
+/// strelicom prema dugmetu (kao ostali GTK meniji)
 fn check_menu_popover() -> (gtk::Popover, gtk::Box) {
     let popover = gtk::Popover::new();
     popover.add_css_class("check-menu");
-    popover.set_has_arrow(false);
+    popover.set_has_arrow(true);
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     popover.set_child(Some(&content));
     (popover, content)
