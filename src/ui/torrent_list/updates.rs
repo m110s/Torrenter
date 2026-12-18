@@ -404,6 +404,7 @@ fn update_sidebar(
     widgets
         .session_upload_speed
         .set_subtitle(&format!("↑ {}", format_speed(total_upload_speed)));
+    widgets.speed_chart.push(total_download_speed, total_upload_speed);
 
     // === SESSION TOTALS ===
     // Calculate session transfer as delta from app start baseline

@@ -9,37 +9,7 @@ use torrenter_core::transmission::TorrentInfo;
 use torrenter_core::wanted::*;
 use torrenter_core::{format_duration, format_size, format_speed, format_time_ago};
 
-/// Grafikon brzine: poslednji minut (osvežavanje na 2 s)
-pub const SPEED_SAMPLES: usize = 30;
-
-/// Brzine cele sesije za grafikon u kartici Session Speed. Uzorak najviše jednom
-/// u 1,5 s — osvežavanje odmah posle akcije ne sabija vremensku osu.
-#[derive(Default)]
-pub struct SpeedHistory {
-    samples: std::collections::VecDeque<(i64, i64)>,
-    last: Option<std::time::Instant>,
-}
-
-impl SpeedHistory {
-    pub fn push(&mut self, down: i64, up: i64) {
-        let now = std::time::Instant::now();
-        if self.last.is_some_and(|t| now.duration_since(t) < std::time::Duration::from_millis(1500)) {
-            if let Some(last) = self.samples.back_mut() {
-                *last = (down, up);
-            }
-            return;
-        }
-        self.last = Some(now);
-        if self.samples.len() == SPEED_SAMPLES {
-            self.samples.pop_front();
-        }
-        self.samples.push_back((down, up));
-    }
-
-    fn series(&self, upload: bool) -> Vec<i64> {
-        self.samples.iter().map(|&(d, u)| if upload { u } else { d }).collect()
-    }
-}
+pub use torrenter_core::live::{SPEED_SAMPLES, SpeedHistory};
 
 impl AppView {
     /// ↓ / ↑ cele sesije (session-stats, ili zbir torrenta dok ih nema)

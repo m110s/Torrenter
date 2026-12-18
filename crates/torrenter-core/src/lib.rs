@@ -11,6 +11,7 @@ pub mod fetch;
 pub mod file_tree;
 pub mod filter;
 pub mod formatting;
+pub mod live;
 pub mod magnet;
 pub mod pending;
 pub mod sections;

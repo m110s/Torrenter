@@ -267,7 +267,7 @@ impl AppView {
                         Err(_) => Err("Transmission did not respond within 10 s".to_string()),
                     };
                     let bars = match &result {
-                        Ok(snap) => list::fetch_piece_bars(&url, &snap.torrents).await,
+                        Ok(snap) => torrenter_core::live::fetch_piece_bars(&url, &snap.torrents).await,
                         Err(_) => HashMap::new(),
                     };
                     (result, bars)

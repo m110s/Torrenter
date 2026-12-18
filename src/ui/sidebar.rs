@@ -92,6 +92,7 @@ pub struct SidebarWidgets {
     // Session Speed
     pub session_download_speed: libadwaita::ActionRow,
     pub session_upload_speed: libadwaita::ActionRow,
+    pub speed_chart: SpeedChart,
 
     // Session Totals
     pub session_downloaded: libadwaita::ActionRow,
@@ -226,7 +227,7 @@ fn create_sidebar_content() -> (gtk::Box, SidebarWidgets) {
     content_box.set_margin_bottom(8);
 
     // 1. Session Speed Section
-    let (speed_section, session_download_speed, session_upload_speed) =
+    let (speed_section, session_download_speed, session_upload_speed, speed_chart) =
         create_session_speed_section();
     content_box.append(&speed_section);
 
@@ -267,6 +268,7 @@ fn create_sidebar_content() -> (gtk::Box, SidebarWidgets) {
     let widgets = SidebarWidgets {
         session_download_speed,
         session_upload_speed,
+        speed_chart,
         session_downloaded,
         session_uploaded,
         session_active,
@@ -294,7 +296,7 @@ fn create_sidebar_content() -> (gtk::Box, SidebarWidgets) {
 }
 
 /// Creates Session Speed section with Download and Upload in one row
-fn create_session_speed_section() -> (gtk::Widget, libadwaita::ActionRow, libadwaita::ActionRow) {
+fn create_session_speed_section() -> (gtk::Widget, libadwaita::ActionRow, libadwaita::ActionRow, SpeedChart) {
     let speed_group = libadwaita::PreferencesGroup::new();
     speed_group.set_title("Session Speed");
 
@@ -327,12 +329,98 @@ fn create_session_speed_section() -> (gtk::Widget, libadwaita::ActionRow, libadw
     speeds_container.append(&inline_row_list(&download_speed_row));
     speeds_container.append(&inline_row_list(&upload_speed_row));
 
+    // Grafikon za poslednji minut, ispod svake kolone
+    let speed_chart = SpeedChart::new();
+    let charts = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    charts.set_homogeneous(true);
+    charts.append(&speed_chart.down);
+    charts.append(&speed_chart.up);
+
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    column.append(&speeds_container);
+    column.append(&charts);
+
     // Wrap u ActionRow
     let speeds_main_row = libadwaita::ActionRow::new();
-    speeds_main_row.set_child(Some(&speeds_container));
+    speeds_main_row.set_child(Some(&column));
     speed_group.add(&speeds_main_row);
 
-    (speed_group.upcast(), download_speed_row, upload_speed_row)
+    (speed_group.upcast(), download_speed_row, upload_speed_row, speed_chart)
+}
+
+/// Stubići brzine cele sesije za poslednji minut (ideja iz Argus-a), ispod
+/// Download i Upload u kartici Session Speed. Skala = najveća brzina u tom minutu.
+#[derive(Clone)]
+pub struct SpeedChart {
+    pub down: gtk::DrawingArea,
+    pub up: gtk::DrawingArea,
+    history: Rc<RefCell<torrenter_core::live::SpeedHistory>>,
+}
+
+impl SpeedChart {
+    fn new() -> Self {
+        let history: Rc<RefCell<torrenter_core::live::SpeedHistory>> = Rc::default();
+        let make = |upload: bool| {
+            let area = gtk::DrawingArea::new();
+            area.set_content_height(28);
+            area.set_hexpand(true);
+            area.set_margin_start(12);
+            area.set_margin_end(12);
+            area.set_margin_bottom(10);
+            // `.accent` → color() vraća akcentnu boju (svetla i tamna tema)
+            area.add_css_class("accent");
+            let history = history.clone();
+            area.set_draw_func(move |area, cr, width, height| {
+                let series = history.borrow().series(upload);
+                draw_speed_bars(area, cr, width as f64, height as f64, &series);
+            });
+            area
+        };
+        SpeedChart { down: make(false), up: make(true), history }
+    }
+
+    /// Novi uzorak posle svakog osvežavanja liste
+    pub fn push(&self, down: i64, up: i64) {
+        self.history.borrow_mut().push(down, up);
+        for (area, upload, arrow) in [(&self.down, false, "↓"), (&self.up, true, "↑")] {
+            let peak = self.history.borrow().series(upload).into_iter().max().unwrap_or(0);
+            area.set_tooltip_text(Some(&format!(
+                "Last minute · peak {} {}",
+                arrow,
+                crate::utils::formatting::format_speed(peak)
+            )));
+            area.queue_draw();
+        }
+    }
+}
+
+fn draw_speed_bars(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, width: f64, height: f64, series: &[i64]) {
+    use torrenter_core::live::SPEED_SAMPLES;
+    let color = area.color();
+    let (r, g, b) = (color.red() as f64, color.green() as f64, color.blue() as f64);
+    // Osnovna linija
+    cr.set_source_rgba(r, g, b, 0.18);
+    cr.rectangle(0.0, height - 1.0, width, 1.0);
+    let _ = cr.fill();
+
+    let peak = series.iter().copied().max().unwrap_or(0);
+    if peak <= 0 {
+        return;
+    }
+    let gap = 2.0;
+    let step = (width + gap) / SPEED_SAMPLES as f64;
+    let bar_w = (step - gap).max(1.0);
+    let pad = SPEED_SAMPLES.saturating_sub(series.len());
+    cr.set_source_rgba(r, g, b, 0.85);
+    for (i, &v) in series.iter().enumerate() {
+        if v <= 0 {
+            continue;
+        }
+        let frac = (v as f64 / peak as f64).clamp(0.06, 1.0);
+        let h = (height - 1.0) * frac;
+        cr.rectangle((pad + i) as f64 * step, height - 1.0 - h, bar_w, h);
+    }
+    let _ = cr.fill();
 }
 
 /// Creates Session Statistics section with 4 fields in 2x2 grid

@@ -14,8 +14,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::collections::HashMap;
 use std::rc::Rc;
+use torrenter_core::live::StatusBadge;
 use torrenter_core::filter::{FILTER_DOWNLOADING, FILTER_QUEUED, FILTER_SEEDING, FILTER_STOPPED, matches_filter, matches_search};
 use torrenter_core::pending::has_pending_label;
 use torrenter_core::sections::{SortCriteria, SortDirection, compare_in_list, section_rank, section_title};
@@ -294,7 +294,7 @@ impl AppView {
                                             .when(selected, |d| d.text_color(accent))
                                             .child(t.name.clone()),
                                     )
-                                    .when_some(status_badge(t), |d, badge| d.child(render_badge(id, badge, tips, f))),
+                                    .when_some(StatusBadge::of(t), |d, badge| d.child(render_badge(id, badge, tips, f))),
                             )
                             .child(subtitle(t, f)),
                     )
@@ -594,31 +594,12 @@ fn status_glyph(t: &TorrentInfo, f: &Fluent) -> (char, Hsla) {
 
 /// Oznaka stanja pored imena (kao „Suspended“ u Argus-u) — samo za stanja koja
 /// zahtevaju pažnju, a ne vide se iz sekcije: greška, provera, metadata, zastoj
-enum Badge {
-    Error(String),
-    Verifying,
-    Metadata(f64),
-    Stalled,
-}
-
-fn status_badge(t: &TorrentInfo) -> Option<Badge> {
-    if t.error > 1 {
-        return Some(Badge::Error(t.error_string.clone()));
-    }
-    match t.status {
-        1 | 2 => Some(Badge::Verifying),
-        4 if t.metadata_percent_complete < 1.0 => Some(Badge::Metadata(t.metadata_percent_complete)),
-        4 if t.is_stalled => Some(Badge::Stalled),
-        _ => None,
-    }
-}
-
-fn render_badge(id: i32, badge: Badge, tips: bool, f: &Fluent) -> impl IntoElement {
-    let (text, tip, color, bg): (&str, String, Hsla, Hsla) = match badge {
-        Badge::Error(e) => ("Error", if e.is_empty() { "Transmission reported an error".into() } else { e }, f.critical, f.critical.opacity(0.1)),
-        Badge::Verifying => ("Verifying", "Checking the downloaded data".into(), f.text2, f.subtle_pressed),
-        Badge::Metadata(p) => ("Fetching metadata", format!("Getting the torrent's file list from peers ({:.0}%)", p * 100.0), f.accent, f.accent.opacity(0.1)),
-        Badge::Stalled => ("Stalled", "No data has arrived for a while".into(), f.text2, f.subtle_pressed),
+fn render_badge(id: i32, badge: StatusBadge, tips: bool, f: &Fluent) -> impl IntoElement {
+    let (text, tip) = (badge.label(), badge.tooltip());
+    let (color, bg): (Hsla, Hsla) = match badge {
+        StatusBadge::Error(_) => (f.critical, f.critical.opacity(0.1)),
+        StatusBadge::Metadata(_) => (f.accent, f.accent.opacity(0.1)),
+        StatusBadge::Verifying | StatusBadge::Stalled => (f.text2, f.subtle_pressed),
     };
     div()
         .id(("badge", id as u64))
@@ -703,41 +684,6 @@ fn subtitle(t: &TorrentInfo, f: &Fluent) -> Div {
     d
 }
 
-/// Ćelija trake = jedan odsek torrenta (ideja: „molten bar“ iz rustyfiles)
-const BAR_CELLS: usize = 120;
-/// Najviše torrenata u preuzimanju za koje se traže delovi (jedan RPC zahtev)
-const BAR_TORRENTS: usize = 20;
-
-/// Delovi torrenata koji se preuzimaju → ćelije trake (udeo preuzetih delova u odseku).
-/// Mali dodatni zahtev samo za te torrente; nikad za celu listu.
-pub async fn fetch_piece_bars(url: &str, torrents: &[TorrentInfo]) -> HashMap<i32, Vec<f32>> {
-    use base64::Engine as _;
-    let ids: Vec<i32> = torrents.iter().filter(|t| t.status == 4 && t.percent_done < 1.0).take(BAR_TORRENTS).map(|t| t.id).collect();
-    if ids.is_empty() {
-        return HashMap::new();
-    }
-    let Ok(mut client) = torrenter_core::client::get_transmission_client(url) else { return HashMap::new() };
-    let Ok(raw) = client.get_pieces_of(&ids).await else { return HashMap::new() };
-    raw.into_iter()
-        .filter_map(|(id, (b64, count))| {
-            let bits = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
-            (count > 0).then(|| (id, piece_cells(&bits, count, BAR_CELLS)))
-        })
-        .collect()
-}
-
-/// Bitfield (MSB prvo) → `cells` odseka, svaki = udeo preuzetih delova u njemu
-fn piece_cells(bits: &[u8], count: usize, cells: usize) -> Vec<f32> {
-    let cells = cells.min(count).max(1);
-    let done = |i: usize| bits.get(i / 8).is_some_and(|b| (b >> (7 - i % 8)) & 1 == 1);
-    (0..cells)
-        .map(|c| {
-            let (start, end) = (c * count / cells, ((c + 1) * count / cells).max(c * count / cells + 1));
-            (start..end).filter(|&i| done(i)).count() as f32 / (end - start) as f32
-        })
-        .collect()
-}
-
 /// Traka napretka kao mapa delova: svaka ćelija to jača što je više delova stiglo
 fn piece_bar(cells: &[f32], color: Hsla, f: &Fluent) -> Div {
     let n = cells.len().max(1) as f32;
@@ -813,18 +759,4 @@ fn tooltip_text(t: &TorrentInfo) -> String {
         }
     ));
     lines.join("\n")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::piece_cells;
-
-    #[test]
-    fn piece_cells_share_per_stretch() {
-        // 16 delova: prvih 8 preuzeto, od drugih 8 samo poslednji
-        let bits = [0xFF, 0x01];
-        assert_eq!(piece_cells(&bits, 16, 4), vec![1.0, 1.0, 0.0, 0.25]);
-        // manje delova nego ćelija → ćelija po delu
-        assert_eq!(piece_cells(&[0b1010_0000], 3, 120), vec![1.0, 0.0, 1.0]);
-    }
 }
