@@ -9,7 +9,7 @@
 
 use crate::fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
 use crate::rpc;
-use crate::widgets::{Tip as _, group, menu_item, row, row_title, toggle_group, view_switcher};
+use crate::widgets::{Tip as _, dialog_tabs, group, menu_item, row, row_title, toggle_group};
 use crate::AppView;
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
@@ -405,7 +405,7 @@ impl Render for PreferencesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
         // Kao Properties: nikad viši od prozora
-        let height = (f32::from(window.viewport_size().height) - 140.).clamp(320., 820.);
+        let height = (f32::from(window.viewport_size().height) - 96.).clamp(364., 864.);
         let this = cx.entity().downgrade();
         let page = match self.page {
             0 => self.general_page(&f, window, cx),
@@ -418,7 +418,7 @@ impl Render for PreferencesView {
             .flex()
             .flex_col()
             .font_family(crate::fluent::ui_font())
-            .child(div().pb(s(12.)).child(view_switcher("prefs-pages", &f, &PAGES, self.page, move |ix, _, cx| {
+            .child(div().mx(px(-16.)).pb(s(16.)).child(dialog_tabs("prefs-pages", &f, "Preferences", &PAGES, self.page, move |ix, _, cx| {
                 let _ = this.update(cx, |this, cx| {
                     if this.page != ix {
                         this.page = ix;
@@ -904,7 +904,8 @@ pub fn open(app: WeakEntity<AppView>, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |dialog, _, cx| {
         dialog
             .bg(fluent(cx).chrome_solid)
-            .title("Preferences")
+            // The title is drawn by `dialog_tabs`, on the same surface as the tabs
+            .pt(px(0.))
             .w(px(600.))
             // Enter pripada poljima: ne zatvara dijalog
             .on_ok(|_, _, _| false)

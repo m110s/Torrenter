@@ -10,7 +10,7 @@
 use crate::fluent::{Fluent, fluent, glyph, icon, s};
 use crate::icons::{self, Svg};
 use crate::rpc;
-use crate::widgets::{Tip as _, card, cell, group, pairs, row, row_title, view_switcher};
+use crate::widgets::{Tip as _, card, cell, dialog_tabs, group, pairs, row, row_title};
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
@@ -69,6 +69,8 @@ enum Session {
 
 pub struct PropertiesView {
     id: i32,
+    /// Naslov dijaloga (crta ga `dialog_tabs`)
+    title: String,
     torrent: TorrentInfo,
     /// Osvežavanje liste u glavnom prozoru (posle izmene)
     app_refresh: tokio::sync::mpsc::UnboundedSender<()>,
@@ -142,6 +144,7 @@ impl PropertiesView {
 
         let mut this = Self {
             id: torrent.id,
+            title: format!("Properties - {}", torrenter_core::truncate_chars(&torrent.name, 40)),
             dl_on: torrent.download_limit_enabled,
             ul_on: torrent.upload_limit_enabled,
             tree: None,
@@ -469,7 +472,7 @@ impl Render for PropertiesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
         // Linux: 650 × 870, a nikad viši od prozora
-        let height = (f32::from(window.viewport_size().height) - 140.).clamp(320., 820.);
+        let height = (f32::from(window.viewport_size().height) - 96.).clamp(364., 864.);
         let this = cx.entity().downgrade();
         let page = match self.tab {
             0 => self.info_page(&f),
@@ -489,7 +492,7 @@ impl Render for PropertiesView {
             .flex()
             .flex_col()
             .font_family(crate::fluent::ui_font())
-            .child(div().pb(s(12.)).child(view_switcher("props-tabs", &f, &TABS, self.tab, move |ix, _, cx| {
+            .child(div().mx(px(-16.)).pb(s(16.)).child(dialog_tabs("props-tabs", &f, &self.title, &TABS, self.tab, move |ix, _, cx| {
                 let _ = this.update(cx, |this, cx| this.set_tab(ix, cx));
             })))
             .when(self.gone, |d| {
@@ -1282,12 +1285,12 @@ fn bar(progress: f32, color: Hsla, f: &Fluent) -> Div {
 
 /// Otvori Properties za torrent iz liste (podaci iz liste odmah, sveži detalji odmah zatim)
 pub fn open(app_refresh: tokio::sync::mpsc::UnboundedSender<()>, torrent: TorrentInfo, tab: Tab, session_base: (i64, i64), app_start: i64, window: &mut Window, cx: &mut App) {
-    let title = format!("Properties - {}", torrenter_core::truncate_chars(&torrent.name, 40));
     let view = cx.new(|cx| PropertiesView::new(torrent, tab, app_refresh, session_base, app_start, window, cx));
     window.open_dialog(cx, move |dialog, _, cx| {
         dialog
             .bg(fluent(cx).chrome_solid)
-            .title(title.clone())
+            // The title is drawn by `dialog_tabs`, on the same surface as the tabs
+            .pt(px(0.))
             .w(px(650.))
             .on_ok(|_, _, _| false)
             .content({
