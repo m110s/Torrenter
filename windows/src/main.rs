@@ -479,7 +479,7 @@ impl AppView {
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Err(e) = result {
                     eprintln!("❌ {}: {}", what, e);
-                    window.push_notification(Notification::error(format!("{}: {}", what, e)), cx);
+                    crate::widgets::notify(Notification::error(format!("{}: {}", what, e)), true, window, cx);
                 }
                 this.refresh();
             });
@@ -492,7 +492,7 @@ impl AppView {
         // Torrent sa greškom se ne pokreće — prikaži grešku (kao Linux)
         if start && t.error > 0 {
             let msg = if t.error_string.is_empty() { "Unknown error".to_string() } else { t.error_string.clone() };
-            window.push_notification(Notification::error(format!("Cannot start torrent: {}", msg)), cx);
+            crate::widgets::notify(Notification::error(format!("Cannot start torrent: {}", msg)), true, window, cx);
             return;
         }
         let (id, pending) = (t.id, torrenter_core::pending::has_pending_label(&t.labels));
@@ -514,11 +514,13 @@ impl AppView {
             let _ = this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(true) => {}
-                    Ok(false) => window.push_notification(
+                    Ok(false) => crate::widgets::notify(
                         Notification::info("Pending needs at least two downloading torrents"),
+                        false,
+                        window,
                         cx,
                     ),
-                    Err(e) => window.push_notification(Notification::error(format!("Send to Pending: {}", e)), cx),
+                    Err(e) => crate::widgets::notify(Notification::error(format!("Send to Pending: {}", e)), true, window, cx),
                 }
                 this.refresh();
             });
@@ -587,10 +589,10 @@ impl AppView {
             let _ = cx.update(|window, cx| match result {
                 Ok(Some(link)) => {
                     cx.write_to_clipboard(ClipboardItem::new_string(link));
-                    window.push_notification(Notification::success("Magnet link copied"), cx);
+                    crate::widgets::notify(Notification::success("Magnet link copied"), false, window, cx);
                 }
-                Ok(None) => window.push_notification(Notification::error("No magnet link for this torrent"), cx),
-                Err(e) => window.push_notification(Notification::error(format!("Copy Magnet Link: {}", e)), cx),
+                Ok(None) => crate::widgets::notify(Notification::error("No magnet link for this torrent"), true, window, cx),
+                Err(e) => crate::widgets::notify(Notification::error(format!("Copy Magnet Link: {}", e)), true, window, cx),
             });
         })
         .detach();

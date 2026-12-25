@@ -2,6 +2,7 @@
 
 use crate::fluent::{Fluent, glyph, s};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -24,6 +25,16 @@ impl<E: StatefulInteractiveElement> Tip for E {
         let text: SharedString = text.into();
         self.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx))
     }
+}
+
+/// Sva obaveštenja idu ovuda: tanak okvir u boji naglaska (crven za greške) i zaobljeni
+/// uglovi. Mesto ostaje podrazumevano (gore desno), da ne pokriva dugmad dole.
+pub fn notify(note: Notification, error: bool, window: &mut Window, cx: &mut App) {
+    let f = crate::fluent::fluent(cx);
+    let edge = if error { f.critical } else { f.accent };
+    let note = note.border_color(edge).rounded(px(8.));
+    // Odloženo: pri pokretanju (fajl iz komandne linije) prozor još nema Root
+    window.defer(cx, move |window, cx| window.push_notification(note, cx));
 }
 
 /// Button content in WinUI order: icon, then label.

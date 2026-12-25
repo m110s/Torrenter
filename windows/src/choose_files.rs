@@ -273,13 +273,13 @@ impl Render for ChooseFiles {
                         files_text(total.file_count),
                         format_size(total.wanted_size)
                     )))
-                    .child(Button::new("choose-all").label("Select All").small().ghost().on_click(cx.listener(|this, _, _, cx| {
+                    .child(Button::new("choose-all").label("Select All").min_w(px(96.)).on_click(cx.listener(|this, _, _, cx| {
                         if let Some(tree) = &mut this.tree {
                             tree.select_all();
                         }
                         cx.notify();
                     })))
-                    .child(Button::new("choose-none").label("Select None").small().ghost().on_click(cx.listener(|this, _, _, cx| {
+                    .child(Button::new("choose-none").label("Select None").min_w(px(96.)).on_click(cx.listener(|this, _, _, cx| {
                         if let Some(tree) = &mut this.tree {
                             tree.select_none();
                         }

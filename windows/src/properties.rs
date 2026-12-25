@@ -303,7 +303,7 @@ impl PropertiesView {
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Err(e) = result {
                     eprintln!("❌ {}: {}", what, e);
-                    window.push_notification(Notification::error(format!("{}: {}", what, e)), cx);
+                    crate::widgets::notify(Notification::error(format!("{}: {}", what, e)), true, window, cx);
                 }
                 this.refresh_now();
             });
@@ -412,7 +412,7 @@ impl PropertiesView {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.tracker_busy = None;
                 if let Err(e) = result {
-                    window.push_notification(Notification::error(format!("Remove tracker: {}", e)), cx);
+                    crate::widgets::notify(Notification::error(format!("Remove tracker: {}", e)), true, window, cx);
                 }
                 this.refresh_now();
                 cx.notify();

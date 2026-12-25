@@ -13,7 +13,7 @@ use crate::widgets::{Tip as _, dialog_tabs, group, menu_item, row, row_title, to
 use crate::AppView;
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    button::Button,
     input::{InputEvent, InputState},
     notification::Notification,
     scroll::ScrollableElement as _,
@@ -239,7 +239,7 @@ impl PreferencesView {
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Err(e) = result {
                     eprintln!("❌ {}: {}", what, e);
-                    window.push_notification(Notification::error(format!("{}: {}", what, e)), cx);
+                    crate::widgets::notify(Notification::error(format!("{}: {}", what, e)), true, window, cx);
                 }
                 // Statusna traka (kornjača, tooltip) dobija nove vrednosti
                 this.refresh_app(cx);
@@ -345,7 +345,7 @@ impl PreferencesView {
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Err(e) = result {
                     eprintln!("❌ Speed limits: {}", e);
-                    window.push_notification(Notification::error(format!("Speed limits: {}", e)), cx);
+                    crate::widgets::notify(Notification::error(format!("Speed limits: {}", e)), true, window, cx);
                 }
                 this.refresh_app(cx);
             });
@@ -867,7 +867,7 @@ impl PreferencesView {
         let view = cx.weak_entity();
         let current = current.to_string();
         let label = ENCRYPTION.iter().find(|(v, _)| *v == current).map(|(_, l)| *l).unwrap_or(ENCRYPTION[0].1);
-        let trigger = Button::new("encryption").ghost().disabled(!enabled).child(
+        let trigger = Button::new("encryption").disabled(!enabled).child(
             div()
                 .flex()
                 .items_center()

@@ -257,8 +257,10 @@ fn submit(view: &WeakEntity<AppView>, form: &Entity<AddForm>, window: &mut Windo
                 let data = base64::prelude::BASE64_STANDARD.encode(bytes);
                 let _ = view.update(cx, |this, cx| this.add_torrent(AddSource::Metainfo(data), window, cx));
             }
-            Err(e) => window.push_notification(
+            Err(e) => crate::widgets::notify(
                 gpui_kit::component::notification::Notification::error(format!("Could not read {}: {}", path.display(), e)),
+                true,
+                window,
                 cx,
             ),
         }
@@ -304,13 +306,13 @@ impl AppView {
                 use gpui_kit::component::notification::Notification;
                 match result {
                     Ok(added) if added.duplicate => {
-                        window.push_notification(Notification::info(format!("\"{}\" is already in the list", added.name)), cx);
+                        crate::widgets::notify(Notification::info(format!("\"{}\" is already in the list", added.name)), false, window, cx);
                     }
                     Ok(added) => {
                         this.refresh();
                         crate::choose_files::open(cx.entity().downgrade(), added.id, added.name, window, cx);
                     }
-                    Err(e) => window.push_notification(Notification::error(format!("Add torrent: {}", e)), cx),
+                    Err(e) => crate::widgets::notify(Notification::error(format!("Add torrent: {}", e)), true, window, cx),
                 }
             });
         })
