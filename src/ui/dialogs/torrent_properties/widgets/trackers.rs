@@ -162,7 +162,8 @@ fn create_trackers_page_internal(torrent: &TorrentInfo, transmission_url: &str) 
         .width_request(150)
         .height_request(40)
         .build();
-    add_button.add_css_class("suggested-action");
+    add_button.add_css_class("tracker-button");
+    add_button.add_css_class("add");
 
     // Spacer za right alignment
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -175,7 +176,8 @@ fn create_trackers_page_internal(torrent: &TorrentInfo, transmission_url: &str) 
         .height_request(40)
         .sensitive(false)  // Initially disabled
         .build();
-    remove_button.add_css_class("destructive-action");
+    remove_button.add_css_class("tracker-button");
+    remove_button.add_css_class("remove");
 
     button_container.append(&add_button);
     button_container.append(&spacer);
