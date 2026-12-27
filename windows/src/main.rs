@@ -26,6 +26,7 @@ mod shortcuts;
 mod single_instance;
 mod tray;
 mod sidebar;
+mod split_view;
 #[allow(dead_code)]
 mod widgets;
 mod window_state;
@@ -48,13 +49,18 @@ use widgets::{Tip as _, menu_item};
 
 actions!(
     torrenter,
-    [AddFile, AddMagnet, Reconnect, Preferences, TogglePieceMap, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData, OpenProperties]
+    [AddFile, AddMagnet, Reconnect, Preferences, TogglePieceMap, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData, OpenProperties, HideSidebar]
 );
 
 /// Adwaita HeaderBar
 pub const HEADER_HEIGHT: f32 = 47.;
+/// Koliko je desna strana title bar-a šira od leve kad je bočna traka sklopljena
+/// (dugmad prozora 3 × 34, jedno dugme više, razmaci)
+const COLLAPSED_TITLE_OFFSET: f32 = 160.;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 const LIST_CONTEXT: &str = "TorrentList";
+/// Bočna traka je prikazana preko liste
+const SIDEBAR_CONTEXT: &str = "SidebarOverlay";
 
 /// Stanje veze sa daemonom (Linux: DAEMON_STATE + banner)
 #[derive(Clone, PartialEq)]
@@ -99,6 +105,8 @@ pub struct AppView {
     pub single_click_open: bool,
     /// Brzine cele sesije (↓, ↑) za grafikon u bočnoj traci, najstarija prva
     pub speed_hist: crate::sidebar::SpeedHistory,
+    /// Bočna traka u uskom prozoru (sklopljena, prikazuje se preko liste)
+    split_view: split_view::SplitView,
     /// Sklopljene sekcije liste (`section_rank`), čuvaju se u config-u
     pub collapsed: HashSet<u8>,
     /// Meni desnog klika je otvoren (bez tooltip-a reda preko njega)
@@ -177,6 +185,7 @@ impl AppView {
             app_start,
             single_click_open: cfg.single_click_open,
             speed_hist: Default::default(),
+            split_view: Default::default(),
             collapsed: cfg.collapsed_sections.iter().copied().collect(),
             menu_open: false,
             ctx_menu: None,
@@ -763,82 +772,117 @@ impl AppView {
     // ── Title bar ───────────────────────────────────────────────────────────
 
     /// Dve header trake u jednom title bar-u: sidebar (+, „Torrenter“, meni) i
-    /// lista (pretraga, filter, sortiranje desno), pa dugmad prozora
+    /// lista (pretraga, filter, sortiranje desno), pa dugmad prozora. Sa sklopljenom
+    /// bočnom trakom jedna: traka, +, piece map | „Torrenter“ | pretraga … meni.
     fn render_title_bar(&self, f: &Fluent, sidebar_w: Pixels, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let search_active = !self.search.read(cx).value().is_empty();
-        TitleBar::new()
-            .pl_0()
-            .bg(f.layer)
-            .h(s(HEADER_HEIGHT))
-            .child(
+        let collapsed = self.split_view.is_collapsed();
+        let bar = TitleBar::new().pl_0().bg(f.layer).h(s(HEADER_HEIGHT));
+        let bar = if collapsed {
+            bar.child(
                 div()
-                    .w(sidebar_w)
                     .flex_none()
                     .h_full()
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .bg(f.chrome)
-                    .border_r_1()
-                    .border_color(f.stroke)
-                    .relative()
-                    .child(div().text_base().font_weight(FontWeight::BOLD).text_color(f.text2).child("Torrenter"))
-                    .child(
-                        div()
-                            .absolute()
-                            .left(s(6.))
-                            .top_0()
-                            .bottom_0()
-                            .flex()
-                            .items_center()
-                            .child(title_bar_button(
-                                "add-torrent",
-                                icon::ADD,
-                                "Add torrent",
-                                false,
-                                f,
-                                cx.listener(|this, _, window, cx| this.open_add(false, window, cx)),
-                            ))
-                            .child(title_bar_button(
-                                "piece-map",
-                                icon::VIEW_ALL,
-                                "Show piece map",
-                                self.pieces_tx.is_some(),
-                                f,
-                                cx.listener(|this, _, window, cx| this.toggle_piece_map(window, cx)),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .right(s(6.))
-                            .top_0()
-                            .bottom_0()
-                            .flex()
-                            .items_center()
-                            .child(self.main_menu(f, window, cx)),
-                    ),
+                    .pl(s(6.))
+                    .child(title_bar_button(
+                        "toggle-sidebar",
+                        img(icons::image(icons::Svg::Sidebar, if self.split_view.is_shown() { f.accent } else { f.text1 })).size(s(16.)),
+                        "Show sidebar",
+                        cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx)),
+                    ))
+                    .child(self.add_button(cx))
+                    .child(self.piece_map_button(f, cx)),
             )
             .child(
+                // Naslov na sredini prozora: desno ima jedno dugme više i dugmad prozora, pa
+                // sleva ide isto toliko praznog; u uskom prozoru se ta praznina prva skupi
                 div()
                     .flex_1()
                     .h_full()
                     .flex()
                     .items_center()
-                    .justify_end()
-                    .gap(s(4.))
-                    .px(s(8.))
-                    .child(title_bar_button(
-                        "search",
-                        icon::SEARCH,
-                        "Search torrents",
-                        self.search_open || search_active,
-                        f,
-                        cx.listener(|this, _, window, cx| this.toggle_search(window, cx)),
-                    ))
-                    .child(self.render_filter_button(f, cx))
-                    .child(self.render_sort_button(f, window, cx)),
+                    .child(div().w(px(COLLAPSED_TITLE_OFFSET)).min_w_0())
+                    .child(div().flex_1().flex().justify_center().child(app_title(f))),
             )
+        } else {
+            bar.child(
+                div()
+                    .w(sidebar_w)
+                    .flex_none()
+                    .h_full()
+                    .bg(f.chrome)
+                    .border_r_1()
+                    .border_color(f.stroke)
+                    .child(self.render_sidebar_header("main-menu", f, window, cx)),
+            )
+        };
+        bar.child(
+            div()
+                .map(|d| if collapsed { d.flex_none() } else { d.flex_1() })
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(s(4.))
+                .px(s(8.))
+                .child(title_bar_button(
+                    "search",
+                    glyph(icon::SEARCH).when(self.search_open || search_active, |g| g.text_color(f.accent)),
+                    "Search torrents",
+                    cx.listener(|this, _, window, cx| this.toggle_search(window, cx)),
+                ))
+                .child(self.render_filter_button(f, cx))
+                .child(self.render_sort_button(f, window, cx))
+                .when(collapsed, |d| d.child(self.main_menu("main-menu", f, window, cx))),
+        )
+    }
+
+    /// Header bočne trake: + i piece map levo, naslov na sredini, meni desno. `menu_id` je
+    /// poseban za traku preko liste — tada su na ekranu dva glavna menija.
+    pub fn render_sidebar_header(&self, menu_id: &'static str, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(app_title(f))
+            .child(
+                div()
+                    .absolute()
+                    .left(s(6.))
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
+                    .child(self.add_button(cx))
+                    .child(self.piece_map_button(f, cx)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .right(s(6.))
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
+                    .child(self.main_menu(menu_id, f, window, cx)),
+            )
+    }
+
+    fn add_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        title_bar_button("add-torrent", glyph(icon::ADD), "Add torrent", cx.listener(|this, _, window, cx| this.open_add(false, window, cx)))
+    }
+
+    fn piece_map_button(&self, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
+        title_bar_button(
+            "piece-map",
+            glyph(icon::VIEW_ALL).when(self.pieces_tx.is_some(), |g| g.text_color(f.accent)),
+            "Show piece map",
+            cx.listener(|this, _, window, cx| this.toggle_piece_map(window, cx)),
+        )
     }
 
     fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -855,10 +899,10 @@ impl AppView {
     }
 
     /// Glavni meni (Linux: gio::Menu u sidebar header-u)
-    fn main_menu(&self, f: &Fluent, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn main_menu(&self, id: &'static str, f: &Fluent, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
         let focus = self.focus.clone();
-        let trigger = Button::new("main-menu").ghost().tooltip("Main Menu").child(glyph(icon::MENU));
-        crate::widgets::shadow_dropdown("main-menu-popup", Anchor::TopRight, trigger, f, window, cx, move |menu, _, _| {
+        let trigger = Button::new(id).ghost().tooltip("Main Menu").child(glyph(icon::MENU));
+        crate::widgets::shadow_dropdown(format!("{id}-popup"), Anchor::TopRight, trigger, f, window, cx, move |menu, _, _| {
                 menu.min_w(px(280.))
                     .action_context(focus.clone())
                     .item(menu_item("Add Torrent File…").action(Box::new(AddFile)))
@@ -880,6 +924,9 @@ impl Render for AppView {
         let f = fluent(cx).clone();
         let sidebar_w = Self::sidebar_width(window);
         self.sync_reveals();
+        self.sync_split_view(window);
+        let collapsed = self.split_view.is_collapsed();
+        let sidebar_overlay = self.render_sidebar_overlay(&f, sidebar_w, window, cx);
         div()
             .size_full()
             .flex()
@@ -893,6 +940,11 @@ impl Render for AppView {
             .on_action(cx.listener(|_, _: &ShowShortcuts, window, cx| shortcuts::open(window, cx)))
             .on_action(cx.listener(|_, _: &About, window, cx| about::open(window, cx)))
             .on_action(cx.listener(|_, _: &Quit, window, cx| quit(window, cx)))
+            // Esc zatvara traku preko liste; inače ga niko ovde ne hvata
+            .when(self.split_view.is_shown(), |d| {
+                d.key_context(SIDEBAR_CONTEXT)
+                    .on_action(cx.listener(|this, _: &HideSidebar, window, cx| this.show_sidebar(false, window, cx)))
+            })
             .on_action(cx.listener(|this, _: &ToggleSearch, window, cx| this.toggle_search(window, cx)))
             .relative()
             .bg(f.layer)
@@ -905,7 +957,7 @@ impl Render for AppView {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(self.render_sidebar(&f, sidebar_w, cx))
+                    .when(!collapsed, |d| d.child(self.render_sidebar(&f, sidebar_w, cx)))
                     .child(
                         div()
                             .flex_1()
@@ -941,6 +993,7 @@ impl Render for AppView {
                             .child(self.render_status_bar(&f, cx)),
                     ),
             )
+            .children(sidebar_overlay)
             .child(self.render_piece_map(&f, cx))
     }
 }
@@ -1002,12 +1055,10 @@ impl AppView {
 /// otpuštanje tastera „pojede“ petlja pomeranja prozora, pa on_click ne stigne.
 fn title_bar_button(
     id: &'static str,
-    ch: char,
+    icon: impl IntoElement,
     tooltip: &'static str,
-    active: bool,
-    f: &Fluent,
     on_press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> AnyElement {
     div()
         .on_mouse_down(MouseButton::Left, move |e, window, cx| {
             cx.stop_propagation();
@@ -1017,8 +1068,14 @@ fn title_bar_button(
             Button::new(id)
                 .ghost()
                 .tooltip(tooltip)
-                .child(glyph(ch).when(active, |g| g.text_color(f.accent))),
+                .child(icon.into_any_element()),
         )
+        .into_any_element()
+}
+
+/// „Torrenter“ u header-u bočne trake i u header-u sklopljenog prikaza
+fn app_title(f: &Fluent) -> Div {
+    div().text_base().font_weight(FontWeight::BOLD).text_color(f.text2).child("Torrenter")
 }
 
 pub fn now() -> i64 {
@@ -1074,6 +1131,7 @@ fn main() {
             KeyBinding::new("ctrl-?", ShowShortcuts, None),
             KeyBinding::new("ctrl-q", Quit, None),
             KeyBinding::new("ctrl-f", ToggleSearch, None),
+            KeyBinding::new("escape", HideSidebar, Some(SIDEBAR_CONTEXT)),
             KeyBinding::new("up", SelectPrev, Some(LIST_CONTEXT)),
             KeyBinding::new("down", SelectNext, Some(LIST_CONTEXT)),
             KeyBinding::new("delete", RemoveSelected, Some(LIST_CONTEXT)),
@@ -1094,7 +1152,7 @@ fn main() {
 
         let options = WindowOptions {
             window_bounds: Some(window_state::restore(cx)),
-            window_min_size: Some(size(px(760.), px(560.))),
+            window_min_size: Some(size(px(560.), px(560.))),
             window_background: if mica {
                 WindowBackgroundAppearance::MicaBackdrop
             } else {

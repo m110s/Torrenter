@@ -14,6 +14,8 @@ pub enum Svg {
     /// (1,5 px), kao Segoe Fluent ikonice pored njih
     Filter,
     Sort,
+    /// Header sklopljenog prikaza: bočna traka (Linux: sidebar-show-symbolic)
+    Sidebar,
 }
 
 const FILTER_THIN: &str = r##"<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
@@ -31,6 +33,13 @@ const SORT_THIN: &str = r##"<svg width="16" height="16" viewBox="0 0 16 16" xmln
  <rect x="10.5" y="9.26" width="1" height="4.74" rx=".5" transform="rotate(-45 11 13.5)" fill="#2e3436"/>
 </svg>"##;
 
+const SIDEBAR_THIN: &str = r##"<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+ <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="#2e3436"/>
+ <rect x="6" y="2.5" width="1" height="11" fill="#2e3436"/>
+ <rect x="3" y="5" width="1.75" height="1" rx=".5" fill="#2e3436"/>
+ <rect x="3" y="7.5" width="1.75" height="1" rx=".5" fill="#2e3436"/>
+</svg>"##;
+
 fn source(kind: Svg) -> &'static str {
     match kind {
         Svg::Turtle => include_str!("../../resources/icons/scalable/actions/torrenter-turtle-symbolic.svg"),
@@ -38,6 +47,7 @@ fn source(kind: Svg) -> &'static str {
         Svg::App => include_str!("../../resources/icons/scalable/apps/io.github.m110s.Torrenter.svg"),
         Svg::Filter => FILTER_THIN,
         Svg::Sort => SORT_THIN,
+        Svg::Sidebar => SIDEBAR_THIN,
     }
 }
 
