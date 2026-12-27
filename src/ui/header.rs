@@ -105,18 +105,34 @@ pub fn create_header_bar(
     (header_bar, search_bar, search_entry)
 }
 
-/// Creates collapsed header bar with Add, Search, Sort, and Hamburger menu
+/// Dugme koje prikazuje / skriva sklopljenu bočnu traku prati split view
+pub fn bind_sidebar_button(button: &gtk::ToggleButton, split_view: &libadwaita::OverlaySplitView) {
+    split_view
+        .bind_property("show-sidebar", button, "active")
+        .flags(gtk::glib::BindingFlags::BIDIRECTIONAL | gtk::glib::BindingFlags::SYNC_CREATE)
+        .build();
+}
+
+/// Creates collapsed header bar with Sidebar, Add, Search, Sort, and Hamburger menu.
+/// Returns (header bar, sidebar button) — the button is bound once the split view exists
+/// (`bind_sidebar_button`).
 pub fn create_collapsed_header_bar(
     window: &libadwaita::ApplicationWindow,
     config: Rc<RefCell<AppConfig>>,
     search_bar: &gtk::SearchBar,
     piece_map_sv: libadwaita::OverlaySplitView,
-) -> libadwaita::HeaderBar {
+) -> (libadwaita::HeaderBar, gtk::ToggleButton) {
     let header_bar = libadwaita::HeaderBar::new();
 
     // Set title for collapsed mode
     let title_label = libadwaita::WindowTitle::new("Torrenter", "");
     header_bar.set_title_widget(Some(&title_label));
+
+    let sidebar_button = gtk::ToggleButton::builder()
+        .icon_name("sidebar-show-symbolic")
+        .tooltip_text("Show sidebar")
+        .build();
+    header_bar.pack_start(&sidebar_button);
 
     // Add button (levo)
     let add_button = gtk::Button::builder()
@@ -193,7 +209,7 @@ pub fn create_collapsed_header_bar(
     header_bar.pack_end(&search_button);
     register_search_indicator(&search_button);
 
-    header_bar
+    (header_bar, sidebar_button)
 }
 
 /// Kriterijumi sortiranja: ime u config-u (`sort_criteria`) i natpis u meniju

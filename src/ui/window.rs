@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use super::dialogs::about::show_about_dialog;
 use super::dialogs::preferences::show_preferences;
-use super::header::{create_collapsed_header_bar, create_header_bar};
+use super::header::{bind_sidebar_button, create_collapsed_header_bar, create_header_bar};
 use super::piece_map_panel::{build_piece_map_panel, register_piece_map_widgets, start_pieces_refresh_timer};
 use super::dialogs::add_torrent::{show_add_dialog_focused, AddFocus};
 use super::sidebar::{create_sidebar, show_shortcuts_window};
@@ -78,7 +78,7 @@ pub fn build_ui(app: &libadwaita::Application) {
     let (header_bar_normal, search_bar, search_entry) = create_header_bar(&window, config.clone());
 
     // Create collapsed header bar (kreiran jednom, koristi se po potrebi)
-    let header_bar_collapsed = create_collapsed_header_bar(
+    let (header_bar_collapsed, sidebar_button) = create_collapsed_header_bar(
         &window,
         config.clone(),
         &search_bar,
@@ -140,6 +140,7 @@ pub fn build_ui(app: &libadwaita::Application) {
     // inače puca u „Download-ed“ (295 je bilo dovoljno samo za manje fontove)
     split_view.set_min_sidebar_width(320.0);
     split_view.set_max_sidebar_width(350.0);
+    bind_sidebar_button(&sidebar_button, &split_view);
 
     // Piece map panel wraps cijeli split_view — dim pokriva i sidebar i main
     piece_map_sv.set_content(Some(&split_view));
