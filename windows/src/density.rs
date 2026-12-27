@@ -1,0 +1,117 @@
+//! Mere bočne trake u izgledu Tabs. Info i Limits imaju stalan broj redova, pa se visina reda
+//! i razmaci računaju iz visine prozora: svi tabovi popune traku i nijedan se ne skroluje.
+//! U niskom prozoru se prvo zbiju redovi, zatim nestaje grafikon torrenta (Session Speed ispod
+//! njega ostaje), a tek ispod `MIN_HEIGHT` tab mora da se skroluje.
+//!
+//! Sve mere su u px pri tekstu od 14 px (`fluent::s`).
+
+use crate::fluent::s;
+use gpui_kit::*;
+
+/// Prored: Segoe UI staje u 1,3, a podrazumevani (1,618) ostavlja redove previsokim
+pub const LINE_HEIGHT: f32 = 1.3;
+/// Naslov kartice
+pub const TITLE: f32 = 20.;
+/// Tabovi iznad sadržaja (`widgets::sidebar_tabs`)
+const TABS: f32 = 46.;
+/// Info: General 3, Transfer 3, Timeline 2. Limits: torrent 4, Global 2, Legend 2.
+const ROWS: f32 = 8.;
+/// Tri kartice sa redovima, svaka sa ivicom od 1 px gore i dole, i 3 linije između redova u
+/// Limits (tamo su van visine reda)
+const CARD_BORDERS: f32 = 9.;
+/// Session Speed bez reda sa brzinama: grafikon, razmak ispod njega, ivice
+const SESSION_CHART: f32 = 40.;
+/// Kartica Session / Total: dva reda teksta, razmak, padding, ivice
+const TOTALS: f32 = 70.;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Density {
+    /// Visina reda (naslov i vrednost)
+    pub row: f32,
+    /// Između kartica
+    pub gap: f32,
+    /// Između naslova i kartice
+    pub title_gap: f32,
+    pub top: f32,
+    pub bottom: f32,
+    /// Najmanja visina kartice sa grafikonom torrenta; `None` = nema mesta za nju
+    pub chart: Option<f32>,
+}
+
+impl Density {
+    /// `t`: 0 = najzbijenije, 1 = najprostranije
+    fn at(t: f32, chart: bool) -> Self {
+        let mix = |low: f32, high: f32| low + (high - low) * t;
+        Self {
+            row: mix(43., 57.),
+            gap: mix(8., 16.),
+            title_gap: mix(5., 10.),
+            top: mix(8., 14.),
+            bottom: mix(6., 12.),
+            chart: chart.then(|| mix(62., 100.)),
+        }
+    }
+
+    /// Visina prozora u koju sve staje
+    fn window_height(&self) -> f32 {
+        let title = TITLE + self.title_gap;
+        let page = self.top + self.bottom + 3. * title + 2. * self.gap + ROWS * self.row + CARD_BORDERS
+            + self.chart.map_or(0., |chart| title + chart + self.gap);
+        let session = self.top + title + self.row + SESSION_CHART + self.title_gap + TOTALS + self.bottom;
+        crate::HEADER_HEIGHT + TABS + page + session
+    }
+
+    fn for_height(height: f32) -> Self {
+        let chart = height >= Self::at(0., true).window_height();
+        // Visina je linearna po `t`
+        let (low, high) = (Self::at(0., chart).window_height(), Self::at(1., chart).window_height());
+        Self::at(((height - low) / (high - low)).clamp(0., 1.), chart)
+    }
+
+    pub fn of(window: &Window) -> Self {
+        let scale = f32::from(window.rem_size()) / 14.;
+        let height = f32::from(window.viewport_size().height) / scale;
+        // 2 px rezerve za ono što nema svoju meru (linije oko teksta)
+        Self::for_height(height - 2.).whole_pixels(scale * window.scale_factor())
+    }
+
+    /// Mere naniže na cele piksele ekrana (Windows na 125 % ili 150 %): razlomljene bi se pri crtanju zaokružile naviše i zajedno
+    /// prešle visinu taba za po koji piksel. Višak popuni grafikon.
+    fn whole_pixels(self, scale: f32) -> Self {
+        let floor = |value: f32| (value * scale).floor() / scale;
+        Self {
+            row: floor(self.row),
+            gap: floor(self.gap),
+            title_gap: floor(self.title_gap),
+            top: floor(self.top),
+            bottom: floor(self.bottom),
+            chart: self.chart.map(floor),
+        }
+    }
+
+    pub fn row(&self) -> Rems {
+        s(self.row)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Density;
+
+    #[test]
+    fn everything_fits_from_the_smallest_height_up() {
+        let smallest = Density::at(0., false).window_height();
+        assert!(smallest < 750., "{smallest}");
+        for height in (smallest.ceil() as i32)..1600 {
+            let density = Density::for_height(height as f32);
+            assert!(density.window_height() <= height as f32 + 0.01, "{height}: {density:?}");
+        }
+    }
+
+    #[test]
+    fn chart_is_shown_in_the_default_window() {
+        assert!(Density::for_height(900.).chart.is_some());
+        assert!(Density::for_height(800.).chart.is_none());
+        assert_eq!(Density::for_height(1400.), Density::at(1., true));
+    }
+}

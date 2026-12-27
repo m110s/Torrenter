@@ -3,10 +3,11 @@
 //! Classic; u izgledu Tabs gore su Properties u tabovima (`properties/panel.rs`), dole sesija.
 
 use crate::AppView;
+use crate::density::{Density, LINE_HEIGHT, TITLE};
 use crate::fluent::{Fluent, glyph, glyph_sized, icon, s};
 use crate::layout::SidebarLayout;
 use crate::properties::panel::TABS;
-use crate::widgets::{Tip as _, card, cell, pair_row, pairs, sidebar_tabs};
+use crate::widgets::{Tip as _, card, cell, pair_row, pair_row_sized, pairs, sidebar_tabs};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use torrenter_core::transmission::TorrentInfo;
@@ -24,9 +25,9 @@ impl AppView {
             .unwrap_or_else(|| (self.torrents.iter().map(|t| t.rate_download).sum(), self.torrents.iter().map(|t| t.rate_upload).sum()))
     }
 
-    pub fn render_sidebar(&self, f: &Fluent, width: Pixels, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_sidebar(&self, f: &Fluent, width: Pixels, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if self.layout == SidebarLayout::Tabs {
-            return self.render_tabs_sidebar(f, width, cx).into_any_element();
+            return self.render_tabs_sidebar(f, width, window, cx).into_any_element();
         }
         let (down, up) = self.session_speeds();
         let (session_dl, session_ul) = self.session_totals();
@@ -45,7 +46,7 @@ impl AppView {
             .pt(s(20.))
             .pb(s(24.))
             .child(section(f, "Session Speed"))
-            .child(self.speed_card(f, down, up))
+            .child(self.speed_card(f, down, up, None))
             .child(section(f, "Session Totals"))
             .child(pairs(
                 f,
@@ -96,18 +97,20 @@ impl AppView {
     }
 
     /// Izgled Tabs: Properties izabranog torrenta, ispod njih cela sesija (uvek vidljiva)
-    fn render_tabs_sidebar(&self, f: &Fluent, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_tabs_sidebar(&self, f: &Fluent, width: Pixels, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (down, up) = self.session_speeds();
+        let d = Density::of(window);
         let session = div()
             .flex_none()
             .flex()
             .flex_col()
-            .gap(s(10.))
+            .gap(s(d.title_gap))
             .px(s(12.))
-            .pt(s(8.))
-            .pb(s(12.))
-            .child(div().font_weight(FontWeight::BOLD).child("Session Speed"))
-            .child(self.speed_card(f, down, up))
+            .pt(s(d.top))
+            .pb(s(d.bottom))
+            .line_height(relative(LINE_HEIGHT))
+            .child(div().h(s(TITLE)).flex_none().font_weight(FontWeight::BOLD).child("Session Speed"))
+            .child(self.speed_card(f, down, up, Some(d.row())))
             .child(self.totals_card(f));
         let properties = match &self.panel {
             Some(panel) => panel.clone().into_any_element(),
@@ -169,6 +172,7 @@ impl AppView {
             div()
                 .id(title)
                 .tip(tip)
+                .h(s(20.))
                 .flex()
                 .items_center()
                 .gap(s(8.))
@@ -178,7 +182,8 @@ impl AppView {
                 .child(value(icon::SYNC, format!("{:.2}", ratio)))
         };
         card(f)
-            .p(s(12.))
+            .px(s(12.))
+            .py(s(10.))
             .flex()
             .flex_col()
             .gap(s(8.))
@@ -188,7 +193,7 @@ impl AppView {
 
     /// Session Speed: ↓ / ↑ i ispod svake stubići za poslednji minut (kao Argus
     /// grafikoni, ali od običnih kutija — bez putanja i tekstura)
-    fn speed_card(&self, f: &Fluent, down: i64, up: i64) -> impl IntoElement {
+    fn speed_card(&self, f: &Fluent, down: i64, up: i64, row_height: Option<Rems>) -> impl IntoElement {
         let column = |upload: bool| {
             let series = self.speed_hist.series(upload);
             let peak = series.iter().copied().max().unwrap_or(0);
@@ -206,12 +211,13 @@ impl AppView {
                 .tip(tip)
                 .child(speed_chart(&series, peak, f))
         };
+        let speeds = [cell(icon::CHEVRON_DOWN, "Download", format!("↓ {}", speed(down))), cell(icon::CHEVRON_UP, "Upload", format!("↑ {}", speed(up)))];
         card(f)
             .overflow_hidden()
-            .child(pair_row(
-                f,
-                [cell(icon::CHEVRON_DOWN, "Download", format!("↓ {}", speed(down))), cell(icon::CHEVRON_UP, "Upload", format!("↑ {}", speed(up)))],
-            ))
+            .child(match row_height {
+                Some(height) => pair_row_sized(f, speeds, height),
+                None => pair_row(f, speeds),
+            })
             .child(div().flex().child(column(false)).child(column(true)))
     }
 

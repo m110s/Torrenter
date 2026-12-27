@@ -12,6 +12,7 @@ mod about;
 mod add;
 mod choose_files;
 mod clipboard;
+mod density;
 #[allow(dead_code)]
 mod fluent;
 mod icons;
@@ -983,7 +984,7 @@ impl Render for AppView {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .when(!collapsed, |d| d.child(self.render_sidebar(&f, sidebar_w, cx)))
+                    .when(!collapsed, |d| d.child(self.render_sidebar(&f, sidebar_w, window, cx)))
                     .child(
                         div()
                             .flex_1()

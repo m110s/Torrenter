@@ -171,7 +171,7 @@ impl AppView {
                             )
                             .child(div().absolute().inset_0().child(self.render_sidebar_header("overlay-menu", f, window, cx))),
                     )
-                    .child(div().flex_1().min_h_0().child(self.render_sidebar(f, width, cx))),
+                    .child(div().flex_1().min_h_0().child(self.render_sidebar(f, width, window, cx))),
             );
         Some(overlay.into_any_element())
     }

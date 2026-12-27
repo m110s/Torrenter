@@ -6,7 +6,8 @@
 use super::*;
 use crate::fluent::glyph_sized;
 use crate::sidebar::{SpeedHistory, speed_bars};
-use crate::widgets::{pair_row, sidebar_tabs};
+use crate::density::{LINE_HEIGHT, TITLE};
+use crate::widgets::{Cell, pair_row_sized, sidebar_tabs};
 use torrenter_core::transmission::AltSpeed;
 
 pub const TABS: [(char, &str); 4] =
@@ -15,9 +16,11 @@ pub const TAB_PEERS: usize = 1;
 pub const TAB_LIMITS: usize = 3;
 
 /// Najmanje ovoliko redova peer-ova; u niskom prozoru se skroluje ceo tab
-const PEER_ROWS_MIN: usize = 4;
+const PEER_ROWS_MIN: usize = 3;
 /// Do ovoliko trackera lista je visoka koliko treba; duža se skroluje
 const TRACKER_ROWS_MAX: usize = 5;
+/// Isto u niskom prozoru
+const TRACKER_ROWS_LOW: usize = 3;
 /// Iznad linije limita ostaje 1/8 njegove visine, za kratke skokove preko limita
 const LIMIT_HEADROOM: i64 = 8;
 
@@ -61,14 +64,16 @@ impl Panel {
 }
 
 /// Naslov i ispod njega sadržaj; sa `fill` zauzima ostatak visine taba
-fn section(title: &str, suffix: Option<AnyElement>, fill: bool, body: impl IntoElement) -> AnyElement {
+fn section(d: &Density, title: &str, suffix: Option<AnyElement>, fill: bool, body: impl IntoElement) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .gap(s(10.))
+        .gap(s(d.title_gap))
         .map(|d| if fill { d.flex_auto() } else { d.flex_none() })
         .child(
             div()
+                .h(s(TITLE))
+                .flex_none()
                 .flex()
                 .items_center()
                 .gap(s(4.))
@@ -85,7 +90,6 @@ fn tile(symbol: impl IntoElement, title: impl Into<SharedString>, value: impl In
         .flex_1()
         .min_w_0()
         .px(s(12.))
-        .py(s(9.))
         .flex()
         .items_center()
         .gap(s(12.))
@@ -99,6 +103,14 @@ fn tile(symbol: impl IntoElement, title: impl Into<SharedString>, value: impl In
                 .child(div().truncate().child(title.into()))
                 .child(div().text_xs().text_color(f.text2).truncate().child(value.into())),
         )
+}
+
+/// Kartica sa redovima od po dve pločice
+fn tiles(d: &Density, f: &Fluent, rows: Vec<[Cell; 2]>) -> Div {
+    let count = rows.len();
+    card(f).overflow_hidden().children(
+        rows.into_iter().enumerate().map(|(i, r)| pair_row_sized(f, r, d.row()).when(i + 1 < count, |d| d.border_b_1().border_color(f.divider))),
+    )
 }
 
 fn divided(d: Div, f: &Fluent) -> Div {
@@ -147,16 +159,18 @@ impl PropertiesView {
 
     pub(super) fn render_panel(&mut self, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity().downgrade();
+        let d = &Density::of(window);
         let page = match self.tab {
-            0 => self.panel_info(f),
-            1 => self.panel_peers(f, window, cx),
-            2 => self.panel_files(f, cx),
-            _ => self.panel_limits(f, window, cx),
+            0 => self.panel_info(d, f),
+            1 => self.panel_peers(d, f, window, cx),
+            2 => self.panel_files(d, f, window, cx),
+            _ => self.panel_limits(d, f, window, cx),
         };
         div()
             .size_full()
             .flex()
             .flex_col()
+            .line_height(relative(LINE_HEIGHT))
             .child(sidebar_tabs("panel-tabs", f, &TABS, self.tab, move |ix, _, cx| {
                 let _ = this.update(cx, |this, cx| this.set_tab(ix, cx));
             }))
@@ -171,7 +185,19 @@ impl PropertiesView {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.page_scroll)
-                            .child(div().min_h_full().flex().flex_col().gap(s(16.)).px(s(12.)).pt(s(14.)).pb(s(8.)).children(page)),
+                            .child(
+                                div()
+                                    .min_h_full()
+                                    .flex()
+                                    .flex_col()
+                                    // Bez grafikona nema ko da popuni ostatak: ide između kartica
+                                    .when(d.chart.is_none(), |page| page.justify_between())
+                                    .gap(s(d.gap))
+                                    .px(s(12.))
+                                    .pt(s(d.top))
+                                    .pb(s(d.bottom))
+                                    .children(page),
+                            ),
                     )
                     .vertical_scrollbar(&self.page_scroll),
             )
@@ -179,9 +205,11 @@ impl PropertiesView {
     }
 
     /// Brzina ovog torrenta u poslednjem minutu; popunjava ostatak visine. Sa `limits` je
-    /// skala prema limitu, a on je isprekidana linija uvek na istom mestu.
-    fn speed_chart(&self, limits: Option<Limits>, f: &Fluent) -> AnyElement {
-        let Some(live) = self.panel.as_ref().map(|p| &p.live) else { return div().into_any_element() };
+    /// skala prema limitu, a on je isprekidana linija uvek na istom mestu. U vrlo niskom
+    /// prozoru ga nema (`Density::chart`).
+    fn speed_chart(&self, limits: Option<Limits>, d: &Density, f: &Fluent) -> Option<AnyElement> {
+        let live = &self.panel.as_ref()?.live;
+        let height = d.chart?;
         let column = |title: &'static str, series: &[i64], limit: Option<Option<u32>>| {
             let peak = series.iter().copied().max().unwrap_or(0);
             let value = match limit {
@@ -197,7 +225,7 @@ impl PropertiesView {
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(s(8.))
+                .gap(s(d.title_gap.min(8.)))
                 .child(
                     div()
                         .flex()
@@ -211,7 +239,7 @@ impl PropertiesView {
                     div()
                         .relative()
                         .flex_1()
-                        .min_h(s(50.))
+                        .min_h_0()
                         // Tanke linije na četvrtinama — kartica nije prazna ni bez prenosa
                         .children((0..4).map(|i| {
                             div().absolute().left_0().right_0().top(relative(i as f32 / 4.)).h(px(1.)).bg(f.accent.opacity(0.12))
@@ -224,7 +252,7 @@ impl PropertiesView {
                                 .left_0()
                                 .right_0()
                                 .top(relative(1. - limit as f32 / scale as f32))
-                                .h(px(1.5))
+                                .h(px(2.))
                                 .overflow_hidden()
                                 .flex()
                                 .gap(px(3.))
@@ -236,18 +264,18 @@ impl PropertiesView {
             .id("torrent-chart")
             .tip("Speed of this torrent in the last minute")
             .flex_auto()
-            .min_h(s(100.))
-            .p(s(12.))
+            .min_h(s(height))
+            .p(s(if height < 80. { 8. } else { 12. }))
             .flex()
             .gap(s(20.))
             .child(column("Download", &live.down, limits.map(|l| l.0)))
             .child(column("Upload", &live.up, limits.map(|l| l.1)));
-        section("Torrent Speed", None, true, chart)
+        Some(section(d, "Torrent Speed", None, true, chart))
     }
 
     // ── Info ────────────────────────────────────────────────────────────────
 
-    fn panel_info(&self, f: &Fluent) -> Vec<AnyElement> {
+    fn panel_info(&self, d: &Density, f: &Fluent) -> Vec<AnyElement> {
         let t = &self.torrent;
         let stats = calculate_wanted_files_stats(t);
         let wanted = should_show_wanted_size(t);
@@ -262,14 +290,13 @@ impl PropertiesView {
             None => (icon::FOLDER, f.accent, location.clone(), f.text2),
         };
         let tooltip = if text == location { format!("{}\n{}", t.name, location) } else { format!("{}\n{}\n\n{}", t.name, location, text) };
-        let name = divided(div().flex(), f).child(
+        let name = divided(div().flex().h(d.row()).flex_none(), f).child(
             div()
                 .id("panel-name")
                 .tip(tooltip)
                 .flex_1()
                 .min_w_0()
                 .px(s(12.))
-                .py(s(9.))
                 .flex()
                 .items_center()
                 .gap(s(12.))
@@ -298,9 +325,10 @@ impl PropertiesView {
         };
         let unknown = || "Unknown".to_string();
 
-        vec![
-            self.speed_chart(None, f),
+        let mut page: Vec<AnyElement> = self.speed_chart(None, d, f).into_iter().collect();
+        page.extend([
             section(
+                d,
                 "General",
                 None,
                 false,
@@ -308,25 +336,29 @@ impl PropertiesView {
                     .overflow_hidden()
                     .child(name)
                     .child(divided(
-                        pair_row(
+                        pair_row_sized(
                             f,
                             [
                                 cell(status_icon(t.status), "Status", details::status_text(t.status)),
                                 cell(icon::DOWNLOAD, "Progress", format!("{:.1}% complete", progress * 100.0)),
                             ],
+                            d.row(),
                         ),
                         f,
                     ))
-                    .child(pair_row(
+                    .child(pair_row_sized(
                         f,
                         [cell(icon::HARD_DRIVE, "Size", size(stats.wanted_total_size, t.total_size)), cell(icon::CLOCK, "ETA", self.eta_text())],
+                        d.row(),
                     )),
             ),
             section(
+                d,
                 "Transfer",
                 None,
                 false,
-                pairs(
+                tiles(
+                    d,
                     f,
                     vec![
                         [
@@ -342,10 +374,12 @@ impl PropertiesView {
                 ),
             ),
             section(
+                d,
                 "Timeline",
                 None,
                 false,
-                pairs(
+                tiles(
+                    d,
                     f,
                     vec![
                         [
@@ -359,12 +393,13 @@ impl PropertiesView {
                     ],
                 ),
             ),
-        ]
+        ]);
+        page
     }
 
     // ── Peers ───────────────────────────────────────────────────────────────
 
-    fn panel_peers(&self, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn panel_peers(&self, d: &Density, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let peers = details::peers(&self.torrent);
         let a = details::analyze_peers(&self.torrent);
         let seeders = peers.iter().filter(|p| p.is_seeder()).count();
@@ -383,10 +418,11 @@ impl PropertiesView {
         };
         let counts = card(f)
             .flex_none()
-            .p(s(12.))
+            .py(s(d.gap.min(12.)))
+            .px(s(12.))
             .flex()
             .flex_col()
-            .gap(s(12.))
+            .gap(s(d.gap.min(12.)))
             .child(div().flex().children([
                 count(peers.len().to_string(), "Connected", "Peers this torrent is connected to"),
                 count(seeders.to_string(), "Seeders", "Connected peers that have all the data"),
@@ -399,10 +435,10 @@ impl PropertiesView {
                 count(a.via_dht.to_string(), "Via DHT", "Peers found through DHT"),
                 count(a.via_pex.to_string(), "Via PEX", "Peers found through peer exchange"),
             ]));
-        let list = self.peer_list(peers, f, window);
+        let list = self.peer_list(peers, d, f, window);
         vec![
-            section("Peers", self.port_button(f, cx), true, div().flex_auto().flex().flex_col().gap(s(12.)).child(counts).child(list)),
-            self.panel_trackers(f, window, cx),
+            section(d, "Peers", self.port_button(f, cx), true, div().flex_auto().flex().flex_col().gap(s(d.gap.min(12.))).child(counts).child(list)),
+            self.panel_trackers(d, f, window, cx),
         ]
     }
 
@@ -431,7 +467,7 @@ impl PropertiesView {
 
     /// Lista peer-ova zauzima preostalu visinu i skroluje se sama. Redovi se rastegnu za po
     /// koji piksel, tako da ceo broj redova popuni karticu (poslednji nije presečen).
-    fn peer_list(&self, peers: Vec<details::Peer>, f: &Fluent, window: &mut Window) -> AnyElement {
+    fn peer_list(&self, peers: Vec<details::Peer>, d: &Density, f: &Fluent, window: &mut Window) -> AnyElement {
         if peers.is_empty() {
             return card(f)
                 .flex_auto()
@@ -448,7 +484,7 @@ impl PropertiesView {
         }
         let Some(panel) = &self.panel else { return div().into_any_element() };
         let scale = f32::from(window.rem_size()) / 14.;
-        let base = crate::widgets::ROW_HEIGHT * scale;
+        let base = d.row * scale;
         let height = f32::from(panel.peers_scroll.bounds().size.height);
         if height <= 0. {
             // Visina kartice je poznata tek posle prvog crtanja
@@ -512,7 +548,7 @@ impl PropertiesView {
             .into_any_element()
     }
 
-    fn panel_trackers(&self, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn panel_trackers(&self, d: &Density, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let trackers = details::trackers(&self.torrent);
         let working = trackers.iter().filter(|t| t.working).count();
         let summary = match &self.tracker_busy {
@@ -544,19 +580,20 @@ impl PropertiesView {
             );
 
         let count = trackers.len();
+        let tracker_rows = if d.chart.is_some() { TRACKER_ROWS_MAX } else { TRACKER_ROWS_LOW };
         let mut body = card(f).overflow_hidden();
         if self.adding_tracker {
             body = body.child(self.add_tracker_row(f, window, cx).when(count > 0, |d| d.border_b_1().border_color(f.divider)));
         }
         if count > 0 {
             let rows = trackers.iter().enumerate().map(|(i, t)| {
-                self.tracker_row(t, false, f, cx).h(s(crate::widgets::ROW_HEIGHT)).flex_none().when(i + 1 < count, |d| d.border_b_1().border_color(f.divider))
+                self.tracker_row(t, false, f, window, cx).when(i + 1 < count, |d| d.border_b_1().border_color(f.divider))
             });
             let list = div().flex().flex_col().children(rows);
             body = body.child(match &self.panel {
-                Some(panel) if count > TRACKER_ROWS_MAX => div()
+                Some(panel) if count > tracker_rows => div()
                     .relative()
-                    .h(s(crate::widgets::ROW_HEIGHT * TRACKER_ROWS_MAX as f32))
+                    .h(s(d.row * tracker_rows as f32))
                     .child(div().id("panel-trackers").size_full().overflow_y_scroll().track_scroll(&panel.trackers_scroll).child(list))
                     .vertical_scrollbar(&panel.trackers_scroll)
                     .into_any_element(),
@@ -565,21 +602,22 @@ impl PropertiesView {
         }
         // Bez trackera nema ni prazne kartice; „No trackers“ piše u zaglavlju
         let body = if count > 0 || self.adding_tracker { body.into_any_element() } else { div().into_any_element() };
-        section("Trackers", Some(suffix.into_any_element()), false, body)
+        section(d, "Trackers", Some(suffix.into_any_element()), false, body)
     }
 
     // ── Files ───────────────────────────────────────────────────────────────
 
-    fn panel_files(&self, f: &Fluent, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let location = section("Download Location", None, false, card(f).overflow_hidden().child(self.location_row(f)));
+    fn panel_files(&self, d: &Density, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let location = section(d, "Download Location", None, false, card(f).overflow_hidden().child(self.location_row(f, window)));
         let Some(tree) = &self.tree else {
             return vec![
                 location,
                 section(
+                    d,
                     "File List",
                     None,
                     true,
-                    card(f).flex_auto().child(row().child(row_title(
+                    card(f).flex_auto().child(self.row(window).child(row_title(
                         f,
                         "No Files Available",
                         Some("File information is not yet available"),
@@ -596,16 +634,17 @@ impl PropertiesView {
             format!("Downloaded: {}{}", format_size(total.wanted_completed), if partial { " of wanted files" } else { "" }),
             f,
         )
+        .h(d.row())
         .child(div().w(s(80.)).flex_none().child(bar(total.progress() as f32, f.accent, f)));
 
-        let (title, description, suffix, rows) = self.file_rows(tree, f, cx);
+        let (title, description, suffix, rows) = self.file_rows(tree, f, window, cx);
         let count = rows.len();
         let list = div()
             .flex_auto()
             .flex()
             .flex_col()
-            .gap(s(10.))
-            .children(description.map(|text| div().mt(s(-8.)).text_xs().text_color(f.text2).truncate().child(text)))
+            .gap(s(d.title_gap))
+            .children(description.map(|text| div().mt(s(-d.title_gap)).text_xs().text_color(f.text2).truncate().child(text)))
             .child(
                 card(f)
                     .flex_auto()
@@ -614,15 +653,15 @@ impl PropertiesView {
             );
         vec![
             location,
-            section("File Controls", None, false, self.file_controls(tree, cx)),
-            section("File Summary", None, false, card(f).overflow_hidden().child(summary)),
-            section(&title, suffix, true, list),
+            section(d, "File Controls", None, false, self.file_controls(tree, cx)),
+            section(d, "File Summary", None, false, card(f).overflow_hidden().child(summary)),
+            section(d, &title, suffix, true, list),
         ]
     }
 
     // ── Limits ──────────────────────────────────────────────────────────────
 
-    fn panel_limits(&self, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn panel_limits(&self, d: &Density, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(live) = self.panel.as_ref().map(|p| &p.live) else { return Vec::new() };
         let turtle = |limit: Option<u32>| match (live.alt, limit) {
             (Some(alt), Some(limit)) => format!("{} KB/s • {}", limit, if alt.enabled { "On" } else { "Off" }),
@@ -631,9 +670,10 @@ impl PropertiesView {
         let turtle_icon = || img(icons::image(Svg::Turtle, f.accent)).size(s(16.));
         let rows = self.limit_rows(f, s(110.), window, cx);
         let count = rows.len();
-        vec![
-            self.speed_chart(Some(live.effective), f),
+        let mut page: Vec<AnyElement> = self.speed_chart(Some(live.effective), d, f).into_iter().collect();
+        page.extend([
             section(
+                d,
                 "Torrent Speed Limits",
                 None,
                 false,
@@ -642,30 +682,38 @@ impl PropertiesView {
                     .children(rows.into_iter().enumerate().map(|(i, r)| div().when(i + 1 < count, |d| d.border_b_1().border_color(f.divider)).child(r))),
             ),
             section(
+                d,
                 "Global Speed Limits",
                 None,
                 false,
                 card(f)
                     .overflow_hidden()
                     .child(divided(
-                        pair_row(f, [cell(icon::CHEVRON_DOWN, "Download", kbs(live.global.0)), cell(icon::CHEVRON_UP, "Upload", kbs(live.global.1))]),
+                        pair_row_sized(
+                            f,
+                            [cell(icon::CHEVRON_DOWN, "Download", kbs(live.global.0)), cell(icon::CHEVRON_UP, "Upload", kbs(live.global.1))],
+                            d.row(),
+                        ),
                         f,
                     ))
                     .child(
                         div()
+                            .h(d.row())
+                            .flex_none()
                             .flex()
                             .child(tile(turtle_icon(), "Turtle Download", turtle(live.alt.map(|a| a.down)), f))
                             .child(tile(turtle_icon(), "Turtle Upload", turtle(live.alt.map(|a| a.up)), f)),
                     ),
             ),
             section(
+                d,
                 "Legend",
                 None,
                 false,
                 card(f)
                     .overflow_hidden()
                     .child(divided(
-                        div().flex().child(tile(
+                        div().h(d.row()).flex_none().flex().child(tile(
                             img(icons::image(Svg::SpeedLimit, rgb(LIMIT_COLOR).into())).size(s(16.)),
                             "Speed limit active",
                             "In the list, when this torrent has its own limit",
@@ -673,9 +721,10 @@ impl PropertiesView {
                         )),
                         f,
                     ))
-                    .child(div().flex().child(tile(turtle_icon(), "Turtle mode", "In the status bar, slower limits for all torrents", f))),
+                    .child(div().h(d.row()).flex_none().flex().child(tile(turtle_icon(), "Turtle mode", "In the status bar, slower limits for all torrents", f))),
             ),
-        ]
+        ]);
+        page
     }
 }
 

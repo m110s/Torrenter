@@ -11,6 +11,7 @@
 
 pub mod panel;
 
+use crate::density::Density;
 use crate::fluent::{Fluent, fluent, glyph, icon, s};
 use crate::icons::{self, Svg};
 use crate::rpc;
@@ -520,7 +521,7 @@ impl Render for PropertiesView {
             0 => self.info_page(&f),
             1 => self.peers_page(&f),
             2 => self.trackers_page(&f, window, cx),
-            3 => self.files_page(&f, cx),
+            3 => self.files_page(&f, window, cx),
             4 => self.limits_page(&f, window, cx),
             _ => self.health_page(&f),
         };
@@ -568,6 +569,17 @@ impl Render for PropertiesView {
 // ── Tabovi ───────────────────────────────────────────────────────────────────
 
 impl PropertiesView {
+    /// Red kartice: u dijalogu uvek iste visine, u bočnoj traci prema visini prozora
+    fn row(&self, window: &Window) -> Div {
+        match self.panel {
+            Some(_) => {
+                let height = Density::of(window).row();
+                row().min_h(height).h(height).flex_none()
+            }
+            None => row(),
+        }
+    }
+
     fn eta_text(&self) -> String {
         let t = &self.torrent;
         match t.eta {
@@ -798,7 +810,7 @@ impl PropertiesView {
         if trackers.is_empty() {
             rows.push(row().child(row_title(f, "No trackers", Some("Magnet links without trackers use DHT and PEX"))).into_any_element());
         }
-        rows.extend(trackers.iter().map(|t| self.tracker_row(t, true, f, cx).into_any_element()));
+        rows.extend(trackers.iter().map(|t| self.tracker_row(t, true, f, window, cx).into_any_element()));
         vec![
             actions.into_any_element(),
             group(
@@ -824,7 +836,7 @@ impl PropertiesView {
 
     fn add_tracker_row(&self, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Div {
         let has_url = !self.tracker_url.read(cx).value().trim().is_empty();
-        row()
+        self.row(window)
             .py(s(8.))
             .child(glyph(icon::NETWORK).text_color(f.text2))
             .child(div().flex_1().min_w_0().child(crate::widgets::text_input(&self.tracker_url, f, window, cx).cleanable(true)))
@@ -838,7 +850,7 @@ impl PropertiesView {
     }
 
     /// Red trackera; `full` = i „Last announce“ i „Working / Failed“ (u bočnoj traci nema mesta)
-    fn tracker_row(&self, t: &details::Tracker, full: bool, f: &Fluent, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn tracker_row(&self, t: &details::Tracker, full: bool, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let id = t.id;
         let checked = self.trackers_selected.contains(&id);
         let last = (t.last_announce_time > 0).then(|| format_time_ago(t.last_announce_time));
@@ -853,7 +865,7 @@ impl PropertiesView {
         } else {
             format!("{} • Seeders: {} • Leechers: {}", last.unwrap_or_else(|| "Not announced yet".to_string()), t.seeders, t.leechers)
         };
-        row()
+        self.row(window)
             .id(("tracker", id as u64))
             .tip(t.announce.clone())
             .child(glyph(icon::NETWORK).text_color(f.accent).when(!t.working, |g| g.opacity(0.4)))
@@ -882,8 +894,8 @@ impl PropertiesView {
             )
     }
 
-    fn files_page(&self, f: &Fluent, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let location = group(f, "Download Location", None, None, vec![self.location_row(f).into_any_element()], true);
+    fn files_page(&self, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let location = group(f, "Download Location", None, None, vec![self.location_row(f, window).into_any_element()], true);
 
         let Some(tree) = &self.tree else {
             return vec![
@@ -938,12 +950,12 @@ impl PropertiesView {
             true,
         );
 
-        let (title, description, suffix, rows) = self.file_rows(tree, f, cx);
+        let (title, description, suffix, rows) = self.file_rows(tree, f, window, cx);
         let list = group(f, &title, description.as_deref(), suffix, rows, true);
         vec![location.into_any_element(), controls.into_any_element(), summary.into_any_element(), list.into_any_element()]
     }
 
-    fn location_row(&self, f: &Fluent) -> Stateful<Div> {
+    fn location_row(&self, f: &Fluent, window: &Window) -> Stateful<Div> {
         let t = &self.torrent;
         let dir = t.download_dir.clone().unwrap_or_else(|| "Unknown".into());
         let space = match self.free_space {
@@ -951,7 +963,7 @@ impl PropertiesView {
             None => "Click to open folder".to_string(),
         };
         let open_dir = dir.clone();
-        row()
+        self.row(window)
         .id("open-download-dir")
         .cursor_pointer()
         .hover(|s| s.bg(f.subtle_hover))
@@ -1012,7 +1024,7 @@ impl PropertiesView {
     }
 
     /// Spisak otvorenog foldera: naslov, opis, checkbox celog foldera, redovi
-    fn file_rows(&self, tree: &FileTree, f: &Fluent, cx: &mut Context<Self>) -> (String, Option<String>, Option<AnyElement>, Vec<AnyElement>) {
+    fn file_rows(&self, tree: &FileTree, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> (String, Option<String>, Option<AnyElement>, Vec<AnyElement>) {
         let Some(node) = tree.folder(&self.folder) else { return ("File List".to_string(), None, None, Vec::new()) };
         let in_sub = !self.folder.is_empty();
         let single = tree.file_count() == 1;
@@ -1053,7 +1065,7 @@ impl PropertiesView {
         let mut rows: Vec<AnyElement> = Vec::new();
         if in_sub {
             rows.push(
-                row()
+                self.row(window)
                     .id("folder-back")
                     .cursor_pointer()
                     .hover(|s| s.bg(f.subtle_hover))
@@ -1077,7 +1089,7 @@ impl PropertiesView {
                 format!("{} of {} files", st.wanted_count, st.file_count)
             };
             rows.push(
-                row()
+                self.row(window)
                     .id(SharedString::from(format!("folder-{}", folder.path)))
                     .cursor_pointer()
                     .hover(|s| s.bg(f.subtle_hover))
@@ -1127,7 +1139,7 @@ impl PropertiesView {
             let wanted = tree.wanted[i];
             let (ch, color) = file_icon(&name, f);
             rows.push(
-                row()
+                self.row(window)
                     .id(("file", i as u64))
                     .tip(name.clone())
                     .child(glyph(ch).text_color(color))
@@ -1176,7 +1188,7 @@ impl PropertiesView {
         let dl_bad = self.dl_on && Self::limit_value(&self.dl_input, cx).is_none();
         let ul_bad = self.ul_on && Self::limit_value(&self.ul_input, cx).is_none();
         let switch_row = |id: &'static str, title: &str, on: bool, set: fn(&mut Self, bool)| {
-            row()
+            self.row(window)
                 .child(row_title(f, title, None))
                 .child(Switch::new(id).checked(on).on_click(cx.listener(move |this, on: &bool, _, cx| {
                     set(this, *on);
@@ -1186,7 +1198,7 @@ impl PropertiesView {
                 .into_any_element()
         };
         let entry_row = |title: &str, input: &Entity<InputState>, on: bool, bad: bool| {
-            row()
+            self.row(window)
                 .when(!on, |d| d.opacity(0.5))
                 .child(row_title(f, title, bad.then_some("Enter a number of 1 or more")))
                 .child(div().w(width).child(crate::widgets::text_input(input, f, window, cx).disabled(!on)))

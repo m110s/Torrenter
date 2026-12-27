@@ -569,13 +569,22 @@ pub fn pairs<const N: usize>(f: &Fluent, rows: Vec<[Cell; N]>) -> Div {
 
 /// Jedan red ćelija (ikonica, naslov, vrednost) bez kartice oko njega
 pub fn pair_row<const N: usize>(f: &Fluent, row: [Cell; N]) -> Div {
+    cells_row(f, row, 9.)
+}
+
+/// Isto, sa zadatom visinom reda (bočna traka, `Density::row`)
+pub fn pair_row_sized<const N: usize>(f: &Fluent, row: [Cell; N], height: Rems) -> Div {
+    cells_row(f, row, 0.).h(height).flex_none()
+}
+
+fn cells_row<const N: usize>(f: &Fluent, row: [Cell; N], padding: f32) -> Div {
     div().flex().children(row.into_iter().enumerate().map(|(j, c)| {
         div()
             .id(SharedString::from(format!("cell-{}-{}", c.title, j)))
             .flex_1()
             .min_w_0()
             .px(s(12.))
-            .py(s(9.))
+            .py(s(padding))
             .flex()
             .items_center()
             .gap(s(12.))
