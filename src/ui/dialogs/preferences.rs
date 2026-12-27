@@ -210,6 +210,12 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
         single_click_row.set_active(config_borrow.single_click_open);
     }
 
+    // Izgled Tabs nema Properties dijalog — tabovi u sidebar-u prate izbor u listi
+    if crate::ui::sidebar_layout::current() == crate::ui::sidebar_layout::SidebarLayout::Tabs {
+        single_click_row.set_sensitive(false);
+        single_click_row.set_subtitle("Only for the Classic sidebar — Tabs always shows the selected torrent");
+    }
+
     single_click_row.connect_active_notify({
         let config = config.clone();
         move |switch| {
@@ -735,7 +741,8 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
                     if !loading.get() {
                         // Samo port — "Random Port" ostaje kakav jeste (ranije se gasio)
                         debounce(&pending, move || {
-                            session_set("peer port", serde_json::json!({ "peer-port": port }))
+                            session_set("peer port", serde_json::json!({ "peer-port": port }));
+                            crate::ui::port_status::check_soon();
                         });
                     }
                 }
@@ -765,6 +772,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
                 "random port",
                 serde_json::json!({ "peer-port-random-on-start": switch.is_active() }),
             );
+            crate::ui::port_status::check_soon();
         }
     });
 
@@ -783,10 +791,42 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
                 "port forwarding",
                 serde_json::json!({ "port-forwarding-enabled": switch.is_active() }),
             );
+            crate::ui::port_status::check_soon();
+        }
+    });
+
+    // Da li je port dostupan spolja (i u Properties › Health). Proverava se tek kad se
+    // strana prikaže, jer test pita spoljni server.
+    let port_status_row = libadwaita::ActionRow::builder()
+        .title("Port Status")
+        .subtitle("Checking…")
+        .build();
+    let port_check_button = gtk::Button::builder()
+        .icon_name("view-refresh-symbolic")
+        .tooltip_text("Check again")
+        .valign(gtk::Align::Center)
+        .build();
+    port_check_button.add_css_class("flat");
+    port_status_row.add_suffix(&port_check_button);
+    port_check_button.connect_clicked(|_| crate::ui::port_status::check());
+    port_status_row.connect_map(|_| crate::ui::port_status::check_if_old());
+    crate::ui::port_status::listen({
+        let row = port_status_row.downgrade();
+        let button = port_check_button.downgrade();
+        move |state| {
+            let (Some(row), Some(button)) = (row.upgrade(), button.upgrade()) else { return false };
+            row.set_subtitle(&match state.status {
+                _ if state.checking => "Checking…".to_string(),
+                Some(status) => status.text(),
+                None => "Could not check".to_string(),
+            });
+            button.set_sensitive(!state.checking);
+            true
         }
     });
 
     port_group.add(&port_row);
+    port_group.add(&port_status_row);
     port_group.add(&random_port_row);
     port_group.add(&port_forwarding_row);
     network_page.add(&port_group);

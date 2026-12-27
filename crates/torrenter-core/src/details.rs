@@ -1,7 +1,9 @@
 //! Properties texts and parsed lists without UI (Info status, Peers, Trackers, Health),
 //! taken from the GTK Properties tabs. Used by the Windows version.
 
-use crate::transmission::TorrentInfo;
+use crate::config::AppConfig;
+use crate::live::StatusBadge;
+use crate::transmission::{AltSpeed, TorrentInfo};
 
 /// Status as in Properties › Info
 pub fn status_text(status: i32) -> &'static str {
@@ -67,6 +69,50 @@ pub fn peers(torrent: &TorrentInfo) -> Vec<Peer> {
             .then(b.progress.partial_cmp(&a.progress).unwrap_or(std::cmp::Ordering::Equal))
     });
     list
+}
+
+/// IPv6 address shortened in the middle, so that the client name fits next to it
+pub fn short_address(address: &str) -> String {
+    let groups: Vec<&str> = address.split(':').collect();
+    match groups[..] {
+        [first, second, .., last] if address.len() > 20 => format!("{first}:{second}:…:{last}"),
+        _ => address.to_string(),
+    }
+}
+
+/// What is wrong with a torrent: (title, text, is it an error). The same as the badge in the
+/// list, plus the tracker warning, which the list does not show.
+pub fn problem(torrent: &TorrentInfo) -> Option<(&'static str, String, bool)> {
+    if let Some(badge) = StatusBadge::of(torrent) {
+        let is_error = matches!(badge, StatusBadge::Error(_));
+        return Some((badge.label(), badge.tooltip(), is_error));
+    }
+    (!torrent.error_string.is_empty()).then(|| ("Tracker warning", torrent.error_string.clone(), false))
+}
+
+/// Limits (KB/s) from Preferences: (download, upload)
+pub fn global_limits(config: &AppConfig) -> (Option<u32>, Option<u32>) {
+    (
+        config.download_speed_enabled.then_some(config.max_download_speed),
+        config.upload_speed_enabled.then_some(config.max_upload_speed),
+    )
+}
+
+/// Limits (KB/s) that apply to the torrent now: the lower of its own and the global one
+/// (or the turtle instead of the global one)
+pub fn effective_limits(
+    torrent: &TorrentInfo,
+    global: (Option<u32>, Option<u32>),
+    turtle: Option<AltSpeed>,
+) -> (Option<u32>, Option<u32>) {
+    let session = match turtle.filter(|t| t.enabled) {
+        Some(turtle) => (Some(turtle.down), Some(turtle.up)),
+        None => global,
+    };
+    let own_down = torrent.download_limit_enabled.then_some(torrent.download_limit);
+    let own_up = torrent.upload_limit_enabled.then_some(torrent.upload_limit);
+    let lowest = |a: Option<u32>, b: Option<u32>| a.into_iter().chain(b).min();
+    (lowest(own_down, session.0), lowest(own_up, session.1))
 }
 
 /// One tracker for the Trackers list
@@ -179,5 +225,12 @@ mod tests {
         assert_eq!(tracker_domain("https://t.example.com/a/announce"), "t.example.com");
         assert_eq!(tracker_domain("http://[::1]:80/announce"), "[::1]");
         assert_eq!(tracker_domain("plain"), "plain");
+    }
+
+    #[test]
+    fn long_ipv6_is_shortened_in_the_middle() {
+        assert_eq!(short_address("45.145.165.65"), "45.145.165.65");
+        assert_eq!(short_address("2001:db8::1"), "2001:db8::1");
+        assert_eq!(short_address("2a02:8071:5b82:71c0:4c3d:9e1f:22aa:b317"), "2a02:8071:…:b317");
     }
 }

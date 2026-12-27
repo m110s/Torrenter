@@ -1,9 +1,13 @@
 //! Bočna traka (Linux: sidebar.rs + updates.rs `update_sidebar`): brzine i ukupno
-//! za sesiju, pa izabrani torrent — veličina, napredak, prenos, limiti, vremena.
+//! za sesiju, pa izabrani torrent — veličina, napredak, prenos, limiti, vremena. To je izgled
+//! Classic; u izgledu Tabs gore su Properties u tabovima (`properties/panel.rs`), dole sesija.
 
 use crate::AppView;
-use crate::fluent::{Fluent, glyph, icon, s};
-use crate::widgets::{Tip as _, card, cell, pair_row, pairs};
+use crate::fluent::{Fluent, glyph, glyph_sized, icon, s};
+use crate::layout::SidebarLayout;
+use crate::properties::panel::TABS;
+use crate::widgets::{Tip as _, card, cell, pair_row, pairs, sidebar_tabs};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use torrenter_core::transmission::TorrentInfo;
 use torrenter_core::wanted::*;
@@ -20,15 +24,12 @@ impl AppView {
             .unwrap_or_else(|| (self.torrents.iter().map(|t| t.rate_download).sum(), self.torrents.iter().map(|t| t.rate_upload).sum()))
     }
 
-    pub fn render_sidebar(&self, f: &Fluent, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
-        let _ = cx;
+    pub fn render_sidebar(&self, f: &Fluent, width: Pixels, cx: &mut Context<Self>) -> AnyElement {
+        if self.layout == SidebarLayout::Tabs {
+            return self.render_tabs_sidebar(f, width, cx).into_any_element();
+        }
         let (down, up) = self.session_speeds();
-
-        // Sesija = od pokretanja aplikacije (baseline pri prvom viđenju torrenta)
-        let (session_dl, session_ul) = self.torrents.iter().fold((0i64, 0i64), |(d, u), t| {
-            let (d0, u0) = self.baseline.get(&t.id).copied().unwrap_or((t.downloaded_ever, t.uploaded_ever));
-            (d + (t.downloaded_ever - d0).max(0), u + (t.uploaded_ever - u0).max(0))
-        });
+        let (session_dl, session_ul) = self.session_totals();
         let active = self
             .stats
             .as_ref()
@@ -83,6 +84,106 @@ impl AppView {
             .border_r_1()
             .border_color(f.stroke)
             .child(div().id("sidebar-scroll").size_full().overflow_y_scroll().child(content))
+            .into_any_element()
+    }
+
+    /// Sesija = od pokretanja aplikacije (baseline pri prvom viđenju torrenta)
+    fn session_totals(&self) -> (i64, i64) {
+        self.torrents.iter().fold((0i64, 0i64), |(d, u), t| {
+            let (d0, u0) = self.baseline.get(&t.id).copied().unwrap_or((t.downloaded_ever, t.uploaded_ever));
+            (d + (t.downloaded_ever - d0).max(0), u + (t.uploaded_ever - u0).max(0))
+        })
+    }
+
+    /// Izgled Tabs: Properties izabranog torrenta, ispod njih cela sesija (uvek vidljiva)
+    fn render_tabs_sidebar(&self, f: &Fluent, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
+        let (down, up) = self.session_speeds();
+        let session = div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(s(10.))
+            .px(s(12.))
+            .pt(s(8.))
+            .pb(s(12.))
+            .child(div().font_weight(FontWeight::BOLD).child("Session Speed"))
+            .child(self.speed_card(f, down, up))
+            .child(self.totals_card(f));
+        let properties = match &self.panel {
+            Some(panel) => panel.clone().into_any_element(),
+            None => self.empty_panel(f, cx),
+        };
+        div()
+            .w(width)
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(f.chrome)
+            .border_r_1()
+            .border_color(f.stroke)
+            .child(div().flex_1().min_h_0().child(properties))
+            .child(session)
+    }
+
+    /// Nijedan torrent nije izabran: isti tabovi, poruka na sredini
+    fn empty_panel(&self, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
+        let this = cx.weak_entity();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(sidebar_tabs("panel-tabs", f, &TABS, self.panel_tab, move |ix, _, cx| {
+                let _ = this.update(cx, |this, cx| this.set_panel_tab(ix, cx));
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(s(8.))
+                    .child(glyph_sized(icon::DOCUMENT, 48.).text_color(f.text3))
+                    .child(div().text_base().font_weight(FontWeight::BOLD).child("No Selection"))
+                    .child(div().text_color(f.text2).child("Select a torrent to view its properties")),
+            )
+            .into_any_element()
+    }
+
+    /// Session (od pokretanja aplikacije) i Total (svi torrenti u listi): preuzeto, poslato, odnos
+    fn totals_card(&self, f: &Fluent) -> impl IntoElement {
+        let total = self.torrents.iter().fold((0, 0), |(d, u), t| (d + t.downloaded_ever, u + t.uploaded_ever));
+        let line = |title: &'static str, tip: &'static str, (down, up): (i64, i64)| {
+            let ratio = if down > 0 { up as f64 / down as f64 } else { 0.0 };
+            let value = |symbol: char, text: String| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(s(6.))
+                    .child(glyph_sized(symbol, 14.).text_color(f.accent))
+                    .child(div().truncate().child(text))
+            };
+            div()
+                .id(title)
+                .tip(tip)
+                .flex()
+                .items_center()
+                .gap(s(8.))
+                .child(div().w(s(58.)).flex_none().font_weight(FontWeight::BOLD).child(title))
+                .child(value(icon::CHEVRON_DOWN, format_size(down)))
+                .child(value(icon::CHEVRON_UP, format_size(up)))
+                .child(value(icon::SYNC, format!("{:.2}", ratio)))
+        };
+        card(f)
+            .p(s(12.))
+            .flex()
+            .flex_col()
+            .gap(s(8.))
+            .child(line("Session", "Since Torrenter was started", self.session_totals()))
+            .child(line("Total", "All torrents in the list, since they were added", total))
     }
 
     /// Session Speed: ↓ / ↑ i ispod svake stubići za poslednji minut (kao Argus
@@ -206,31 +307,38 @@ fn section(f: &Fluent, title: &str) -> Div {
     div().pt(s(8.)).pb(s(2.)).font_weight(FontWeight::BOLD).text_color(f.text1).child(title.to_string())
 }
 
-/// Stubići, najnoviji desno; skala = najveća brzina u minutu (prazno → tanka linija)
+/// Stubići brzine cele sesije (prazno → tanka linija)
 fn speed_chart(series: &[i64], peak: i64, f: &Fluent) -> impl IntoElement {
-    let height = 28.;
-    let pad = SPEED_SAMPLES.saturating_sub(series.len());
-    let bar = |value: Option<i64>| {
-        let frac = match value {
-            Some(v) if peak > 0 && v > 0 => (v as f32 / peak as f32).clamp(0.06, 1.0),
-            _ => 0.0,
-        };
-        div()
-            .flex_1()
-            .h_full()
-            .flex()
-            .flex_col()
-            .justify_end()
-            .child(div().w_full().h(relative(frac)).rounded_t(px(1.5)).bg(f.accent.opacity(if value.is_some() { 0.85 } else { 0.0 })))
-    };
     div()
         .relative()
-        .h(s(height))
+        .h(s(28.))
         .w_full()
+        .child(speed_bars(series, peak, f))
+        .child(div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(f.divider))
+}
+
+/// Stubići pune visine roditelja, najnoviji desno; `peak` = brzina za punu visinu.
+/// Najmanje 2 px, da se i spor prenos vidi.
+pub fn speed_bars(series: &[i64], peak: i64, f: &Fluent) -> Div {
+    let pad = SPEED_SAMPLES.saturating_sub(series.len());
+    let bar = |value: i64| {
+        let shown = peak > 0 && value > 0;
+        div().flex_1().h_full().flex().flex_col().justify_end().when(shown, |d| {
+            d.child(
+                div()
+                    .w_full()
+                    .h(relative((value as f32 / peak as f32).min(1.)))
+                    .min_h(px(2.))
+                    .rounded_t(px(1.5))
+                    .bg(f.accent.opacity(0.85)),
+            )
+        })
+    };
+    div()
+        .size_full()
         .flex()
         .items_end()
         .gap(px(2.))
-        .children((0..pad).map(|_| bar(None)))
-        .children(series.iter().map(|&v| bar(Some(v))))
-        .child(div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(f.divider))
+        .children((0..pad).map(|_| bar(0)))
+        .children(series.iter().map(|&v| bar(v)))
 }

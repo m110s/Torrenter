@@ -74,7 +74,7 @@ fn create_download_location_group(torrent: &TorrentInfo) -> libadwaita::Preferen
     let display_path = crate::utils::truncate_chars(download_path, 50);
 
     let location_row = libadwaita::ActionRow::builder()
-        .title(&display_path)
+        .title(gtk::glib::markup_escape_text(&display_path))
         .subtitle(format!("💾 Available Space: {}  •  Click to open folder", format_size(free_space)))
         .subtitle_selectable(true)
         .build();
@@ -115,7 +115,7 @@ fn create_download_location_group(torrent: &TorrentInfo) -> libadwaita::Preferen
     location_group
 }
 
-fn create_file_controls_group(torrent: &TorrentInfo) -> (libadwaita::PreferencesGroup, gtk::Button, gtk::Button, gtk::Button) {
+pub fn create_file_controls_group(torrent: &TorrentInfo) -> (libadwaita::PreferencesGroup, gtk::Button, gtk::Button, gtk::Button) {
     let controls_group = libadwaita::PreferencesGroup::new();
     controls_group.set_title("File Controls");
 
@@ -124,6 +124,7 @@ fn create_file_controls_group(torrent: &TorrentInfo) -> (libadwaita::Preferences
     // Main horizontal container - 3 dugmeta za bulk operacije
     let controls_container = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     controls_container.set_homogeneous(true); // Jednaka širina svih dugmića
+    controls_container.add_css_class("file-controls");
     controls_container.set_margin_start(8);
     controls_container.set_margin_end(8);
     controls_container.set_margin_top(8);

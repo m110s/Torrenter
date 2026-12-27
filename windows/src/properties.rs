@@ -6,6 +6,10 @@
 //! Files: stablo foldera (torrenter_core::file_tree) — klik na folder ulazi u njega,
 //! strelica nazad izlazi (Linux: push_subpage). Wanted stanje menja samo korisnik;
 //! osvežavanje donosi samo napredak.
+//!
+//! Isti prikaz je i u bočnoj traci (izgled Tabs), sa drugim rasporedom: `properties/panel.rs`.
+
+pub mod panel;
 
 use crate::fluent::{Fluent, fluent, glyph, icon, s};
 use crate::icons::{self, Svg};
@@ -26,6 +30,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 use torrenter_core::config::AppConfig;
 use torrenter_core::details::{self, PeerAnalysis};
+use torrenter_core::port::PortStatus;
 use torrenter_core::file_tree::{Check, FileTree, file_name};
 use torrenter_core::transmission::{SessionSettings, TorrentInfo};
 use torrenter_core::wanted::*;
@@ -63,7 +68,7 @@ pub fn bind_keys(cx: &mut App) {
 /// Health › Session Config: jednom pri otvaranju (port-test pita spoljni server)
 enum Session {
     Loading,
-    Loaded(SessionSettings, bool),
+    Loaded(SessionSettings, PortStatus),
     Unavailable,
 }
 
@@ -100,14 +105,58 @@ pub struct PropertiesView {
     refresh_tx: tokio::sync::mpsc::UnboundedSender<()>,
     focus: FocusHandle,
     page_scroll: ScrollHandle,
+    /// U bočnoj traci (izgled Tabs); `None` = dijalog
+    panel: Option<panel::Panel>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl PropertiesView {
-    fn new(
+    /// Dijalog: sam osvežava torrent dok je otvoren
+    fn new_dialog(
         torrent: TorrentInfo,
         tab: Tab,
         app_refresh: tokio::sync::mpsc::UnboundedSender<()>,
+        session_base: (i64, i64),
+        app_start: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (refresh_tx, refresh_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut this = Self::new(torrent, tab as usize, app_refresh, refresh_tx, session_base, app_start, window, cx);
+        // Dijalog pri otvaranju fokusira sebe — fokus u prikaz posle toga (Ctrl+PageUp/Down)
+        let handle = this.focus.clone();
+        window.defer(cx, move |window, cx| handle.focus(window, cx));
+        this.start_refresh(refresh_rx, window, cx);
+        this.load_session(window, cx);
+        this
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    /// Bočna traka: podatke donosi `AppView::sync_panel` posle svakog osvežavanja liste
+    pub fn new_panel(
+        app: WeakEntity<crate::AppView>,
+        torrent: TorrentInfo,
+        live: panel::Live,
+        tab: usize,
+        app_refresh: tokio::sync::mpsc::UnboundedSender<()>,
+        app_start: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self::new(torrent, tab, app_refresh.clone(), app_refresh, (0, 0), app_start, window, cx);
+        this.panel = Some(panel::Panel::new(app, live));
+        if let Some(dir) = this.torrent.download_dir.clone() {
+            this.load_free_space(dir, cx);
+        }
+        this
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        torrent: TorrentInfo,
+        tab: usize,
+        app_refresh: tokio::sync::mpsc::UnboundedSender<()>,
+        refresh_tx: tokio::sync::mpsc::UnboundedSender<()>,
         session_base: (i64, i64),
         app_start: i64,
         window: &mut Window,
@@ -136,11 +185,6 @@ impl PropertiesView {
                 _ => {}
             }),
         ];
-        let (refresh_tx, refresh_rx) = tokio::sync::mpsc::unbounded_channel();
-        let focus = cx.focus_handle();
-        // Dijalog pri otvaranju fokusira sebe — fokus u prikaz posle toga (Ctrl+PageUp/Down)
-        let handle = focus.clone();
-        window.defer(cx, move |window, cx| handle.focus(window, cx));
 
         let mut this = Self {
             id: torrent.id,
@@ -152,7 +196,7 @@ impl PropertiesView {
             app_refresh,
             session_base,
             app_start,
-            tab: tab as usize,
+            tab,
             gone: false,
             folder: Vec::new(),
             free_space: None,
@@ -165,13 +209,12 @@ impl PropertiesView {
             limit_generation: 0,
             session: Session::Loading,
             refresh_tx,
-            focus,
+            focus: cx.focus_handle(),
             page_scroll: ScrollHandle::new(),
+            panel: None,
             _subscriptions: subscriptions,
         };
         this.rebuild_tree();
-        this.start_refresh(refresh_rx, window, cx);
-        this.load_session(window, cx);
         this
     }
 
@@ -267,12 +310,8 @@ impl PropertiesView {
                 };
                 let r = match settings {
                     Ok(s) => {
-                        let open = tokio::time::timeout(Duration::from_secs(15), c.port_test())
-                            .await
-                            .ok()
-                            .and_then(|r| r.ok())
-                            .unwrap_or(false);
-                        Ok((s, open))
+                        let port = PortStatus::test(&mut c, &s).await;
+                        Ok((s, port))
                     }
                     Err(e) => Err(e),
                 };
@@ -281,7 +320,7 @@ impl PropertiesView {
             .await;
             let _ = this.update(cx, |this, cx| {
                 this.session = match result {
-                    Ok((s, open)) => Session::Loaded(s, open),
+                    Ok((s, port)) => Session::Loaded(s, port),
                     Err(_) => Session::Unavailable,
                 };
                 cx.notify();
@@ -311,7 +350,7 @@ impl PropertiesView {
         .detach();
     }
 
-    fn set_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
+    pub fn set_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
         if self.tab != tab {
             self.tab = tab;
             self.page_scroll.set_offset(point(px(0.), px(0.)));
@@ -471,6 +510,9 @@ impl PropertiesView {
 impl Render for PropertiesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
+        if self.panel.is_some() {
+            return self.render_panel(&f, window, cx);
+        }
         // Linux: 650 × 870, a nikad viši od prozora
         let height = (f32::from(window.viewport_size().height) - 96.).clamp(364., 864.);
         let this = cx.entity().downgrade();
@@ -519,12 +561,26 @@ impl Render for PropertiesView {
                 )
                 .vertical_scrollbar(&self.page_scroll),
             )
+            .into_any_element()
     }
 }
 
 // ── Tabovi ───────────────────────────────────────────────────────────────────
 
 impl PropertiesView {
+    fn eta_text(&self) -> String {
+        let t = &self.torrent;
+        match t.eta {
+            Some(eta) if eta >= 0 => format_eta(eta),
+            _ if get_effective_progress(t) >= 1.0 => "Complete".to_string(),
+            _ if t.rate_download > 0 => {
+                let stats = calculate_wanted_files_stats(t);
+                format_eta((stats.wanted_total_size - stats.wanted_downloaded).max(0) / t.rate_download)
+            }
+            _ => "Unknown".to_string(),
+        }
+    }
+
     fn info_page(&self, f: &Fluent) -> Vec<AnyElement> {
         let t = &self.torrent;
         let stats = calculate_wanted_files_stats(t);
@@ -540,12 +596,6 @@ impl PropertiesView {
         });
         let now = crate::now();
         let session_time = t.start_date.filter(|d| *d > 0).map(|d| format_duration(now - d.max(self.app_start))).unwrap_or_else(|| "Unknown".into());
-        let eta = match t.eta {
-            Some(eta) if eta >= 0 => format_eta(eta),
-            _ if progress >= 1.0 => "Complete".to_string(),
-            _ if t.rate_download > 0 => format_eta((stats.wanted_total_size - stats.wanted_downloaded).max(0) / t.rate_download),
-            _ => "Unknown".to_string(),
-        };
         let added = t.added_date.or(t.date_created).filter(|d| *d > 0).map(format_time_ago).unwrap_or_else(|| "Unknown".into());
         let started = if progress >= 1.0 {
             match t.done_date.filter(|d| *d > 0) {
@@ -618,7 +668,7 @@ impl PropertiesView {
                     vec![
                         [cell(icon::CALENDAR, "Added", added), cell(icon::PLAY, "Started", started)],
                         [
-                            cell(icon::CLOCK, "ETA", eta),
+                            cell(icon::CLOCK, "ETA", self.eta_text()),
                             cell(icon::SYNC, "Active Time", t.seconds_downloading.map(format_duration).unwrap_or_else(|| "Unknown".into())),
                         ],
                     ],
@@ -729,14 +779,7 @@ impl PropertiesView {
         let buttons = div()
             .flex()
             .gap(s(8.))
-            .child(Button::new("add-tracker").label("Add Tracker").on_click(cx.listener(|this, _, window, cx| {
-                this.adding_tracker = !this.adding_tracker;
-                if this.adding_tracker {
-                    let input = this.tracker_url.clone();
-                    window.defer(cx, move |window, cx| input.update(cx, |i, cx| i.focus(window, cx)));
-                }
-                cx.notify();
-            })))
+            .child(Button::new("add-tracker").label("Add Tracker").on_click(cx.listener(|this, _, window, cx| this.toggle_add_tracker(window, cx))))
             .child(
                 Button::new("remove-tracker")
                     .label(match &self.tracker_busy {
@@ -750,66 +793,12 @@ impl PropertiesView {
 
         let mut rows: Vec<AnyElement> = Vec::new();
         if self.adding_tracker {
-            let has_url = !self.tracker_url.read(cx).value().trim().is_empty();
-            rows.push(
-                row()
-                    .py(s(8.))
-                    .child(glyph(icon::NETWORK).text_color(f.text2))
-                    .child(div().flex_1().min_w_0().child(crate::widgets::text_input(&self.tracker_url, f, window, cx).cleanable(true)))
-                    .child(
-                        Button::new("add-tracker-ok")
-                            .label("Add")
-                            .primary()
-                            .disabled(!has_url)
-                            .on_click(cx.listener(|this, _, window, cx| this.add_tracker(window, cx))),
-                    )
-                    .into_any_element(),
-            );
+            rows.push(self.add_tracker_row(f, window, cx).into_any_element());
         }
         if trackers.is_empty() {
             rows.push(row().child(row_title(f, "No trackers", Some("Magnet links without trackers use DHT and PEX"))).into_any_element());
         }
-        for t in &trackers {
-            let id = t.id;
-            let checked = self.trackers_selected.contains(&id);
-            let last = if t.last_announce_time > 0 { format_time_ago(t.last_announce_time) } else { "Never".to_string() };
-            rows.push(
-                row()
-                    .id(("tracker", id as u64))
-                    .tip(t.announce.clone())
-                    .child(glyph(icon::NETWORK).text_color(f.accent).when(!t.working, |g| g.opacity(0.4)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .py(s(6.))
-                            .flex()
-                            .flex_col()
-                            .child(div().truncate().child(format!("{} {}", if t.working { "✅" } else { "❌" }, details::tracker_domain(&t.announce))))
-                            .child(div().text_xs().text_color(f.text2).truncate().child(format!(
-                                "Last announce: {} • {} • Seeders: {} • Leechers: {}",
-                                last,
-                                if t.working { "Working" } else { "Failed" },
-                                t.seeders,
-                                t.leechers
-                            ))),
-                    )
-                    .child(
-                        Checkbox::new(("tracker-check", id as u64))
-                            .checked(checked)
-                            .tooltip("Select for removal")
-                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
-                                if *on {
-                                    this.trackers_selected.insert(id);
-                                } else {
-                                    this.trackers_selected.remove(&id);
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .into_any_element(),
-            );
-        }
+        rows.extend(trackers.iter().map(|t| self.tracker_row(t, true, f, cx).into_any_element()));
         vec![
             actions.into_any_element(),
             group(
@@ -824,40 +813,77 @@ impl PropertiesView {
         ]
     }
 
-    fn files_page(&self, f: &Fluent, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let t = &self.torrent;
-        let dir = t.download_dir.clone().unwrap_or_else(|| "Unknown".into());
-        let space = match self.free_space {
-            Some(bytes) => format!("Available Space: {}  •  Click to open folder", format_size(bytes)),
-            None => "Click to open folder".to_string(),
+    fn toggle_add_tracker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.adding_tracker = !self.adding_tracker;
+        if self.adding_tracker {
+            let input = self.tracker_url.clone();
+            window.defer(cx, move |window, cx| input.update(cx, |i, cx| i.focus(window, cx)));
+        }
+        cx.notify();
+    }
+
+    fn add_tracker_row(&self, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Div {
+        let has_url = !self.tracker_url.read(cx).value().trim().is_empty();
+        row()
+            .py(s(8.))
+            .child(glyph(icon::NETWORK).text_color(f.text2))
+            .child(div().flex_1().min_w_0().child(crate::widgets::text_input(&self.tracker_url, f, window, cx).cleanable(true)))
+            .child(
+                Button::new("add-tracker-ok")
+                    .label("Add")
+                    .primary()
+                    .disabled(!has_url)
+                    .on_click(cx.listener(|this, _, window, cx| this.add_tracker(window, cx))),
+            )
+    }
+
+    /// Red trackera; `full` = i „Last announce“ i „Working / Failed“ (u bočnoj traci nema mesta)
+    fn tracker_row(&self, t: &details::Tracker, full: bool, f: &Fluent, cx: &mut Context<Self>) -> Stateful<Div> {
+        let id = t.id;
+        let checked = self.trackers_selected.contains(&id);
+        let last = (t.last_announce_time > 0).then(|| format_time_ago(t.last_announce_time));
+        let text = if full {
+            format!(
+                "Last announce: {} • {} • Seeders: {} • Leechers: {}",
+                last.unwrap_or_else(|| "Never".to_string()),
+                if t.working { "Working" } else { "Failed" },
+                t.seeders,
+                t.leechers
+            )
+        } else {
+            format!("{} • Seeders: {} • Leechers: {}", last.unwrap_or_else(|| "Not announced yet".to_string()), t.seeders, t.leechers)
         };
-        let open_dir = dir.clone();
-        let location = group(
-            f,
-            "Download Location",
-            None,
-            None,
-            vec![row()
-                .id("open-download-dir")
-                .cursor_pointer()
-                .hover(|s| s.bg(f.subtle_hover))
-                .tip(dir.clone())
-                .on_click(move |_, _, _| crate::shell::open_folder(std::path::Path::new(&open_dir)))
-                .child(glyph(icon::FOLDER).text_color(f.accent))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .py(s(6.))
-                        .flex()
-                        .flex_col()
-                        .child(div().truncate().child(dir.clone()))
-                        .child(div().text_xs().text_color(f.text2).child(space)),
-                )
-                .child(glyph(icon::FOLDER_OPEN).text_color(f.text2))
-                .into_any_element()],
-            true,
-        );
+        row()
+            .id(("tracker", id as u64))
+            .tip(t.announce.clone())
+            .child(glyph(icon::NETWORK).text_color(f.accent).when(!t.working, |g| g.opacity(0.4)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .py(s(6.))
+                    .flex()
+                    .flex_col()
+                    .child(div().truncate().child(format!("{} {}", if t.working { "✅" } else { "❌" }, details::tracker_domain(&t.announce))))
+                    .child(div().text_xs().text_color(f.text2).truncate().child(text)),
+            )
+            .child(
+                Checkbox::new(("tracker-check", id as u64))
+                    .checked(checked)
+                    .tooltip("Select for removal")
+                    .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                        if *on {
+                            this.trackers_selected.insert(id);
+                        } else {
+                            this.trackers_selected.remove(&id);
+                        }
+                        cx.notify();
+                    })),
+            )
+    }
+
+    fn files_page(&self, f: &Fluent, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let location = group(f, "Download Location", None, None, vec![self.location_row(f).into_any_element()], true);
 
         let Some(tree) = &self.tree else {
             return vec![
@@ -875,50 +901,12 @@ impl PropertiesView {
                 .into_any_element(),
             ];
         };
-        let single = tree.file_count() == 1;
-
         let controls = group(
             f,
             "File Controls",
             None,
             None,
-            vec![div()
-                .flex()
-                .gap(s(8.))
-                .child(
-                    Button::new("select-all")
-                        .label("Select All")
-                        .flex_1()
-                        .disabled(single)
-                        .tooltip("Select all files for download")
-                        .on_click(cx.listener(|this, _, window, cx| this.files_op(|t| vec![(t.select_all(), true)], window, cx))),
-                )
-                .child(
-                    Button::new("select-none")
-                        .label("Select None")
-                        .flex_1()
-                        .disabled(single)
-                        .tooltip("Unselect all files (skip download)")
-                        .on_click(cx.listener(|this, _, window, cx| this.files_op(|t| vec![(t.select_none(), false)], window, cx))),
-                )
-                .child(
-                    Button::new("invert")
-                        .label("Invert")
-                        .flex_1()
-                        .disabled(single)
-                        .tooltip("Invert file selection")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.files_op(
-                                |t| match t.invert() {
-                                    Some((want, skip)) => vec![(want, true), (skip, false)],
-                                    None => Vec::new(),
-                                },
-                                window,
-                                cx,
-                            )
-                        })),
-                )
-                .into_any_element()],
+            vec![self.file_controls(tree, cx).into_any_element()],
             false,
         );
 
@@ -950,11 +938,82 @@ impl PropertiesView {
             true,
         );
 
-        vec![location.into_any_element(), controls.into_any_element(), summary.into_any_element(), self.file_list(tree, f, cx)]
+        let (title, description, suffix, rows) = self.file_rows(tree, f, cx);
+        let list = group(f, &title, description.as_deref(), suffix, rows, true);
+        vec![location.into_any_element(), controls.into_any_element(), summary.into_any_element(), list.into_any_element()]
     }
 
-    fn file_list(&self, tree: &FileTree, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
-        let Some(node) = tree.folder(&self.folder) else { return div().into_any_element() };
+    fn location_row(&self, f: &Fluent) -> Stateful<Div> {
+        let t = &self.torrent;
+        let dir = t.download_dir.clone().unwrap_or_else(|| "Unknown".into());
+        let space = match self.free_space {
+            Some(bytes) => format!("Available Space: {}  •  Click to open folder", format_size(bytes)),
+            None => "Click to open folder".to_string(),
+        };
+        let open_dir = dir.clone();
+        row()
+        .id("open-download-dir")
+        .cursor_pointer()
+        .hover(|s| s.bg(f.subtle_hover))
+        .tip(dir.clone())
+        .on_click(move |_, _, _| crate::shell::open_folder(std::path::Path::new(&open_dir)))
+        .child(glyph(icon::FOLDER).text_color(f.accent))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .py(s(6.))
+                .flex()
+                .flex_col()
+                .child(div().truncate().child(dir.clone()))
+                .child(div().text_xs().text_color(f.text2).truncate().child(space)),
+        )
+        .child(glyph(icon::FOLDER_OPEN).text_color(f.text2))
+    }
+
+    fn file_controls(&self, tree: &FileTree, cx: &mut Context<Self>) -> Div {
+        let single = tree.file_count() == 1;
+        div()
+        .flex()
+        .gap(s(8.))
+        .child(
+            Button::new("select-all")
+                .label("Select All")
+                .flex_1()
+                .disabled(single)
+                .tooltip("Select all files for download")
+                .on_click(cx.listener(|this, _, window, cx| this.files_op(|t| vec![(t.select_all(), true)], window, cx))),
+        )
+        .child(
+            Button::new("select-none")
+                .label("Select None")
+                .flex_1()
+                .disabled(single)
+                .tooltip("Unselect all files (skip download)")
+                .on_click(cx.listener(|this, _, window, cx| this.files_op(|t| vec![(t.select_none(), false)], window, cx))),
+        )
+        .child(
+            Button::new("invert")
+                .label("Invert")
+                .flex_1()
+                .disabled(single)
+                .tooltip("Invert file selection")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.files_op(
+                        |t| match t.invert() {
+                            Some((want, skip)) => vec![(want, true), (skip, false)],
+                            None => Vec::new(),
+                        },
+                        window,
+                        cx,
+                    )
+                })),
+        )
+    }
+
+    /// Spisak otvorenog foldera: naslov, opis, checkbox celog foldera, redovi
+    fn file_rows(&self, tree: &FileTree, f: &Fluent, cx: &mut Context<Self>) -> (String, Option<String>, Option<AnyElement>, Vec<AnyElement>) {
+        let Some(node) = tree.folder(&self.folder) else { return ("File List".to_string(), None, None, Vec::new()) };
         let in_sub = !self.folder.is_empty();
         let single = tree.file_count() == 1;
         let title = if in_sub { node.name.clone() } else { format!("File List ({} total)", tree.file_count()) };
@@ -1037,7 +1096,7 @@ impl PropertiesView {
                             .flex()
                             .flex_col()
                             .child(div().truncate().child(folder.name.clone()))
-                            .child(div().text_xs().text_color(f.text2).child(format!(
+                            .child(div().text_xs().text_color(f.text2).truncate().child(format!(
                                 "{}  •  {}  •  {:.1}%",
                                 files_text,
                                 format_size(st.wanted_size),
@@ -1080,7 +1139,7 @@ impl PropertiesView {
                             .flex()
                             .flex_col()
                             .child(div().truncate().child(name))
-                            .child(div().text_xs().text_color(f.text2).child(format!(
+                            .child(div().text_xs().text_color(f.text2).truncate().child(format!(
                                 "{}  •  {:.1}%{}",
                                 format_size(tree.lengths[i]),
                                 progress * 100.0,
@@ -1109,12 +1168,11 @@ impl PropertiesView {
                     .into_any_element(),
             );
         }
-        group(f, &title, description.as_deref(), suffix, rows, true).into_any_element()
+        (title, description, suffix, rows)
     }
 
-    fn limits_page(&self, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let cfg = AppConfig::load().unwrap_or_default();
-        let global = |on: bool, value: u32| if on { format!("{} KB/s", value) } else { "Unlimited".to_string() };
+    /// Prekidač i polje za svaki smer; `width` = širina polja
+    fn limit_rows(&self, f: &Fluent, width: Rems, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let dl_bad = self.dl_on && Self::limit_value(&self.dl_input, cx).is_none();
         let ul_bad = self.ul_on && Self::limit_value(&self.ul_input, cx).is_none();
         let switch_row = |id: &'static str, title: &str, on: bool, set: fn(&mut Self, bool)| {
@@ -1131,9 +1189,21 @@ impl PropertiesView {
             row()
                 .when(!on, |d| d.opacity(0.5))
                 .child(row_title(f, title, bad.then_some("Enter a number of 1 or more")))
-                .child(div().w(s(140.)).child(crate::widgets::text_input(input, f, window, cx).disabled(!on)))
+                .child(div().w(width).child(crate::widgets::text_input(input, f, window, cx).disabled(!on)))
                 .into_any_element()
         };
+        vec![
+            switch_row("limit-dl", "Limit download speed", self.dl_on, |this, on| this.dl_on = on),
+            entry_row("Download speed limit (KB/s)", &self.dl_input, self.dl_on, dl_bad),
+            switch_row("limit-ul", "Limit upload speed", self.ul_on, |this, on| this.ul_on = on),
+            entry_row("Upload speed limit (KB/s)", &self.ul_input, self.ul_on, ul_bad),
+        ]
+    }
+
+    fn limits_page(&self, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let cfg = AppConfig::load().unwrap_or_default();
+        let global = |on: bool, value: u32| if on { format!("{} KB/s", value) } else { "Unlimited".to_string() };
+        let rows = self.limit_rows(f, s(140.), window, cx);
         vec![
             group(
                 f,
@@ -1158,12 +1228,7 @@ impl PropertiesView {
                 "Torrent Speed Limits",
                 Some("Override global limits for this torrent only"),
                 None,
-                vec![
-                    switch_row("limit-dl", "Limit download speed", self.dl_on, |this, on| this.dl_on = on),
-                    entry_row("Download speed limit (KB/s)", &self.dl_input, self.dl_on, dl_bad),
-                    switch_row("limit-ul", "Limit upload speed", self.ul_on, |this, on| this.ul_on = on),
-                    entry_row("Upload speed limit (KB/s)", &self.ul_input, self.ul_on, ul_bad),
-                ],
+                rows,
                 true,
             )
             .into_any_element(),
@@ -1185,10 +1250,10 @@ impl PropertiesView {
     fn health_page(&self, f: &Fluent) -> Vec<AnyElement> {
         let t = &self.torrent;
         let a: PeerAnalysis = details::analyze_peers(t);
-        let session = |pick: fn(&SessionSettings, bool) -> String| match &self.session {
+        let session = |pick: fn(&SessionSettings, PortStatus) -> String| match &self.session {
             Session::Loading => "Loading…".to_string(),
             Session::Unavailable => "Unavailable".to_string(),
-            Session::Loaded(s, open) => pick(s, *open),
+            Session::Loaded(s, port) => pick(s, *port),
         };
         fn on_off(on: bool) -> String {
             if on { "Enabled ✅".to_string() } else { "Disabled ❌".to_string() }
@@ -1246,7 +1311,7 @@ impl PropertiesView {
                             cell(icon::SYNC, "PEX", session(|s, _| on_off(s.pex_enabled))),
                         ],
                         [
-                            cell(icon::WIFI, "Port", session(|s, open| format!("{}  {}", s.peer_port, if open { "✅ open" } else { "❌ closed" }))),
+                            cell(icon::WIFI, "Port", session(|_, port| format!("{} {}", port.port, port.state()))),
                             cell(icon::LOCK, "Encryption", session(|s, _| details::encryption_text(&s.encryption))),
                         ],
                     ],
@@ -1285,7 +1350,7 @@ fn bar(progress: f32, color: Hsla, f: &Fluent) -> Div {
 
 /// Otvori Properties za torrent iz liste (podaci iz liste odmah, sveži detalji odmah zatim)
 pub fn open(app_refresh: tokio::sync::mpsc::UnboundedSender<()>, torrent: TorrentInfo, tab: Tab, session_base: (i64, i64), app_start: i64, window: &mut Window, cx: &mut App) {
-    let view = cx.new(|cx| PropertiesView::new(torrent, tab, app_refresh, session_base, app_start, window, cx));
+    let view = cx.new(|cx| PropertiesView::new_dialog(torrent, tab, app_refresh, session_base, app_start, window, cx));
     window.open_dialog(cx, move |dialog, _, cx| {
         dialog
             .bg(fluent(cx).chrome_solid)

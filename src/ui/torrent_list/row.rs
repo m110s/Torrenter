@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use crate::transmission::TorrentInfo;
 use crate::ui::dialogs::remove_torrent::show_remove_dialog;
-use crate::ui::dialogs::torrent_properties::open_torrent_properties;
+use crate::ui::sidebar_layout::{self, SidebarLayout};
 
 use super::row_text::create_combined_tooltip;
 use super::types::*;
@@ -173,11 +173,7 @@ impl TorrentRow {
         limit_icon.connect_clicked(move |b| {
             let Some(id) = current_limit.borrow().as_ref().map(|t| t.id) else { return };
             if let Some(window) = b.root().and_downcast::<libadwaita::ApplicationWindow>() {
-                crate::ui::dialogs::torrent_properties::open_torrent_properties_on(
-                    &window,
-                    id,
-                    crate::ui::dialogs::torrent_properties::PropertiesTab::Limits,
-                );
+                sidebar_layout::open_limits(&window, id);
             }
         });
         button_box.append(&limit_icon);
@@ -254,7 +250,9 @@ impl TorrentRow {
         let item_weak = item.downgrade();
         let current_click = current.clone();
         single_click.connect_pressed(move |gesture, n_press, x, y| {
-            if n_press != 1 || !is_single_click_open() {
+            // Izgled Tabs nema dijalog — klik samo bira torrent
+            let dialog = sidebar_layout::current() == SidebarLayout::Classic;
+            if n_press != 1 || !dialog || !is_single_click_open() {
                 return;
             }
             let Some(widget) = gesture.widget() else { return };
@@ -265,7 +263,7 @@ impl TorrentRow {
             let id = current_click.borrow().as_ref().map(|t| t.id);
             if let (true, Some(id)) = (was_selected, id) {
                 if let Some(window) = widget.root().and_downcast::<libadwaita::ApplicationWindow>() {
-                    open_torrent_properties(&window, id);
+                    sidebar_layout::open_properties(&window, id);
                 }
             }
         });

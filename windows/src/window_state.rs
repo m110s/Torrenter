@@ -79,3 +79,39 @@ pub fn save(bounds: WindowBounds) {
         let _ = std::fs::write(path(), text);
     }
 }
+
+/// Posle širenja prozora: ako je desna ivica izašla van ekrana, pomeri ga ulevo
+/// (`Window::resize` ne menja mesto, a na Linuxu o tome brine kompozitor).
+#[cfg(windows)]
+pub fn keep_on_screen(window: &Window, cx: &mut App) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else { return };
+    let hwnd = handle.hwnd.get();
+    // GPUI menja veličinu tek kad se ovaj događaj završi; pomeranje ide posle nje, i to van
+    // pozajmljenog prozora (SetWindowPos odmah šalje poruke istom prozoru)
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
+        unsafe { shift_into_work_area(hwnd as winapi::shared::windef::HWND) };
+    })
+    .detach();
+}
+
+#[cfg(not(windows))]
+pub fn keep_on_screen(_: &Window, _: &mut App) {}
+
+#[cfg(windows)]
+unsafe fn shift_into_work_area(hwnd: winapi::shared::windef::HWND) {
+    use winapi::um::winuser::*;
+    let mut rect = std::mem::zeroed();
+    let mut info: MONITORINFO = std::mem::zeroed();
+    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    if GetWindowRect(hwnd, &mut rect) == 0 || GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info) == 0 {
+        return;
+    }
+    let overflow = rect.right - info.rcWork.right;
+    if overflow > 0 {
+        let left = (rect.left - overflow).max(info.rcWork.left);
+        SetWindowPos(hwnd, std::ptr::null_mut(), left, rect.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}

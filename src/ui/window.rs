@@ -11,6 +11,7 @@ use super::header::{bind_sidebar_button, create_collapsed_header_bar, create_hea
 use super::piece_map_panel::{build_piece_map_panel, register_piece_map_widgets, start_pieces_refresh_timer};
 use super::dialogs::add_torrent::{show_add_dialog_focused, AddFocus};
 use super::sidebar::{create_sidebar, show_shortcuts_window};
+use super::sidebar_layout::{self, SidebarLayout};
 use super::status_bar::create_status_bar;
 use super::torrent_list::start_torrent_updates;
 use crate::config::AppConfig;
@@ -35,6 +36,9 @@ pub fn build_ui(app: &libadwaita::Application) {
 
     // Inicijalizuj globalni flag za single/double klik iz config-a
     super::torrent_list::types::set_single_click_open(config.borrow().single_click_open);
+
+    // Izgled bočne trake (Classic / Tabs) — pre pravljenja zaglavlja i trake
+    sidebar_layout::init(&config.borrow().sidebar_layout);
 
     let window = libadwaita::ApplicationWindow::builder()
         .application(app)
@@ -71,7 +75,7 @@ pub fn build_ui(app: &libadwaita::Application) {
     }
 
     // Create sidebar
-    let (sidebar, sidebar_widgets) = create_sidebar(&window, config.clone(), piece_map_sv.clone());
+    let (sidebar, sidebar_stack, sidebar_widgets) = create_sidebar(&window, config.clone(), piece_map_sv.clone());
     let sidebar_widgets = Rc::new(RefCell::new(sidebar_widgets));
 
     // Create main area header bar with search, filter AND sort (no add button, no menu)
@@ -136,10 +140,7 @@ pub fn build_ui(app: &libadwaita::Application) {
     let split_view = libadwaita::OverlaySplitView::new();
     split_view.set_sidebar(Some(&sidebar));
     split_view.set_content(Some(&main_page));
-    // 320: sa podrazumevanim GNOME fontom (Adwaita Sans 11) „Downloaded“ u dve kolone
-    // inače puca u „Download-ed“ (295 je bilo dovoljno samo za manje fontove)
-    split_view.set_min_sidebar_width(320.0);
-    split_view.set_max_sidebar_width(350.0);
+    super::properties_panel::register_split_view(&split_view);
     bind_sidebar_button(&sidebar_button, &split_view);
 
     // Piece map panel wraps cijeli split_view — dim pokriva i sidebar i main
@@ -152,12 +153,11 @@ pub fn build_ui(app: &libadwaita::Application) {
 
     window.set_content(Some(&toast_overlay));
 
-    // Breakpoint za responsive kolaps sidebar-a kada je prozor uži od 700px
-    let breakpoint = libadwaita::Breakpoint::new(
-        libadwaita::BreakpointCondition::parse("max-width: 932sp").unwrap(),
-    );
+    // Uzak prozor sklapa sidebar; širina prozora i širina trake zavise od izgleda
+    let breakpoint = libadwaita::Breakpoint::new(sidebar_layout::collapse_condition(sidebar_layout::current()));
     breakpoint.add_setter(&split_view, "collapsed", Some(&true.to_value()));
-    window.add_breakpoint(breakpoint);
+    window.add_breakpoint(breakpoint.clone());
+    sidebar_layout::register(&sidebar_stack, &split_view, &breakpoint);
 
     // Listen for collapse state changes and swap header bars (optimizovano - oba header-a već kreirani)
     split_view.connect_notify_local(Some("collapsed"), {
@@ -522,8 +522,28 @@ fn setup_torrent_list_key_navigation(window: &libadwaita::ApplicationWindow) {
             return gtk::glib::Propagation::Proceed;
         }
 
+        // Izgled Tabs: Properties su u tabovima sidebar-a, bez dijaloga
+        let tabs = sidebar_layout::current() == SidebarLayout::Tabs;
+
+        // Ctrl+PageDown / Ctrl+PageUp — Properties tabovi (i dok je fokus u polju za unos)
+        if modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK) {
+            let forward = match keyval {
+                gtk::gdk::Key::Page_Down | gtk::gdk::Key::KP_Page_Down => Some(true),
+                gtk::gdk::Key::Page_Up | gtk::gdk::Key::KP_Page_Up => Some(false),
+                _ => None,
+            };
+            if let (Some(forward), true) = (forward, tabs) {
+                crate::ui::properties_panel::switch_properties_tab(forward);
+                return gtk::glib::Propagation::Stop;
+            }
+        }
+
         // Ne presreći kada text input ima fokus (SearchEntry, Entry, SpinButton, itd.)
         if let Some(focus) = gtk::prelude::GtkWindowExt::focus(&window_nav) {
+            // Otvoren popover (npr. limiti kornjače): tasteri su njegovi
+            if focus.ancestor(gtk::Popover::static_type()).is_some() {
+                return gtk::glib::Propagation::Proceed;
+            }
             let focus_type = gtk::prelude::ObjectExt::type_(&focus);
             if focus_type.is_a(gtk::Editable::static_type()) || focus.is::<gtk::TextView>() {
                 return gtk::glib::Propagation::Proceed;
@@ -544,11 +564,14 @@ fn setup_torrent_list_key_navigation(window: &libadwaita::ApplicationWindow) {
             }
 
             gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter => {
-                use crate::ui::dialogs::torrent_properties::open_torrent_properties;
+                // Dugme / red u Properties tabu: Enter aktivira njega
+                if tabs && crate::ui::properties_panel::properties_have_focus() {
+                    return gtk::glib::Propagation::Proceed;
+                }
 
                 if let Some(id) = get_selected_torrent_id() {
                     if let Some(torrent_info) = crate::ui::torrent_list::types::get_cached_torrent_info(id) {
-                        open_torrent_properties(&window_nav, torrent_info.id);
+                        sidebar_layout::open_properties(&window_nav, torrent_info.id);
                     }
                 }
 

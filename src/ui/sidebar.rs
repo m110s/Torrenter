@@ -1,5 +1,5 @@
-use super::inline_row_list;
-// sidebar.rs - Sidebar component with header and info sections
+// sidebar.rs — zaglavlje bočne trake i izgled Classic (izgled Tabs: sidebar_tabs.rs,
+// prebacivanje: sidebar_layout.rs)
 
 use gtk::prelude::*;
 use libadwaita::prelude::*;
@@ -7,6 +7,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::dialogs::add_torrent::show_add_dialog;
+use super::inline_row_list;
+use super::sidebar_tabs::{create_tabs_content, TabsWidgets};
+use super::sidebar_layout::SidebarLayout;
 use crate::config::AppConfig;
 
 pub fn show_shortcuts_window(window: &libadwaita::ApplicationWindow) {
@@ -33,7 +36,7 @@ pub fn show_shortcuts_window(window: &libadwaita::ApplicationWindow) {
     dialog.add(list_section);
 
     // Properties Dialog sekcija
-    let props_section = libadwaita::ShortcutsSection::new(Some("Properties Dialog"));
+    let props_section = libadwaita::ShortcutsSection::new(Some("Properties"));
     props_section.add(libadwaita::ShortcutsItem::new("Next Tab", "<ctrl>Page_Down"));
     props_section.add(libadwaita::ShortcutsItem::new("Previous Tab", "<ctrl>Page_Up"));
     props_section.add(libadwaita::ShortcutsItem::new("Close Dialog", "Escape"));
@@ -92,7 +95,11 @@ pub struct SidebarWidgets {
     // Session Speed
     pub session_download_speed: libadwaita::ActionRow,
     pub session_upload_speed: libadwaita::ActionRow,
+    /// Zajednički za oba izgleda
     pub speed_chart: SpeedChart,
+
+    /// Izgled Tabs (vidi sidebar_layout.rs); sva ostala polja su Classic
+    pub tabs: TabsWidgets,
 
     // Session Totals
     pub session_downloaded: libadwaita::ActionRow,
@@ -126,13 +133,13 @@ pub struct SidebarWidgets {
     pub torrent_active: libadwaita::ActionRow,
 }
 
-/// Creates the sidebar content with header bar and placeholder info sections
-/// Returns (NavigationPage, SidebarWidgets)
+/// Bočna traka: zaglavlje i ispod njega GtkStack sa oba izgleda (Classic, Tabs).
+/// Vraća (NavigationPage, GtkStack, SidebarWidgets)
 pub fn create_sidebar(
     window: &libadwaita::ApplicationWindow,
     config: Rc<RefCell<AppConfig>>,
     piece_map_sv: libadwaita::OverlaySplitView,
-) -> (libadwaita::NavigationPage, SidebarWidgets) {
+) -> (libadwaita::NavigationPage, gtk::Stack, SidebarWidgets) {
     // Sidebar ToolbarView
     let toolbar_view = libadwaita::ToolbarView::new();
 
@@ -140,16 +147,27 @@ pub fn create_sidebar(
     let header_bar = create_sidebar_header(window, config, piece_map_sv);
     toolbar_view.add_top_bar(&header_bar);
 
-    // Sidebar content (scrollable)
+    // Classic (skroluje cela strana)
     let scrolled = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .vscrollbar_policy(gtk::PolicyType::Automatic)
         .vexpand(true)
         .build();
 
-    let (content, widgets) = create_sidebar_content();
+    let speed_chart = SpeedChart::new();
+    let (tabs, tabs_widgets) = create_tabs_content(&speed_chart);
+    let (content, widgets) = create_classic_content(speed_chart, tabs_widgets);
     scrolled.set_child(Some(&content));
-    toolbar_view.set_content(Some(&scrolled));
+
+    let stack = gtk::Stack::builder()
+        .transition_type(gtk::StackTransitionType::Crossfade)
+        // Širinu određuje samo prikazan izgled (Tabs je širi)
+        .hhomogeneous(false)
+        .vhomogeneous(false)
+        .build();
+    stack.add_named(&scrolled, Some(SidebarLayout::Classic.key()));
+    stack.add_named(&tabs, Some(SidebarLayout::Tabs.key()));
+    toolbar_view.set_content(Some(&stack));
 
     // Wrap in NavigationPage
     let nav_page = libadwaita::NavigationPage::builder()
@@ -157,7 +175,7 @@ pub fn create_sidebar(
         .child(&toolbar_view)
         .build();
 
-    (nav_page, widgets)
+    (nav_page, stack, widgets)
 }
 
 /// Creates the sidebar header bar with Add button, title, and menu
@@ -218,8 +236,8 @@ fn create_sidebar_header(
     header_bar
 }
 
-/// Creates the sidebar content with Session Speed, Session Statistics, and Torrent Statistics
-fn create_sidebar_content() -> (gtk::Box, SidebarWidgets) {
+/// Izgled Classic: Session Speed, Session Totals i podaci izabranog torrenta
+fn create_classic_content(speed_chart: SpeedChart, tabs: TabsWidgets) -> (gtk::Box, SidebarWidgets) {
     let content_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
     content_box.set_margin_start(12);
     content_box.set_margin_end(12);
@@ -227,8 +245,8 @@ fn create_sidebar_content() -> (gtk::Box, SidebarWidgets) {
     content_box.set_margin_bottom(8);
 
     // 1. Session Speed Section
-    let (speed_section, session_download_speed, session_upload_speed, speed_chart) =
-        create_session_speed_section();
+    let (speed_section, session_download_speed, session_upload_speed) =
+        create_session_speed_section(&speed_chart);
     content_box.append(&speed_section);
 
     // 2. Session Statistics Section
@@ -269,6 +287,7 @@ fn create_sidebar_content() -> (gtk::Box, SidebarWidgets) {
         session_download_speed,
         session_upload_speed,
         speed_chart,
+        tabs,
         session_downloaded,
         session_uploaded,
         session_active,
@@ -295,8 +314,10 @@ fn create_sidebar_content() -> (gtk::Box, SidebarWidgets) {
     (content_box, widgets)
 }
 
-/// Creates Session Speed section with Download and Upload in one row
-fn create_session_speed_section() -> (gtk::Widget, libadwaita::ActionRow, libadwaita::ActionRow, SpeedChart) {
+/// Kartica Session Speed (oba izgleda): Download i Upload u jednom redu, ispod njih grafikoni
+pub fn create_session_speed_section(
+    speed_chart: &SpeedChart,
+) -> (libadwaita::PreferencesGroup, libadwaita::ActionRow, libadwaita::ActionRow) {
     let speed_group = libadwaita::PreferencesGroup::new();
     speed_group.set_title("Session Speed");
 
@@ -330,11 +351,11 @@ fn create_session_speed_section() -> (gtk::Widget, libadwaita::ActionRow, libadw
     speeds_container.append(&inline_row_list(&upload_speed_row));
 
     // Grafikon za poslednji minut, ispod svake kolone
-    let speed_chart = SpeedChart::new();
+    let (down_chart, up_chart) = speed_chart.create_areas();
     let charts = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     charts.set_homogeneous(true);
-    charts.append(&speed_chart.down);
-    charts.append(&speed_chart.up);
+    charts.append(&down_chart);
+    charts.append(&up_chart);
 
     let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
     column.append(&speeds_container);
@@ -345,21 +366,26 @@ fn create_session_speed_section() -> (gtk::Widget, libadwaita::ActionRow, libadw
     speeds_main_row.set_child(Some(&column));
     speed_group.add(&speeds_main_row);
 
-    (speed_group.upcast(), download_speed_row, upload_speed_row, speed_chart)
+    (speed_group, download_speed_row, upload_speed_row)
 }
 
 /// Stubići brzine cele sesije za poslednji minut (ideja iz Argus-a), ispod
 /// Download i Upload u kartici Session Speed. Skala = najveća brzina u tom minutu.
-#[derive(Clone)]
+/// Jedna istorija, a grafikoni postoje u oba izgleda bočne trake.
+#[derive(Clone, Default)]
 pub struct SpeedChart {
-    pub down: gtk::DrawingArea,
-    pub up: gtk::DrawingArea,
+    /// (grafikon, da li je Upload)
+    areas: Rc<RefCell<Vec<(gtk::DrawingArea, bool)>>>,
     history: Rc<RefCell<torrenter_core::live::SpeedHistory>>,
 }
 
 impl SpeedChart {
     fn new() -> Self {
-        let history: Rc<RefCell<torrenter_core::live::SpeedHistory>> = Rc::default();
+        Self::default()
+    }
+
+    /// Par grafikona (Download, Upload) nad istom istorijom
+    fn create_areas(&self) -> (gtk::DrawingArea, gtk::DrawingArea) {
         let make = |upload: bool| {
             let area = gtk::DrawingArea::new();
             area.set_content_height(28);
@@ -369,24 +395,26 @@ impl SpeedChart {
             area.set_margin_bottom(10);
             // `.accent` → color() vraća akcentnu boju (svetla i tamna tema)
             area.add_css_class("accent");
-            let history = history.clone();
+            let history = self.history.clone();
             area.set_draw_func(move |area, cr, width, height| {
                 let series = history.borrow().series(upload);
-                draw_speed_bars(area, cr, width as f64, height as f64, &series);
+                let peak = series.iter().copied().max().unwrap_or(0);
+                draw_speed_bars(area, cr, width as f64, height as f64, &series, peak);
             });
+            self.areas.borrow_mut().push((area.clone(), upload));
             area
         };
-        SpeedChart { down: make(false), up: make(true), history }
+        (make(false), make(true))
     }
 
     /// Novi uzorak posle svakog osvežavanja liste
     pub fn push(&self, down: i64, up: i64) {
         self.history.borrow_mut().push(down, up);
-        for (area, upload, arrow) in [(&self.down, false, "↓"), (&self.up, true, "↑")] {
-            let peak = self.history.borrow().series(upload).into_iter().max().unwrap_or(0);
+        for (area, upload) in self.areas.borrow().iter() {
+            let peak = self.history.borrow().series(*upload).into_iter().max().unwrap_or(0);
             area.set_tooltip_text(Some(&format!(
                 "Last minute · peak {} {}",
-                arrow,
+                if *upload { "↑" } else { "↓" },
                 crate::utils::formatting::format_speed(peak)
             )));
             area.queue_draw();
@@ -394,7 +422,15 @@ impl SpeedChart {
     }
 }
 
-fn draw_speed_bars(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, width: f64, height: f64, series: &[i64]) {
+/// `peak` = brzina koja odgovara punoj visini
+pub fn draw_speed_bars(
+    area: &gtk::DrawingArea,
+    cr: &gtk::cairo::Context,
+    width: f64,
+    height: f64,
+    series: &[i64],
+    peak: i64,
+) {
     use torrenter_core::live::SPEED_SAMPLES;
     let color = area.color();
     let (r, g, b) = (color.red() as f64, color.green() as f64, color.blue() as f64);
@@ -403,7 +439,6 @@ fn draw_speed_bars(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, width: f64
     cr.rectangle(0.0, height - 1.0, width, 1.0);
     let _ = cr.fill();
 
-    let peak = series.iter().copied().max().unwrap_or(0);
     if peak <= 0 {
         return;
     }
@@ -416,8 +451,8 @@ fn draw_speed_bars(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, width: f64
         if v <= 0 {
             continue;
         }
-        let frac = (v as f64 / peak as f64).clamp(0.06, 1.0);
-        let h = (height - 1.0) * frac;
+        // Najmanje 2px, da se i spor prenos vidi
+        let h = ((height - 1.0) * (v as f64 / peak as f64).min(1.0)).max(2.0);
         cr.rectangle((pad + i) as f64 * step, height - 1.0 - h, bar_w, h);
     }
     let _ = cr.fill();

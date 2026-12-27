@@ -318,6 +318,91 @@ pub fn dialog_title(title: &str) -> Div {
         .child(title.to_string())
 }
 
+/// Darkening of the sidebar's top (title + tabs) between two heights, 0 = top of the
+/// title, 1 = line under the tabs. A layer over `chrome`, which is transparent on Mica.
+pub fn sidebar_shade(f: &Fluent, from: f32, to: f32) -> Background {
+    let full = if f.dark { 0.25 } else { 0.055 };
+    linear_gradient(
+        180.,
+        linear_color_stop(black().opacity(full * from), 0.),
+        linear_color_stop(black().opacity(full * to), 1.),
+    )
+}
+
+/// The title part of the sidebar in the title bar: the darkening starts here and
+/// continues in `sidebar_tabs`
+pub fn sidebar_title_shade(f: &Fluent) -> Div {
+    div().absolute().inset_0().bg(sidebar_shade(f, 0., 0.5))
+}
+
+/// Main tabs of the sidebar as folders, the same as `dialog_tabs`: the title above and
+/// the strip are one surface that slowly darkens down to the line, the selected tab has
+/// a border on top and the sides, no line below and no darkening, so it opens into the
+/// content. It has no background of its own (Mica shows through), so the darkening and
+/// the line are drawn around it and not under it.
+pub fn sidebar_tabs(
+    id: impl Into<SharedString>,
+    f: &Fluent,
+    items: &[(char, &str)],
+    selected: usize,
+    on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    const HEIGHT: f32 = 46.;
+    const TOP: f32 = 6.;
+    let id: SharedString = id.into();
+    let on_select = Rc::new(on_select);
+    // Dark theme: `stroke` is darker than the background and can't be seen
+    let line = if f.dark { white().opacity(0.12) } else { black().opacity(0.12) };
+    let hover = f.subtle_hover;
+    let shaded = |d: Div| d.bg(sidebar_shade(f, 0.5, 1.)).border_b_1().border_color(line);
+    let edge = || shaded(div().w(s(12.)).flex_none().h_full());
+    div()
+        .w_full()
+        .h(s(HEIGHT))
+        .flex_none()
+        .flex()
+        .child(edge())
+        .children(items.iter().enumerate().map(|(ix, (ch, label))| {
+            let on_select = on_select.clone();
+            let is_sel = ix == selected;
+            let tab = div()
+                .id(SharedString::from(format!("{id}-{ix}")))
+                .relative()
+                .w_full()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(s(8.))
+                .rounded_t(px(8.))
+                .cursor_pointer()
+                .map(|d| {
+                    if is_sel {
+                        d.border_t_1()
+                            .border_l_1()
+                            .border_r_1()
+                            .border_color(line)
+                            .text_color(f.text1)
+                            .font_weight(FontWeight::SEMIBOLD)
+                    } else {
+                        d.text_color(f.text2).hover(move |st| st.bg(hover).text_color(f.text1))
+                    }
+                })
+                .child(glyph(*ch).text_color(f.accent))
+                .child(label.to_string())
+                .when(is_sel, |d| d.child(selection_pill(f, format!("{id}-pill-{ix}"))))
+                .on_click(move |_, window, cx| on_select(ix, window, cx));
+            let above = div().w_full().h(s(TOP)).flex_none();
+            let column = div().flex_1().h_full().flex().flex_col();
+            if is_sel {
+                column.child(above.bg(sidebar_shade(f, 0.5, 0.5 + 0.5 * TOP / HEIGHT))).child(tab)
+            } else {
+                shaded(column).child(above).child(tab)
+            }
+        }))
+        .child(edge())
+}
+
 /// Jedan izbor od nekoliko vrednosti (Light / Auto / Dark) kao
 /// WinUI (Community Toolkit) Segmented, razvučen na punu širinu.
 pub fn toggle_group(

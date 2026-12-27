@@ -15,7 +15,11 @@ thread_local! {
 
 /// Da li je kornjača uključena (poslednje stanje iz daemona)
 pub fn alt_speed_enabled() -> Option<bool> {
-    ALT_SPEED.lock().ok().and_then(|a| a.map(|a| a.enabled))
+    alt_speed().map(|a| a.enabled)
+}
+
+pub fn alt_speed() -> Option<AltSpeed> {
+    ALT_SPEED.lock().ok().and_then(|a| *a)
 }
 
 pub fn store_alt_speed(alt: AltSpeed) {
@@ -27,12 +31,12 @@ pub fn store_alt_speed(alt: AltSpeed) {
 fn turtle_tooltip(alt: &AltSpeed) -> String {
     if alt.enabled {
         format!(
-            "Alternative speed limits are on: ↓ {} KB/s · ↑ {} KB/s\nClick to turn them off",
+            "Alternative speed limits are on: ↓ {} KB/s · ↑ {} KB/s\nClick to turn them off, right-click to change them",
             alt.down, alt.up
         )
     } else {
         format!(
-            "Turn on alternative speed limits (↓ {} KB/s · ↑ {} KB/s)\nSet the values in Preferences › Downloading",
+            "Turn on alternative speed limits (↓ {} KB/s · ↑ {} KB/s)\nRight-click to change them",
             alt.down, alt.up
         )
     }
@@ -52,6 +56,39 @@ pub fn sync_turtle() {
             }
         }
     });
+}
+
+/// Pošalji izmenu kornjače daemonu, pa osveži prozor
+fn send_alt_speed(arguments: serde_json::Value) {
+    let url = crate::config::transmission_url();
+    crate::TOKIO_RUNTIME.spawn(async move {
+        match crate::get_transmission_client(&url) {
+            Ok(mut client) => {
+                if let Err(e) = client
+                    .session_set(arguments)
+                    .await
+                {
+                    eprintln!("❌ Failed to set alternative speed limits: {}", e);
+                }
+                if let Some(session_id) = &client.session_id {
+                    crate::update_client_session_id(&url, session_id.clone());
+                }
+                crate::ui::torrent_list::trigger_immediate_refresh();
+            }
+            Err(e) => eprintln!("❌ Failed to create transmission client: {}", e),
+        }
+    });
+}
+
+/// Novi limiti kornjače (popover); da li je uključena ostaje kako jeste
+pub fn set_alt_limits(down: u32, up: u32) {
+    let Some(alt) = alt_speed() else { return };
+    if (alt.down, alt.up) == (down, up) {
+        return;
+    }
+    store_alt_speed(AltSpeed { down, up, ..alt });
+    sync_turtle();
+    send_alt_speed(serde_json::json!({ "alt-speed-down": down, "alt-speed-up": up }));
 }
 
 fn create_turtle_button() -> gtk::ToggleButton {
@@ -75,24 +112,7 @@ fn create_turtle_button() -> gtk::ToggleButton {
                 button.set_tooltip_text(Some(&turtle_tooltip(alt)));
             }
         }
-        let url = crate::config::transmission_url();
-        crate::TOKIO_RUNTIME.spawn(async move {
-            match crate::get_transmission_client(&url) {
-                Ok(mut client) => {
-                    if let Err(e) = client
-                        .session_set(serde_json::json!({ "alt-speed-enabled": enabled }))
-                        .await
-                    {
-                        eprintln!("❌ Failed to switch alternative speed limits: {}", e);
-                    }
-                    if let Some(session_id) = &client.session_id {
-                        crate::update_client_session_id(&url, session_id.clone());
-                    }
-                    crate::ui::torrent_list::trigger_immediate_refresh();
-                }
-                Err(e) => eprintln!("❌ Failed to create transmission client: {}", e),
-            }
-        });
+        send_alt_speed(serde_json::json!({ "alt-speed-enabled": enabled }));
     });
     TURTLE_BUTTON.with(|b| *b.borrow_mut() = Some(button.clone()));
     button
@@ -111,7 +131,12 @@ pub fn create_status_bar(
     status_box.add_css_class("toolbar");
 
     // Kornjača: alternativni (spori) limiti brzine, uz brzine levo
-    status_box.append(&create_turtle_button());
+    // (strelica: brzo podešavanje limita)
+    let turtle = create_turtle_button();
+    let turtle_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    turtle_box.append(&turtle);
+    turtle_box.append(&crate::ui::turtle_popover::create_turtle_menu(&turtle));
+    status_box.append(&turtle_box);
     
     // Download speed
     let dl_label = dl_speed_label.borrow();

@@ -38,6 +38,10 @@ pub struct AppConfig {
     #[serde(default)]
     pub single_click_open: bool,
 
+    /// Izgled bočne trake: "classic" (Properties u dijalogu) ili "tabs" (Properties u tabovima)
+    #[serde(default = "default_sidebar_layout")]
+    pub sidebar_layout: String,
+
     /// Zatvaranje prozora: false = izlaz, true = aplikacija ostaje u tray-u
     pub close_to_tray: bool,
 
@@ -48,6 +52,10 @@ pub struct AppConfig {
     /// Add Torrent: choose the files before the download starts (Windows)
     #[serde(default = "default_true")]
     pub choose_files_on_add: bool,
+}
+
+fn default_sidebar_layout() -> String {
+    crate::layout::SidebarLayout::Classic.key().to_string()
 }
 
 fn default_true() -> bool {
@@ -113,6 +121,7 @@ impl Default for AppConfig {
             sort_criteria: "name".to_string(),
             sort_direction: "asc".to_string(),
             single_click_open: false, // Default: properties na dupli klik
+            sidebar_layout: default_sidebar_layout(),
             close_to_tray: false,
             collapsed_sections: Vec::new(),
             choose_files_on_add: true,

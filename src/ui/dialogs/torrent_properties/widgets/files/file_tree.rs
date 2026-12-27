@@ -8,7 +8,7 @@
 // što je mešalo foldere i podfoldere).
 //
 // Prikaz: Files strana pokazuje sadržaj korena; klik na folder otvara podstranu
-// (`AdwPreferencesDialog::push_subpage`) sa strelicom nazad.
+// sa strelicom nazad (`TreePlace`: Properties dijalog, Files tab u sidebar-u, Choose Files).
 
 use gtk::prelude::*;
 use libadwaita::prelude::*;
@@ -91,6 +91,17 @@ impl FolderStats {
     }
 }
 
+/// Gde je stablo prikazano
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TreePlace {
+    /// Properties dijalog (izgled Classic)
+    Dialog,
+    /// Files tab u sidebar-u (izgled Tabs): lista ide do dna taba
+    Panel,
+    /// Izbor fajlova pre preuzimanja (Add): bez napretka, samo veličine i kvadratići
+    Choosing,
+}
+
 pub struct FileTreeState {
     torrent_id: i32,
     transmission_url: String,
@@ -105,12 +116,11 @@ pub struct FileTreeState {
     updating: Cell<bool>,
     /// Funkcije za osvežavanje prikazanih redova; vraćaju false kad widget više ne postoji
     updaters: RefCell<Vec<Box<dyn Fn(&FileTreeState) -> bool>>>,
-    /// Izbor fajlova pre preuzimanja (Add): bez napretka, samo veličine i kvadratići
-    choosing: bool,
+    place: TreePlace,
 }
 
 impl FileTreeState {
-    fn from_torrent(torrent: &TorrentInfo, transmission_url: &str, choosing: bool) -> Rc<Self> {
+    fn from_torrent(torrent: &TorrentInfo, transmission_url: &str, place: TreePlace) -> Rc<Self> {
         let files = torrent.files.clone().unwrap_or_default();
         let names: Vec<String> = files
             .iter()
@@ -144,7 +154,7 @@ impl FileTreeState {
             root,
             updating: Cell::new(false),
             updaters: RefCell::new(Vec::new()),
-            choosing,
+            place,
         });
         state.apply_server_data(torrent);
         state
@@ -324,7 +334,15 @@ pub fn create_file_tree_group(
     torrent: &TorrentInfo,
     transmission_url: &str,
 ) -> (libadwaita::PreferencesGroup, Rc<FileTreeState>) {
-    build_file_tree_group(torrent, transmission_url, false)
+    build_file_tree_group(torrent, transmission_url, TreePlace::Dialog)
+}
+
+/// Isto stablo u Files tabu sidebar-a
+pub fn create_panel_file_tree_group(
+    torrent: &TorrentInfo,
+    transmission_url: &str,
+) -> (libadwaita::PreferencesGroup, Rc<FileTreeState>) {
+    build_file_tree_group(torrent, transmission_url, TreePlace::Panel)
 }
 
 /// Isto stablo za izbor fajlova pre preuzimanja (bez napretka)
@@ -332,15 +350,15 @@ pub fn create_choose_files_group(
     torrent: &TorrentInfo,
     transmission_url: &str,
 ) -> (libadwaita::PreferencesGroup, Rc<FileTreeState>) {
-    build_file_tree_group(torrent, transmission_url, true)
+    build_file_tree_group(torrent, transmission_url, TreePlace::Choosing)
 }
 
 fn build_file_tree_group(
     torrent: &TorrentInfo,
     transmission_url: &str,
-    choosing: bool,
+    place: TreePlace,
 ) -> (libadwaita::PreferencesGroup, Rc<FileTreeState>) {
-    let state = FileTreeState::from_torrent(torrent, transmission_url, choosing);
+    let state = FileTreeState::from_torrent(torrent, transmission_url, place);
     let group = libadwaita::PreferencesGroup::new();
 
     if state.file_count() == 0 {
@@ -366,19 +384,22 @@ fn build_file_tree_group(
         &state.root
     };
 
-    group.set_title(&if choosing {
+    group.set_title(&if place == TreePlace::Choosing {
         "Files".to_string()
     } else {
         format!("File List ({} total)", state.file_count())
     });
     if !root.name.is_empty() {
-        group.set_description(Some(&format!("📁 {}", root.name)));
+        group.set_description(Some(&format!("📁 {}", escape(&root.name))));
     } else {
         group.set_description(Some("Click a folder to open it"));
     }
 
     let list = new_boxed_list();
     fill_folder_list(&list, &state, folder_id(&state, root));
+    if place == TreePlace::Panel {
+        fit_panel(&group, &list);
+    }
     group.add(&list);
 
     // Checkbox za ceo prikazani koren (kad je koren jedan glavni folder)
@@ -446,7 +467,7 @@ fn fill_folder_list(list: &gtk::ListBox, state: &Rc<FileTreeState>, id: FolderId
 }
 
 fn open_folder_page(widget: &gtk::Widget, state: &Rc<FileTreeState>, id: FolderId) {
-    // Properties = PreferencesDialog (push_subpage); izbor fajlova = NavigationView
+    // Properties = PreferencesDialog (push_subpage); Files tab i izbor fajlova = NavigationView
     let dialog = widget
         .ancestor(libadwaita::PreferencesDialog::static_type())
         .and_downcast::<libadwaita::PreferencesDialog>();
@@ -459,18 +480,26 @@ fn open_folder_page(widget: &gtk::Widget, state: &Rc<FileTreeState>, id: FolderI
     let node = folder_by_id(state, &id);
 
     let group = libadwaita::PreferencesGroup::new();
-    group.set_title(&node.name);
-    group.set_description(Some(&node.path));
+    group.set_title(&escape(&node.name));
+    group.set_description(Some(&escape(&node.path)));
     group.set_header_suffix(Some(&create_folder_checkbox(state, id.clone())));
 
     let list = new_boxed_list();
     fill_folder_list(&list, state, id);
+    if state.place == TreePlace::Panel {
+        fit_panel(&group, &list);
+    }
     group.add(&list);
 
     let page = libadwaita::PreferencesPage::new();
     page.add(&group);
 
     let header = libadwaita::HeaderBar::new();
+    // U sidebar-u je ovo zaglavlje usred prozora — bez dugmadi za zatvaranje prozora
+    if state.place == TreePlace::Panel {
+        header.set_show_start_title_buttons(false);
+        header.set_show_end_title_buttons(false);
+    }
     let toolbar = libadwaita::ToolbarView::new();
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&page));
@@ -523,11 +552,46 @@ fn create_folder_checkbox(state: &Rc<FileTreeState>, id: FolderId) -> gtk::Check
     checkbox
 }
 
+/// U sidebar-u kartica ide do dna taba (kao i ostali tabovi)
+fn fit_panel(group: &libadwaita::PreferencesGroup, list: &gtk::ListBox) {
+    single_line_description(group);
+    list.set_vexpand(true);
+}
+
+/// Opis grupe (ime foldera) u jednom redu sa … — PreferencesGroup ga inače prelama, pa bi
+/// lista stajala niže kod torrenta sa dugim imenom. Celo ime je u tooltip-u.
+fn single_line_description(group: &libadwaita::PreferencesGroup) {
+    fn find(widget: &gtk::Widget) -> Option<gtk::Label> {
+        if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+            // Naslov se ne prelama, samo opis
+            return label.wraps().then(|| label.clone());
+        }
+        let mut child = widget.first_child();
+        while let Some(current) = child {
+            if let Some(label) = find(&current) {
+                return Some(label);
+            }
+            child = current.next_sibling();
+        }
+        None
+    }
+    if let Some(label) = find(group.upcast_ref()) {
+        label.set_wrap(false);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        label.set_tooltip_text(Some(&label.text()));
+    }
+}
+
+/// Naslovi redova i grupa su Pango markup, a imena fajlova mogu da sadrže & i <
+fn escape(text: &str) -> gtk::glib::GString {
+    gtk::glib::markup_escape_text(text)
+}
+
 fn create_folder_row(state: &Rc<FileTreeState>, id: FolderId) -> libadwaita::ActionRow {
     let node = folder_by_id(state, &id);
 
     let row = libadwaita::ActionRow::builder()
-        .title(&node.name)
+        .title(escape(&node.name))
         .title_lines(1)
         .activatable(true)
         .build();
@@ -559,7 +623,7 @@ fn create_folder_row(state: &Rc<FileTreeState>, id: FolderId) -> libadwaita::Act
         } else {
             format!("{} of {}", s.wanted_count, files_word(s.file_count))
         };
-        if state.choosing {
+        if state.place == TreePlace::Choosing {
             row.set_subtitle(&format!("{}  •  {}", files_text, format_size(s.wanted_size)));
         } else {
             row.set_subtitle(&format!(
@@ -578,7 +642,7 @@ fn create_folder_row(state: &Rc<FileTreeState>, id: FolderId) -> libadwaita::Act
 fn create_file_row(state: &Rc<FileTreeState>, index: usize) -> libadwaita::ActionRow {
     let name = file_name(&state.names[index]).to_string();
 
-    let row = libadwaita::ActionRow::builder().title(&name).title_lines(1).build();
+    let row = libadwaita::ActionRow::builder().title(escape(&name)).title_lines(1).build();
     row.set_tooltip_text(Some(&name));
     row.add_prefix(&create_file_icon(&name));
 
@@ -586,7 +650,7 @@ fn create_file_row(state: &Rc<FileTreeState>, index: usize) -> libadwaita::Actio
     progress_bar.set_valign(gtk::Align::Center);
     progress_bar.set_width_request(60);
     progress_bar.add_css_class("osd");
-    progress_bar.set_visible(!state.choosing);
+    progress_bar.set_visible(state.place != TreePlace::Choosing);
     row.add_suffix(&progress_bar);
 
     let checkbox = gtk::CheckButton::new();
@@ -623,7 +687,7 @@ fn create_file_row(state: &Rc<FileTreeState>, index: usize) -> libadwaita::Actio
         };
         let progress = state.file_progress(index);
         let wanted = state.wanted.borrow()[index];
-        if state.choosing {
+        if state.place == TreePlace::Choosing {
             row.set_subtitle(&format_size(state.lengths[index]));
             cb.set_active(wanted);
             return true;

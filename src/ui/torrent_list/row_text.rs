@@ -49,7 +49,7 @@ pub fn create_combined_tooltip(torrent: &TorrentInfo) -> String {
     let mut tooltip_parts = Vec::new();
 
     // ===== IME TORRENTA NA VRHU =====
-    tooltip_parts.push(format!("<b><big>{}</big></b>", torrent.name));
+    tooltip_parts.push(format!("<b><big>{}</big></b>", gtk::glib::markup_escape_text(&torrent.name)));
     tooltip_parts.push("".to_string()); // Prazan red za razmak
 
     // ===== OSNOVNE INFORMACIJE =====

@@ -300,6 +300,17 @@ menubutton.header-indicator-active > button {
     background-color: alpha(@accent_color, 0.12);
 }
 
+/* Uska strelica uz kornjaču: popover sa limitima */
+.turtle-menu > button {
+    min-width: 16px;
+    padding-left: 2px;
+    padding-right: 2px;
+}
+
+.turtle-popover > contents {
+    padding: 12px;
+}
+
 .limit-indicator:hover {
     background-color: alpha(#e66100, 0.1);
 }
@@ -453,6 +464,93 @@ listview.torrent-list > row:selected:hover {
     padding: 2px;
 }
 
+/* Dugme za izgled bočne trake (Classic ↔ Tabs) — kao oznaka engine-a u MKV Processor-u */
+button.layout-switch {
+    min-height: 0;
+    margin-top: 2px;
+    margin-bottom: 2px;
+    padding: 2px 5px;
+    border-radius: 4px;
+    font-size: 1em;
+    font-weight: 500;
+    color: @accent_color;
+    background-color: alpha(@accent_color, 0.12);
+    box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.3);
+}
+
+button.layout-switch:hover {
+    background-color: alpha(@accent_color, 0.2);
+    box-shadow: inset 0 0 0 1px @accent_color;
+}
+
+button.layout-switch:active {
+    background-color: alpha(@accent_color, 0.3);
+}
+
+/* Tabovi u sidebar-u — standardni AdwInlineViewSwitcher, ista mera kao u gsubtitler-u i
+   mkv-processor-u: 40px = 2 × 3px padding grupe + 34px toggle, ikonice u accent boji */
+.sidebar-switcher toggle-group > toggle {
+    min-height: 34px;
+}
+
+.sidebar-switcher toggle-group > toggle image {
+    color: @accent_color;
+}
+
+/* Properties stranice: kartice u ravni sa ostalim karticama sidebar-a. Stranica je po 6px
+   šira sa obe strane da ScrolledWindow ne odseče senku kartice */
+.properties-pages {
+    min-width: 12px;
+    margin-left: -6px;
+    margin-right: -6px;
+}
+
+.properties-pages preferencespage > scrolledwindow > viewport > clamp > box {
+    margin: 16px 6px 8px;
+    border-spacing: 16px;
+}
+
+/* Adwaita traži bar 150px — pored imena peer-a ili fajla je to previše, tekst se lomi */
+.properties-pages progressbar > trough {
+    min-width: 80px;
+}
+
+/* Select All / Select None / Invert: sa podrazumevanim GNOME fontom bi inače bili širi od
+   bočne trake, pa bi se ona pomerala pri prelasku na Files tab */
+.properties-pages .file-controls > button {
+    padding-left: 8px;
+    padding-right: 8px;
+}
+
+/* Port u zaglavlju Peers taba: red ostaje iste visine kao naslov */
+button.port-status {
+    min-height: 0;
+    padding: 0 6px;
+    margin: -2px 0;
+    font-weight: normal;
+}
+
+/* Kartica bez redova (brojevi u Peers, grafikon torrenta, statistika na dnu) */
+.fact-card {
+    padding: 12px;
+}
+
+/* Info › ime torrenta: opis problema umesto foldera */
+row.problem-error .subtitle {
+    color: @error_color;
+    opacity: 1;
+}
+
+row.problem-warning .subtitle {
+    color: @warning_color;
+    opacity: 1;
+}
+
+/* Lista trackera u Peers tabu */
+list.tracker-list > row {
+    border-bottom: 1px solid var(--card-shade-color);
+}
+
 /* Properties › Peers: GtkListView koji izgleda kao boxed-list (pozadinu i zaobljene ivice
    daje ScrolledWindow .card) — redovi bez hover-a, sa razdelnikom kao u boxed-list-u */
 listview.peer-list {
@@ -466,7 +564,7 @@ listview.peer-list > row {
 }
 
 listview.peer-list > row:last-child {
-    border-bottom: none;
+    border-bottom-color: transparent;
 }
 
 /* Selektovani torrent - vizuelna indikacija */

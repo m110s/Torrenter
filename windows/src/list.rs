@@ -232,7 +232,9 @@ impl AppView {
                     let was_selected = this.selected == Some(id);
                     this.select(id, cx);
                     // Dupli klik (ili jedan na već izabran, ako je tako podešeno) → Properties
-                    if e.click_count >= 2 || (this.single_click_open && was_selected && e.click_count == 1) {
+                    // (izgled Tabs nema dijalog, pa tada klik samo bira torrent)
+                    let single = this.single_click_open && this.layout == crate::layout::SidebarLayout::Classic;
+                    if e.click_count >= 2 || (single && was_selected && e.click_count == 1) {
                         this.open_properties(id, crate::properties::Tab::Info, window, cx);
                     }
                 }),
@@ -566,16 +568,6 @@ impl AppView {
             .map(|s| (s.download_speed, s.upload_speed))
             .unwrap_or_else(|| (self.torrents.iter().map(|t| t.rate_download).sum(), self.torrents.iter().map(|t| t.rate_upload).sum()));
         let count = self.torrents.len();
-        let alt = self.alt.clone();
-        let turtle_on = alt.as_ref().is_some_and(|a| a.enabled);
-        let turtle_tip = match &alt {
-            Some(a) if a.enabled => format!(
-                "Alternative speed limits are on: ↓ {} KB/s · ↑ {} KB/s\nClick to turn them off",
-                a.down, a.up
-            ),
-            Some(a) => format!("Turn on alternative speed limits: ↓ {} KB/s · ↑ {} KB/s", a.down, a.up),
-            None => "Alternative speed limits".to_string(),
-        };
         let (conn_icon, conn_text) = match &self.conn {
             Connection::Connected => (icon::WIFI, if torrenter_core::daemon::is_local_url(&torrenter_core::config::transmission_url()) { "Connected (managed)" } else { "Connected" }),
             Connection::Starting => (icon::SYNC, "Connecting…"),
@@ -589,24 +581,7 @@ impl AppView {
             .items_center()
             .gap(s(24.))
             .text_color(f.text3)
-            .child(
-                div()
-                    .id("turtle")
-                    .size(s(32.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
-                    .tip(turtle_tip)
-                    .when(turtle_on, |d| d.bg(f.accent.opacity(0.12)))
-                    .when(alt.is_some(), |d| {
-                        d.cursor_pointer().hover(|s| s.bg(f.subtle_hover)).on_click(cx.listener(move |this, _, window, cx| {
-                            this.set_alt_speed(!turtle_on, window, cx);
-                        }))
-                    })
-                    .when(alt.is_none(), |d| d.opacity(0.5))
-                    .child(img(icons::image(Svg::Turtle, if turtle_on { f.accent } else { f.text3 })).size(s(16.))),
-            )
+            .child(self.render_turtle(f, cx))
             .child(div().child(format!("↓ {}", speed(down))))
             .child(div().child(format!("↑ {}", speed(up))))
             .child(div().flex_1())

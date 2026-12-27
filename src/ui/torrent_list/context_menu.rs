@@ -2,7 +2,6 @@ use gtk::prelude::*;
 
 use crate::transmission::TorrentInfo;
 use crate::ui::dialogs::remove_torrent::show_remove_dialog;
-use crate::ui::dialogs::torrent_properties::open_torrent_properties;
 use crate::{get_transmission_client, update_client_session_id};
 
 use super::types::CONTEXT_MENU_OPEN;
@@ -539,7 +538,7 @@ pub fn show_torrent_context_menu(
     });
     action_group.add_action(&reannounce_action);
 
-    // Properties action - UPDATED TO CALL PROPERTIES DIALOG
+    // Properties: dijalog ili tabovi u sidebar-u (sidebar_layout)
     let properties_action = gtk::gio::SimpleAction::new("properties", None);
     let torrent_id_for_props = torrent_info.id;
     let widget_clone_props = widget.clone();
@@ -554,7 +553,7 @@ pub fn show_torrent_context_menu(
             .and_downcast::<libadwaita::ApplicationWindow>()
         {
             if let Some(torrent_info) = super::types::get_cached_torrent_info(torrent_id_for_props) {
-                open_torrent_properties(&window, torrent_info.id);
+                crate::ui::sidebar_layout::open_properties(&window, torrent_info.id);
             }
         }
     });

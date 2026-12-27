@@ -57,6 +57,12 @@ pub fn create_header_bar(
     // Centralni naslov prazan — NavigationPage ima title samo da GTK ne upozorava
     header_bar.set_show_title(false);
 
+    // Izgled bočne trake (Classic ↔ Tabs)
+    // 12 + 6 (padding zaglavlja): leva ivica u ravni sa kornjačom u statusnoj traci
+    let layout_button = crate::ui::sidebar_layout::switch_button();
+    layout_button.set_margin_start(12);
+    header_bar.pack_start(&layout_button);
+
     // pack_end: Sort najdesnije, pa Filter, pa Search
     header_bar.pack_end(&sort_menu_button(config));
     header_bar.pack_end(&filter_menu_button());
@@ -176,6 +182,7 @@ pub fn create_collapsed_header_bar(
     });
 
     header_bar.pack_start(&piece_map_btn);
+    header_bar.pack_start(&crate::ui::sidebar_layout::switch_button());
 
     // Hamburger menu button
     let menu_button = create_main_menu_button();

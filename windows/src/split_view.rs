@@ -1,19 +1,17 @@
 //! Sklapanje bočne trake u uskom prozoru — isto kao AdwOverlaySplitView na Linuxu:
-//! ispod COLLAPSE_WIDTH traka nestaje i lista dobija ceo prozor, a dugme u title bar-u je
+//! ispod `SidebarLayout::collapse_width` traka nestaje i lista dobija ceo prozor, a dugme u title bar-u je
 //! prikaže preko liste. Zatvara se klikom van nje, Esc-om ili istim dugmetom.
 //!
 //! Prelaz pri promeni širine prozora je trenutan (kao na Linuxu); animira se samo
 //! prikazivanje i skrivanje preko liste.
 
 use crate::fluent::{Fluent, s};
+use crate::layout::SidebarLayout;
 use crate::{AppView, HEADER_HEIGHT};
 use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::time::{Duration, Instant};
-
-/// Linux: breakpoint `max-width: 932sp`
-const COLLAPSE_WIDTH: f32 = 932.;
 
 /// Opruga iz AdwOverlaySplitView: `adw_spring_params_new (1, 0.5, 500)` — kritično
 /// prigušena, ω = √(500 / 0.5) — i vreme za koje priđe cilju na 0.001 (njen epsilon).
@@ -79,7 +77,19 @@ impl AppView {
     /// Uskladi sa širinom prozora (iz render-a) i traži sledeći frame dok animacija traje
     pub fn sync_split_view(&mut self, window: &mut Window) {
         let width = f32::from(window.viewport_size().width);
-        self.split_view.set_collapsed(width <= COLLAPSE_WIDTH);
+        match &self.fitting {
+            // Prozor se upravo širi: traka ostaje kakva jeste, da se ne bi sklopila pa otvorila
+            Some(fitting) if fitting.waits(width) => window.request_animation_frame(),
+            fitting => {
+                let switched = fitting.is_some();
+                self.fitting = None;
+                self.split_view.set_collapsed(width <= self.layout.collapse_width());
+                // Prozor nije mogao da se proširi: bez ovoga se nov izgled ne bi video
+                if switched {
+                    self.split_view.set_shown(true);
+                }
+            }
+        }
         if self.split_view.is_animating() {
             window.request_animation_frame();
         }
@@ -156,7 +166,8 @@ impl AppView {
                                     .pl_0()
                                     .h(s(HEADER_HEIGHT))
                                     .bg(f.chrome_solid)
-                                    .border_color(f.stroke),
+                                    .border_color(f.stroke)
+                                    .when(self.layout == SidebarLayout::Tabs, |d| d.border_b_0()),
                             )
                             .child(div().absolute().inset_0().child(self.render_sidebar_header("overlay-menu", f, window, cx))),
                     )

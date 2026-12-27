@@ -13,7 +13,7 @@ use crate::widgets::{Tip as _, dialog_tabs, group, menu_item, row, row_title, to
 use crate::AppView;
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
-    button::Button,
+    button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState},
     notification::Notification,
     scroll::ScrollableElement as _,
@@ -26,6 +26,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 use torrenter_core::config::{self, AppConfig};
 use torrenter_core::format_size;
+use torrenter_core::layout::SidebarLayout;
 use torrenter_core::transmission::SessionSettings;
 
 const PAGES: [(char, &str); 3] =
@@ -248,6 +249,10 @@ impl PreferencesView {
         .detach();
     }
 
+    fn check_port_soon(&self, cx: &mut App) {
+        let _ = self.app.update(cx, |app, cx| app.check_port_soon(cx));
+    }
+
     fn refresh_app(&self, cx: &mut App) {
         let _ = self.app.update(cx, |app, _| app.refresh());
     }
@@ -319,6 +324,7 @@ impl PreferencesView {
                 self.with_daemon(|s| s.peer_port = value as u16);
                 // Samo port — Random Port ostaje kakav jeste
                 self.session_set("Peer port", serde_json::json!({ "peer-port": value }), window, cx);
+                self.check_port_soon(cx);
             }
             Field::PeersTorrent => {
                 self.with_daemon(|s| s.peer_limit_per_torrent = value);
@@ -422,6 +428,13 @@ impl Render for PreferencesView {
                 let _ = this.update(cx, |this, cx| {
                     if this.page != ix {
                         this.page = ix;
+                        // Port se proverava tek kad se strana prikaže (pita spoljni server)
+                        if ix == 2 {
+                            let app = this.app.clone();
+                            cx.defer(move |cx| {
+                                let _ = app.update(cx, |app, cx| app.check_port_if_old(cx));
+                            });
+                        }
                         this.page_scroll.set_offset(point(px(0.), px(0.)));
                     }
                     cx.notify();
@@ -465,17 +478,23 @@ impl PreferencesView {
             false,
         );
 
+        let classic = SidebarLayout::from_config(&self.cfg.sidebar_layout) == SidebarLayout::Classic;
         let interaction = group(
             f,
             "Interaction",
             Some("How the torrent list responds to clicks"),
             None,
+            // Izgled Tabs nema Properties dijalog — tabovi prate izbor u listi
             vec![self.switch_row(
                 "single-click",
                 "Open properties with single click",
-                Some("Off: double click opens properties (default)"),
+                Some(if classic {
+                    "Off: double click opens properties (default)"
+                } else {
+                    "Only for the Classic sidebar — Tabs always shows the selected torrent"
+                }),
                 self.cfg.single_click_open,
-                true,
+                classic,
                 f,
                 cx,
                 |this, on, _, cx| {
@@ -741,6 +760,7 @@ impl PreferencesView {
             "Port used for incoming peer connections",
             vec![
                 self.entry_row(Field::Port, "Port", None, loaded, s(140.), f, window, cx),
+                self.port_status_row(f, cx),
                 self.switch_row(
                     "random-port",
                     "Random Port",
@@ -752,6 +772,7 @@ impl PreferencesView {
                     |this, on, window, cx| {
                         this.with_daemon(|s| s.peer_port_random = on);
                         this.session_set("Random port", serde_json::json!({ "peer-port-random-on-start": on }), window, cx);
+                        this.check_port_soon(cx);
                     },
                 ),
                 self.switch_row(
@@ -765,6 +786,7 @@ impl PreferencesView {
                     |this, on, window, cx| {
                         this.with_daemon(|s| s.port_forwarding_enabled = on);
                         this.session_set("Port forwarding", serde_json::json!({ "port-forwarding-enabled": on }), window, cx);
+                        this.check_port_soon(cx);
                     },
                 ),
             ],
@@ -779,6 +801,26 @@ impl PreferencesView {
             ],
         );
         vec![encryption, port, peers]
+    }
+}
+
+impl PreferencesView {
+    /// Da li je port dostupan spolja (i u Properties: Classic › Health, Tabs › Peers)
+    fn port_status_row(&self, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
+        let (text, checking) = self.app.read_with(cx, |app, _| (app.port.text(), app.port.checking)).unwrap_or_default();
+        row()
+            .child(row_title(f, "Port Status", Some(&text)))
+            .child(
+                Button::new("check-port")
+                    .ghost()
+                    .tooltip("Check again")
+                    .disabled(checking)
+                    .child(glyph(icon::REFRESH).text_color(f.text1))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let _ = this.app.update(cx, |app, cx| app.check_port(cx));
+                    })),
+            )
+            .into_any_element()
     }
 }
 

@@ -15,8 +15,10 @@ mod clipboard;
 #[allow(dead_code)]
 mod fluent;
 mod icons;
+mod layout;
 mod list;
 mod piece_map;
+mod port;
 mod preferences;
 mod properties;
 mod remove;
@@ -25,6 +27,7 @@ mod shell;
 mod shortcuts;
 mod single_instance;
 mod tray;
+mod turtle;
 mod sidebar;
 mod split_view;
 #[allow(dead_code)]
@@ -49,14 +52,14 @@ use widgets::{Tip as _, menu_item};
 
 actions!(
     torrenter,
-    [AddFile, AddMagnet, Reconnect, Preferences, TogglePieceMap, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData, OpenProperties, HideSidebar]
+    [AddFile, AddMagnet, Reconnect, Preferences, TogglePieceMap, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData, OpenProperties, HideSidebar, NextPanelTab, PrevPanelTab]
 );
 
 /// Adwaita HeaderBar
 pub const HEADER_HEIGHT: f32 = 47.;
 /// Koliko je desna strana title bar-a šira od leve kad je bočna traka sklopljena
-/// (dugmad prozora 3 × 34, jedno dugme više, razmaci)
-const COLLAPSED_TITLE_OFFSET: f32 = 160.;
+/// (dugmad prozora 3 × 34, jedno dugme više, razmaci, minus dugme izgleda levo)
+const COLLAPSED_TITLE_OFFSET: f32 = 74.;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 const LIST_CONTEXT: &str = "TorrentList";
 /// Bočna traka je prikazana preko liste
@@ -105,6 +108,19 @@ pub struct AppView {
     pub single_click_open: bool,
     /// Brzine cele sesije (↓, ↑) za grafikon u bočnoj traci, najstarija prva
     pub speed_hist: crate::sidebar::SpeedHistory,
+    /// Isto za svaki torrent (grafikon u tabovima Info i Limits)
+    pub torrent_hist: HashMap<i32, crate::sidebar::SpeedHistory>,
+    /// Izgled bočne trake; menja ga dugme u title bar-u (layout.rs)
+    pub layout: layout::SidebarLayout,
+    /// Prebacivanje izgleda čeka novu širinu prozora
+    fitting: Option<layout::Fitting>,
+    /// Izgled Tabs: Properties izabranog torrenta (`None` = nijedan nije izabran)
+    pub panel: Option<Entity<properties::PropertiesView>>,
+    pub panel_tab: usize,
+    /// Port dostupan spolja (tab Peers, Preferences › Network)
+    pub port: port::Port,
+    /// Otvoren popover kornjače
+    turtle: Option<Entity<turtle::TurtleView>>,
     /// Bočna traka u uskom prozoru (sklopljena, prikazuje se preko liste)
     split_view: split_view::SplitView,
     /// Sklopljene sekcije liste (`section_rank`), čuvaju se u config-u
@@ -185,6 +201,13 @@ impl AppView {
             app_start,
             single_click_open: cfg.single_click_open,
             speed_hist: Default::default(),
+            torrent_hist: HashMap::new(),
+            layout: layout::SidebarLayout::from_config(&cfg.sidebar_layout),
+            fitting: None,
+            panel: None,
+            panel_tab: 0,
+            port: Default::default(),
+            turtle: None,
             split_view: Default::default(),
             collapsed: cfg.collapsed_sections.iter().copied().collect(),
             menu_open: false,
@@ -270,7 +293,11 @@ impl AppView {
                 .await
                 .unwrap_or_else(|| Err("The request was cancelled".into()));
 
-                let Ok(pending_check) = this.update(cx, |this, cx| this.apply_snapshot(result, cx)) else {
+                let Ok(pending_check) = this.update_in(cx, |this, window, cx| {
+                    let pending = this.apply_snapshot(result, cx);
+                    this.sync_panel(window, cx);
+                    pending
+                }) else {
                     break;
                 };
                 // Pending red: pokreni prvi kad padne broj aktivnih (RPC, isto kao Linux)
@@ -345,6 +372,10 @@ impl AppView {
                 self.stats = snap.stats;
                 let (down, up) = self.session_speeds();
                 self.speed_hist.push(down, up);
+                self.torrent_hist.retain(|id, _| self.torrents.iter().any(|t| t.id == *id));
+                for t in &self.torrents {
+                    self.torrent_hist.entry(t.id).or_default().push(t.rate_download, t.rate_upload);
+                }
                 if snap.alt_speed.is_some() {
                     self.alt = snap.alt_speed;
                 }
@@ -620,22 +651,6 @@ impl AppView {
         }
     }
 
-    pub fn set_alt_speed(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(alt) = &mut self.alt {
-            alt.enabled = on;
-        }
-        cx.notify();
-        self.run_action(
-            "Alternative speed limits",
-            rpc::call(move |mut c| async move {
-                let r = c.session_set(serde_json::json!({ "alt-speed-enabled": on })).await;
-                (c, r)
-            }),
-            window,
-            cx,
-        );
-    }
-
     /// Magnet link ili putanja do .torrent fajla sa komandne linije
     fn open_argument(&mut self, arg: String, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
@@ -657,9 +672,18 @@ impl AppView {
         add::open(cx.entity().downgrade(), initial, window, cx);
     }
 
-    /// Properties izabranog / datog torrenta (dupli klik, Enter, meni, ikonica limita)
+    /// Properties izabranog / datog torrenta (dupli klik, Enter, meni, ikonica limita): dijalog,
+    /// a u izgledu Tabs su već u bočnoj traci — izaberi torrent i prikaži traku ako je sklopljena
     pub fn open_properties(&mut self, id: i32, tab: properties::Tab, window: &mut Window, cx: &mut Context<Self>) {
         if window.has_active_dialog(cx) {
+            return;
+        }
+        if self.layout == layout::SidebarLayout::Tabs {
+            self.select(id, cx);
+            if tab == properties::Tab::Limits {
+                self.set_panel_tab(properties::panel::TAB_LIMITS, cx);
+            }
+            self.reveal_sidebar(window, cx);
             return;
         }
         let Some(t) = self.torrents.iter().find(|t| t.id == id).cloned() else { return };
@@ -763,12 +787,6 @@ impl AppView {
         }
     }
 
-    /// Kao Linux: bočna traka najmanje 320 px
-    fn sidebar_width(window: &Window) -> Pixels {
-        let w = f32::from(window.viewport_size().width);
-        px((w * 0.27).clamp(320., 420.))
-    }
-
     // ── Title bar ───────────────────────────────────────────────────────────
 
     /// Dve header trake u jednom title bar-u: sidebar (+, „Torrenter“, meni) i
@@ -777,7 +795,9 @@ impl AppView {
     fn render_title_bar(&self, f: &Fluent, sidebar_w: Pixels, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let search_active = !self.search.read(cx).value().is_empty();
         let collapsed = self.split_view.is_collapsed();
-        let bar = TitleBar::new().pl_0().bg(f.layer).h(s(HEADER_HEIGHT));
+        // Izgled Tabs: naslov i tabovi su jedna površina, linija bi je prekinula
+        let tabs = !collapsed && self.layout == layout::SidebarLayout::Tabs;
+        let bar = TitleBar::new().pl_0().bg(f.layer).h(s(HEADER_HEIGHT)).when(tabs, |d| d.border_b_0());
         let bar = if collapsed {
             bar.child(
                 div()
@@ -793,7 +813,8 @@ impl AppView {
                         cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx)),
                     ))
                     .child(self.add_button(cx))
-                    .child(self.piece_map_button(f, cx)),
+                    .child(self.piece_map_button(f, cx))
+                    .child(div().ml(s(6.)).child(self.layout_button(f, cx))),
             )
             .child(
                 // Naslov na sredini prozora: desno ima jedno dugme više i dugmad prozora, pa
@@ -827,6 +848,8 @@ impl AppView {
                 .justify_end()
                 .gap(s(4.))
                 .px(s(8.))
+                // Leva ivica u ravni sa kornjačom u statusnoj traci
+                .when(!collapsed, |d| d.pl(s(24.)).child(self.layout_button(f, cx)).child(div().flex_1()))
                 .child(title_bar_button(
                     "search",
                     glyph(icon::SEARCH).when(self.search_open || search_active, |g| g.text_color(f.accent)),
@@ -848,6 +871,7 @@ impl AppView {
             .flex()
             .items_center()
             .justify_center()
+            .when(self.layout == layout::SidebarLayout::Tabs, |d| d.child(widgets::sidebar_title_shade(f)))
             .child(app_title(f))
             .child(
                 div()
@@ -922,7 +946,7 @@ impl AppView {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
-        let sidebar_w = Self::sidebar_width(window);
+        let sidebar_w = self.sidebar_width(window);
         self.sync_reveals();
         self.sync_split_view(window);
         let collapsed = self.split_view.is_collapsed();
@@ -946,6 +970,8 @@ impl Render for AppView {
                     .on_action(cx.listener(|this, _: &HideSidebar, window, cx| this.show_sidebar(false, window, cx)))
             })
             .on_action(cx.listener(|this, _: &ToggleSearch, window, cx| this.toggle_search(window, cx)))
+            .on_action(cx.listener(|this, _: &NextPanelTab, window, cx| this.step_panel_tab(true, window, cx)))
+            .on_action(cx.listener(|this, _: &PrevPanelTab, window, cx| this.step_panel_tab(false, window, cx)))
             .relative()
             .bg(f.layer)
             .font_family(fluent::ui_font())
@@ -1131,6 +1157,9 @@ fn main() {
             KeyBinding::new("ctrl-?", ShowShortcuts, None),
             KeyBinding::new("ctrl-q", Quit, None),
             KeyBinding::new("ctrl-f", ToggleSearch, None),
+            // U dijalogu Properties važe njegove (properties::bind_keys)
+            KeyBinding::new("ctrl-pagedown", NextPanelTab, None),
+            KeyBinding::new("ctrl-pageup", PrevPanelTab, None),
             KeyBinding::new("escape", HideSidebar, Some(SIDEBAR_CONTEXT)),
             KeyBinding::new("up", SelectPrev, Some(LIST_CONTEXT)),
             KeyBinding::new("down", SelectNext, Some(LIST_CONTEXT)),

@@ -134,11 +134,12 @@ pub fn create_torrent_list(
     list_view.add_css_class("background");
     list_view.add_css_class("torrent-list");
 
-    // Dupli klik (i Enter dok je fokus u listi) → Properties
+    // Dupli klik (i Enter dok je fokus u listi) → Properties (dijalog; u izgledu Tabs su već
+    // u sidebar-u, pa samo prikaže sidebar ako je sklopljen)
     list_view.connect_activate(|list_view, position| {
         let Some(id) = torrent_id_at(list_view, position) else { return };
         if let Some(window) = list_view.root().and_downcast::<libadwaita::ApplicationWindow>() {
-            crate::ui::dialogs::torrent_properties::open_torrent_properties(&window, id);
+            crate::ui::sidebar_layout::open_properties(&window, id);
         }
     });
 

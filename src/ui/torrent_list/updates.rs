@@ -338,6 +338,11 @@ pub async fn update_torrent_list(
             );
 
             render_torrent_list(&torrents);
+
+            // Istorija za grafikon izabranog torrenta teče i u izgledu Classic
+            crate::ui::properties_panel::widgets::speed_chart::record_torrent_speeds(&torrents);
+            // Posle liste: ona bira torrent na startu i kad izabrani nestane (autoselect)
+            crate::ui::sidebar_layout::refresh_panel();
         }
         Ok(Err(e)) => {
             // Check if error is connection refused - daemon is stopped
@@ -397,13 +402,15 @@ fn update_sidebar(
 ) {
     let widgets = sidebar_widgets.borrow();
 
-    // === SESSION SPEED ===
-    widgets
-        .session_download_speed
-        .set_subtitle(&format!("↓ {}", format_speed(total_download_speed)));
-    widgets
-        .session_upload_speed
-        .set_subtitle(&format!("↑ {}", format_speed(total_upload_speed)));
+    // === SESSION SPEED (oba izgleda) ===
+    let (down, up) = (
+        format!("↓ {}", format_speed(total_download_speed)),
+        format!("↑ {}", format_speed(total_upload_speed)),
+    );
+    widgets.session_download_speed.set_subtitle(&down);
+    widgets.session_upload_speed.set_subtitle(&up);
+    widgets.tabs.session_download_speed.set_subtitle(&down);
+    widgets.tabs.session_upload_speed.set_subtitle(&up);
     widgets.speed_chart.push(total_download_speed, total_upload_speed);
 
     // === SESSION TOTALS ===
@@ -442,6 +449,13 @@ fn update_sidebar(
         drop(baseline);
         result
     };
+
+    // Dno izgleda Tabs: ova sesija i svi torrenti u listi (od dodavanja)
+    widgets.tabs.session.set(session_downloaded, session_uploaded);
+    widgets.tabs.total.set(
+        torrents.iter().map(|t| t.downloaded_ever).sum(),
+        torrents.iter().map(|t| t.uploaded_ever).sum(),
+    );
 
     // Count active torrents
     let active_count = if let Some(stats) = session_stats {

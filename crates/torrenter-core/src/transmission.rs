@@ -480,13 +480,11 @@ impl TransmissionClient {
             .make_request("port-test", serde_json::Value::Null)
             .await?;
 
-        if let Some(args) = response.arguments {
-            Ok(args.get("port-is-open")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false))
-        } else {
-            Err(anyhow::anyhow!("No arguments in port-test response"))
-        }
+        // Bez `port-is-open` test nije uspeo (nema interneta) — to nije isto što i zatvoren port
+        response
+            .arguments
+            .and_then(|args| args.get("port-is-open").and_then(|v| v.as_bool()))
+            .ok_or_else(|| anyhow::anyhow!("port-test: {}", response.result))
     }
 
     /// Proizvoljan RPC (npr. "torrent-stop" bez "ids" = svi torrenti)

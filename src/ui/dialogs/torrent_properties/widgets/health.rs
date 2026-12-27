@@ -152,36 +152,33 @@ fn load_session_config_async(
     enc_row: libadwaita::ActionRow,
 ) {
     use std::time::Duration;
+    use torrenter_core::port::PortStatus;
 
     let url = transmission_url.to_string();
 
     // Na TOKIO_RUNTIME (bez OS threada, sopstvenog runtime-a i 50 ms polling-a).
     // port-test pita spoljni server — može da potraje, zato poseban timeout.
     gtk::glib::spawn_future_local(async move {
-        let result: anyhow::Result<(crate::transmission::SessionSettings, bool)> =
+        let result: anyhow::Result<(crate::transmission::SessionSettings, PortStatus)> =
             crate::run_on_tokio(async move {
                 let mut client = get_transmission_client(&url)?;
                 let settings = tokio::time::timeout(Duration::from_secs(5), client.get_session_settings())
                     .await
                     .map_err(|_| anyhow::anyhow!("Transmission did not respond within 5 s"))??;
-                let port_open = tokio::time::timeout(Duration::from_secs(15), client.port_test())
-                    .await
-                    .ok()
-                    .and_then(|r| r.ok())
-                    .unwrap_or(false);
+                let port = PortStatus::test(&mut client, &settings).await;
                 if let Some(sid) = &client.session_id {
                     update_client_session_id(&url, sid.clone());
                 }
-                Ok((settings, port_open))
+                Ok((settings, port))
             })
             .await
             .unwrap_or_else(|| Err(anyhow::anyhow!("Tokio task failed")));
 
         match result {
-            Ok((s, port_open)) => {
+            Ok((s, port)) => {
                 dht_row.set_subtitle(if s.dht_enabled { "Enabled ✅" } else { "Disabled ❌" });
                 pex_row.set_subtitle(if s.pex_enabled { "Enabled ✅" } else { "Disabled ❌" });
-                port_row.set_subtitle(&format!("{}  {}", s.peer_port, if port_open { "✅ open" } else { "❌ closed" }));
+                port_row.set_subtitle(&format!("{} {}", port.port, port.state()));
                 enc_row.set_subtitle(match s.encryption.as_str() {
                     "required"  => "Required 🔒",
                     "preferred" => "Preferred",
