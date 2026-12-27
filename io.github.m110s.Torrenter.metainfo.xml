@@ -12,7 +12,8 @@
     </p>
     <ul>
       <li>Torrent list grouped into Downloading, Pending and Seeding, with search, filters and sorting</li>
-      <li>Sidebar with session and torrent statistics, and a piece map of the selected torrent</li>
+      <li>Two sidebar layouts: a summary with properties in a dialog, or the properties always in sidebar tabs</li>
+      <li>Piece map of the selected torrent</li>
       <li>Properties: information, peers, trackers, files with selection and priorities, speed limits and torrent health</li>
       <li>Per-torrent speed limits and alternative speed limits (turtle mode)</li>
       <li>Magnet links from the clipboard, .torrent files and magnet links opened from other apps</li>
@@ -23,6 +24,10 @@
     <screenshot type="default">
       <image>https://raw.githubusercontent.com/m110s/Torrenter/master/data/screenshots/main.png</image>
       <caption>Torrents downloading, waiting and seeding</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/m110s/Torrenter/master/data/screenshots/tabs.png</image>
+      <caption>Tabs layout: properties of the selected torrent in the sidebar</caption>
     </screenshot>
     <screenshot>
       <image>https://raw.githubusercontent.com/m110s/Torrenter/master/data/screenshots/piece-map.png</image>
@@ -54,6 +59,15 @@
     <content_attribute id="social-info">mild</content_attribute>
   </content_rating>
   <releases>
+    <release version="1.2.0" date="2026-12-27">
+      <description>
+        <ul>
+          <li>New sidebar layout: properties of the selected torrent always in tabs (Info, Peers, Files, Limits) next to the list; a button in the header switches between Classic and Tabs</li>
+          <li>Turtle mode: the arrow next to the turtle, or a right click on it, sets its speed limits</li>
+          <li>Whether the port is reachable from the internet, in the Peers tab of the new layout and in Preferences</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.5" date="2026-12-27">
       <description>
         <ul>

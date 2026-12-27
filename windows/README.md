@@ -65,6 +65,9 @@ For testing: `TT_THEME=dark|light` overrides the theme.
 - [x] Keyboard: ↑ / ↓, Enter, Delete, Shift+Delete, Ctrl+O, Ctrl+U, Ctrl+M, Ctrl+,, Ctrl+?, Ctrl+Q
 - [x] Status bar: alternative speed limits (turtle), speeds, connection
 - [x] Add Torrent (link, magnet, `.torrent` file — Browse or drag and drop), Remove Torrent, Keyboard Shortcuts, About
+- [x] Two sidebar layouts switched from the title bar: Classic, and Tabs with the properties of the
+      selected torrent in the sidebar
+- [x] Turtle mode: the arrow next to the turtle or a right click sets its limits
 - [x] Properties (Info, Peers, Trackers, Files with folders, Limits, Health): double click, Enter,
       right-click menu, or the speed limit icon (opens Limits); Ctrl+PageUp / PageDown
 - [x] Own daemon (start, Reconnect, close on exit); installer with the daemon (GitHub Actions)

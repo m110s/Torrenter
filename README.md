@@ -17,13 +17,15 @@ and shows your torrents grouped by what they are doing: downloading, waiting and
   with search, filters and sorting; progress, speeds, peers and ETA at a glance; a small label marks
   errors, verifying, fetching metadata and stalled torrents.
 - **Choose files before downloading** — a new .torrent file waits while you pick its files in a folder tree (magnet links start right away).
-- **Sidebar** with session speeds (and a chart of the last minute) and totals, and the selected torrent's transfer, limits and timeline.
-  In a narrow window it slides over the list from a button in the header.
+- **Two sidebar layouts**, switched live with a button in the header: **Classic** — session speeds and totals and a summary
+  of the selected torrent, with its properties in a dialog; **Tabs** — the properties of the selected torrent always at hand
+  in the sidebar (Info, Peers with trackers, Files, Limits), next to the list, with the session below them.
+  In a narrow window the sidebar slides over the list from a button in the header.
 - **Piece map** of the selected torrent.
 - **Properties** — information, peers (with countries), trackers, files (select, skip, priorities),
   speed limits and torrent health.
 - **Speed limits** — global, per torrent (marked in the list with a gauge icon) and alternative
-  limits (*turtle mode*) switched on from the status bar.
+  limits (*turtle mode*) switched on and set from the status bar.
 - **Pending queue** — torrents that start by themselves when a download slot is free.
 - **Magnet links** from the clipboard, `.torrent` files and magnet links opened from other apps.
 - **Tray icon** (optional) — closing the window keeps the torrents running; needs a system tray
@@ -40,6 +42,10 @@ and shows your torrents grouped by what they are doing: downloading, waiting and
   <tr>
     <td width="50%"><img src="data/screenshots/preferences.png" alt="Preferences"><br><sub><b>Preferences</b> — speed limits and the alternative (turtle) limits.</sub></td>
     <td width="50%"><img src="data/screenshots/main-dark.png" alt="Dark style"><br><sub><b>Dark style</b>.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="data/screenshots/tabs.png" alt="Tabs layout"><br><sub><b>Tabs layout</b> — properties of the selected torrent in the sidebar.</sub></td>
+    <td></td>
   </tr>
 </table>
 
