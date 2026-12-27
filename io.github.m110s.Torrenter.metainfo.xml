@@ -59,6 +59,13 @@
     <content_attribute id="social-info">mild</content_attribute>
   </content_rating>
   <releases>
+    <release version="1.2.1" date="2026-12-27">
+      <description>
+        <ul>
+          <li>Windows: in the Tabs layout all four tabs fit the height of the sidebar, Info and Limits no longer need scrolling</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.0" date="2026-12-27">
       <description>
         <ul>
