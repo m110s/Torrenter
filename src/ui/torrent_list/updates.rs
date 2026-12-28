@@ -616,15 +616,14 @@ fn update_selected_torrent_info(widgets: &SidebarWidgets, torrent: &TorrentInfo)
     widgets.torrent_started.set_subtitle(&started_text);
 
     // ETA
-    let eta_text = if torrent.percent_done >= 1.0 || torrent.status == 6 {
-        // Status 6 = seeding, percent_done >= 1.0 = completed
-        "Completed".to_string()
-    } else if let Some(eta) = torrent.eta {
+    let eta_text = if let Some(eta) = torrent.eta {
         format_eta(eta)
     } else {
         "—".to_string()
     };
-    widgets.torrent_eta.set_subtitle(&eta_text);
+    // Status 6 = seeding, percent_done >= 1.0 = completed
+    let finished = torrent.percent_done >= 1.0 || torrent.status == 6;
+    crate::ui::set_eta(&widgets.torrent_eta, finished, &eta_text);
 
     // Active time (cumulative downloading time)
     let active_text = if let Some(seconds) = torrent.seconds_downloading {
@@ -686,7 +685,7 @@ fn clear_torrent_info(widgets: &SidebarWidgets) {
 
     widgets.torrent_added.set_subtitle("—");
     widgets.torrent_started.set_subtitle("—");
-    widgets.torrent_eta.set_subtitle("—");
+    crate::ui::set_eta(&widgets.torrent_eta, false, "—");
     widgets.torrent_active.set_subtitle("—");
 }
 

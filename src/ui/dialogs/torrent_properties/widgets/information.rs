@@ -490,8 +490,6 @@ pub fn create_information_page_with_refs(
             let remaining_bytes = wanted_stats.wanted_total_size - wanted_stats.wanted_downloaded;
             let eta_seconds = remaining_bytes / torrent.rate_download;
             format_eta(eta_seconds)
-        } else if effective_progress >= 1.0 {
-            "Complete".to_string()
         } else {
             "Unknown".to_string()
         }
@@ -499,8 +497,8 @@ pub fn create_information_page_with_refs(
 
     let eta_row = libadwaita::ActionRow::builder()
         .title("ETA")
-        .subtitle(&eta_text)
         .build();
+    crate::ui::set_eta(&eta_row, effective_progress >= 1.0, &eta_text);
 
     let eta_icon = gtk::Image::from_icon_name("alarm-symbolic");
     eta_icon.set_pixel_size(20);

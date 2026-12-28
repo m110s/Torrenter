@@ -185,13 +185,12 @@ pub fn update_info_widgets(widgets: &InfoWidgets, torrent: &TorrentInfo) {
 
     let eta = match torrent.eta {
         Some(eta) => format_eta(eta),
-        None if progress >= 1.0 => "Complete".to_string(),
         None if torrent.rate_download > 0 => format_eta(
             (wanted.wanted_total_size - wanted.wanted_downloaded) / torrent.rate_download,
         ),
         None => "Unknown".to_string(),
     };
-    widgets.eta.set_subtitle(&eta);
+    crate::ui::set_eta(&widgets.eta, progress >= 1.0, &eta);
 
     let unknown = || "Unknown".to_string();
     widgets.added.set_subtitle(

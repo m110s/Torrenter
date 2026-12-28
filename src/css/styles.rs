@@ -386,6 +386,13 @@ window.preferences > headerbar + * {
     color: @success_color;
 }
 
+/* ETA završenog torrenta („Finished“) — bez zatamnjenja podnaslova, da se zelena vidi */
+row.eta-finished .subtitle,
+label.eta-finished {
+    color: @success_color;
+    opacity: 1;
+}
+
 .error {
     color: @error_color;
 }

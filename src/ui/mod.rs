@@ -26,3 +26,19 @@ pub fn inline_row_list(row: &libadwaita::ActionRow) -> gtk::ListBox {
     list.append(row);
     list
 }
+
+/// Tekst za ETA kad je preuzimanje završeno (zeleno — CSS .eta-finished)
+pub const FINISHED: &str = "Finished";
+
+/// Upisuje ETA u red; završeno preuzimanje = zeleno „Finished“ (Transmission tada javlja -1)
+pub fn set_eta(row: &libadwaita::ActionRow, finished: bool, eta: &str) {
+    use gtk::prelude::*;
+    use libadwaita::prelude::*;
+    if finished {
+        row.add_css_class("eta-finished");
+        row.set_subtitle(FINISHED);
+    } else {
+        row.remove_css_class("eta-finished");
+        row.set_subtitle(eta);
+    }
+}

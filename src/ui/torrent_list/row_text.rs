@@ -8,13 +8,11 @@ use crate::utils::format_speed;
 
 use super::wanted_files::*;
 
-// Helper function to get current accent color from GTK theme
-pub fn get_accent_color() -> String {
-
-
-    // Create a temporary widget with accent class to query its color
+/// Trenutna boja iz teme (hex, za Pango markup): klasa "accent", "success"…
+fn theme_color(css_class: &str) -> String {
+    // Create a temporary widget with the class to query its color
     let temp_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    temp_box.add_css_class("accent");
+    temp_box.add_css_class(css_class);
 
     // Get the color directly (GTK 4.10+)
     let color = temp_box.color();
@@ -198,7 +196,7 @@ pub fn subtitle_markup(torrent: &TorrentInfo) -> String {
 
     // Auto-resume indicator - pending queue icon (accent color)
     let auto_resume_indicator = if super::types::has_pending_label(&torrent.labels) {
-        let accent = get_accent_color();
+        let accent = theme_color("accent");
         format!("  •  <span foreground=\"{}\" size=\"large\" weight=\"bold\">⟳</span>", accent)
     } else {
         String::new()
@@ -232,11 +230,17 @@ pub fn subtitle_markup(torrent: &TorrentInfo) -> String {
         }
     } else {
         let status_text = match torrent.status {
-            1 => "Check queued",
-            2 => "Checking",
-            3 => "Download queued",
-            5 => "Seed queued",
-            _ => "Unknown",
+            1 => "Check queued".to_string(),
+            2 => "Checking".to_string(),
+            3 => "Download queued".to_string(),
+            5 => "Seed queued".to_string(),
+            // Seed bez saobraćaja: preuzimanje je gotovo
+            6 => format!(
+                "<span foreground=\"{}\" weight=\"bold\">{}</span>",
+                theme_color("success"),
+                crate::ui::FINISHED
+            ),
+            _ => "Unknown".to_string(),
         };
         format!(
             "{} {}% of {}  •  {}  •  {}{}",

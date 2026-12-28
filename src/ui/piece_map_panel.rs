@@ -282,7 +282,13 @@ pub fn update_piece_map_panel(widgets: &PieceMapWidgets, torrent: Option<&Torren
         .downloaded_label
         .set_text(&crate::utils::format_size(t.downloaded_ever));
 
-    widgets.eta_label.set_text(&format_eta(t.eta, t.percent_done));
+    if t.percent_done >= 1.0 {
+        widgets.eta_label.set_text(crate::ui::FINISHED);
+        widgets.eta_label.add_css_class("eta-finished");
+    } else {
+        widgets.eta_label.set_text(&format_eta(t.eta));
+        widgets.eta_label.remove_css_class("eta-finished");
+    }
 
     // Preserve pieces/pieceCount/pieceSize from previous fetch — bulk cache never contains these
     let mut t_with_pieces = t.clone();
@@ -459,10 +465,7 @@ fn status_str(status: i32) -> &'static str {
     }
 }
 
-fn format_eta(eta: Option<i64>, percent_done: f64) -> String {
-    if percent_done >= 1.0 {
-        return "Done".to_string();
-    }
+fn format_eta(eta: Option<i64>) -> String {
     match eta {
         Some(secs) if secs > 0 => {
             if secs < 60 {

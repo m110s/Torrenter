@@ -376,13 +376,11 @@ pub fn update_info_widgets(widgets: &InfoWidgets, torrent: &crate::transmission:
             let remaining_bytes = wanted_stats.wanted_total_size - wanted_stats.wanted_downloaded;
             let eta_seconds = remaining_bytes / torrent.rate_download;
             format_eta(eta_seconds)
-        } else if effective_progress >= 1.0 {
-            "Complete".to_string()
         } else {
             "Unknown".to_string()
         }
     };
-    widgets.eta_label.set_subtitle(&eta_text);
+    crate::ui::set_eta(&widgets.eta_label, effective_progress >= 1.0, &eta_text);
 
     // Added
     let added_text = if let Some(added_date) = torrent.added_date {
