@@ -693,6 +693,9 @@ fn subtitle(t: &TorrentInfo, f: &Fluent) -> Div {
     } else if active_ul {
         d = d.child(dot()).child(format!("↑ {}", speed(t.rate_upload)));
         d = peers(d);
+    } else if t.status == 6 {
+        // Seed bez saobraćaja: preuzimanje je gotovo
+        d = d.child(dot()).child(div().text_color(f.success).font_weight(FontWeight::BOLD).child(FINISHED));
     } else {
         let status = match t.status {
             0 if pending => "Waiting to resume",
@@ -702,7 +705,6 @@ fn subtitle(t: &TorrentInfo, f: &Fluent) -> Div {
             3 => "Download queued",
             4 => "Downloading",
             5 => "Seed queued",
-            6 => "Seeding",
             _ => "Unknown",
         };
         d = d.child(dot()).child(status);

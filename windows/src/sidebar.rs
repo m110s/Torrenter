@@ -7,7 +7,7 @@ use crate::density::{Density, LINE_HEIGHT, TITLE};
 use crate::fluent::{Fluent, glyph, glyph_sized, icon, s};
 use crate::layout::SidebarLayout;
 use crate::properties::panel::TABS;
-use crate::widgets::{Tip as _, card, cell, pair_row, pair_row_sized, pairs, sidebar_tabs};
+use crate::widgets::{Tip as _, card, cell, eta_cell, pair_row, pair_row_sized, pairs, sidebar_tabs};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use torrenter_core::transmission::TorrentInfo;
@@ -246,9 +246,8 @@ impl AppView {
         } else {
             t.start_date.filter(|d| *d > 0).map(|d| format_time_ago(d.max(self.app_start))).unwrap_or_else(|| "—".into())
         };
-        let eta = if t.status == 6 || get_effective_progress(t) >= 1.0 {
-            "Completed".to_string()
-        } else if t.status == 4 {
+        let finished = t.status == 6 || get_effective_progress(t) >= 1.0;
+        let eta = if t.status == 4 {
             get_eta_info_with_wanted_support(t)
         } else {
             "—".to_string()
@@ -299,7 +298,7 @@ impl AppView {
                 f,
                 vec![
                     [cell(icon::CALENDAR, "Added", added), cell(icon::PLAY, "Started", started)],
-                    [cell(icon::CLOCK, "ETA", eta), cell(icon::SYNC, "Active", active)],
+                    [eta_cell(finished, eta), cell(icon::SYNC, "Active", active)],
                 ],
             ))
     }

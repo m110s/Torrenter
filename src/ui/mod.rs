@@ -28,7 +28,7 @@ pub fn inline_row_list(row: &libadwaita::ActionRow) -> gtk::ListBox {
 }
 
 /// Tekst za ETA kad je preuzimanje završeno (zeleno — CSS .eta-finished)
-pub const FINISHED: &str = "Finished";
+pub use torrenter_core::wanted::FINISHED;
 
 /// Upisuje ETA u red; završeno preuzimanje = zeleno „Finished“ (Transmission tada javlja -1)
 pub fn set_eta(row: &libadwaita::ActionRow, finished: bool, eta: &str) {

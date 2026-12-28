@@ -15,7 +15,7 @@ use crate::density::Density;
 use crate::fluent::{Fluent, fluent, glyph, icon, s};
 use crate::icons::{self, Svg};
 use crate::rpc;
-use crate::widgets::{Tip as _, card, cell, dialog_tabs, group, pairs, row, row_title};
+use crate::widgets::{Cell, Tip as _, card, cell, dialog_tabs, eta_cell, group, pairs, row, row_title};
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
@@ -580,17 +580,17 @@ impl PropertiesView {
         }
     }
 
-    fn eta_text(&self) -> String {
+    fn eta(&self) -> Cell {
         let t = &self.torrent;
-        match t.eta {
+        let eta = match t.eta {
             Some(eta) if eta >= 0 => format_eta(eta),
-            _ if get_effective_progress(t) >= 1.0 => "Complete".to_string(),
             _ if t.rate_download > 0 => {
                 let stats = calculate_wanted_files_stats(t);
                 format_eta((stats.wanted_total_size - stats.wanted_downloaded).max(0) / t.rate_download)
             }
             _ => "Unknown".to_string(),
-        }
+        };
+        eta_cell(get_effective_progress(t) >= 1.0, eta)
     }
 
     fn info_page(&self, f: &Fluent) -> Vec<AnyElement> {
@@ -680,7 +680,7 @@ impl PropertiesView {
                     vec![
                         [cell(icon::CALENDAR, "Added", added), cell(icon::PLAY, "Started", started)],
                         [
-                            cell(icon::CLOCK, "ETA", self.eta_text()),
+                            self.eta(),
                             cell(icon::SYNC, "Active Time", t.seconds_downloading.map(format_duration).unwrap_or_else(|| "Unknown".into())),
                         ],
                     ],

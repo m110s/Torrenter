@@ -348,7 +348,7 @@ impl PropertiesView {
                     ))
                     .child(pair_row_sized(
                         f,
-                        [cell(icon::HARD_DRIVE, "Size", size(stats.wanted_total_size, t.total_size)), cell(icon::CLOCK, "ETA", self.eta_text())],
+                        [cell(icon::HARD_DRIVE, "Size", size(stats.wanted_total_size, t.total_size)), self.eta()],
                         d.row(),
                     )),
             ),

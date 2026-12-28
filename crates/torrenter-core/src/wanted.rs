@@ -77,6 +77,9 @@ pub fn get_effective_progress(torrent: &TorrentInfo) -> f64 {
     }
 }
 
+/// ETA of a completed download (shown in green); Transmission reports -1 for it
+pub const FINISHED: &str = "Finished";
+
 // ETA HELPER: ETA sa wanted files support
 pub fn get_eta_info_with_wanted_support(torrent: &TorrentInfo) -> String {
     let wanted_stats = calculate_wanted_files_stats(torrent);

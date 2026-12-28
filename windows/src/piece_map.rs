@@ -15,6 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::time::Duration;
 use torrenter_core::transmission::TorrentInfo;
+use torrenter_core::wanted::FINISHED;
 use torrenter_core::{details, format_size, format_speed, truncate_chars};
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(3);
@@ -324,12 +325,13 @@ fn transfer(t: &TorrentInfo, pieces: Option<&Pieces>, f: &Fluent) -> Div {
         (peers.len(), seeders)
     });
     let piece_info = pieces.filter(|p| p.count > 0).map_or("—".to_string(), |p| format!("{} × {}", p.count, format_size(p.size)));
+    let finished = t.percent_done >= 1.0;
     let left = [
         ("↓ Download", format_speed(t.rate_download)),
         ("Status", details::status_text(t.status).to_string()),
         ("Peers", peers.to_string()),
         ("Size", format_size(t.total_size)),
-        ("ETA", eta(t.eta, t.percent_done)),
+        ("ETA", if finished { FINISHED.to_string() } else { eta(t.eta) }),
     ];
     let right = [
         ("↑ Upload", format_speed(t.rate_upload)),
@@ -340,20 +342,18 @@ fn transfer(t: &TorrentInfo, pieces: Option<&Pieces>, f: &Fluent) -> Div {
     ];
     let column = |rows: [(&str, String); 5]| {
         div().flex_1().flex().flex_col().gap(s(6.)).children(rows.into_iter().map(|(key, value)| {
+            let green = finished && key == "ETA";
             div()
                 .flex()
                 .gap(s(12.))
                 .child(div().w(s(92.)).flex_none().text_color(f.text2).child(key.to_string()))
-                .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(value))
+                .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().when(green, |d| d.text_color(f.success)).child(value))
         }))
     };
     div().flex().child(column(left)).child(column(right))
 }
 
-fn eta(eta: Option<i64>, percent_done: f64) -> String {
-    if percent_done >= 1.0 {
-        return "Done".to_string();
-    }
+fn eta(eta: Option<i64>) -> String {
     match eta {
         Some(secs) if secs > 0 => torrenter_core::format_duration(secs),
         _ => "—".to_string(),

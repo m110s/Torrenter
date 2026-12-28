@@ -553,10 +553,18 @@ pub struct Cell {
     pub title: &'static str,
     pub value: String,
     pub tooltip: Option<String>,
+    /// Vrednost zelenim slovima
+    pub success: bool,
 }
 
 pub fn cell(icon: char, title: &'static str, value: impl Into<String>) -> Cell {
-    Cell { icon, title, value: value.into(), tooltip: None }
+    Cell { icon, title, value: value.into(), tooltip: None, success: false }
+}
+
+/// ETA; završeno preuzimanje = zeleno „Finished“
+pub fn eta_cell(finished: bool, eta: String) -> Cell {
+    let value = if finished { torrenter_core::wanted::FINISHED.to_string() } else { eta };
+    Cell { success: finished, ..cell(crate::fluent::icon::CLOCK, "ETA", value) }
 }
 
 /// Kartica sa redovima od po N ćelija (Linux: ActionRow-ovi jedan pored drugog)
@@ -597,7 +605,7 @@ fn cells_row<const N: usize>(f: &Fluent, row: [Cell; N], padding: f32) -> Div {
                     .flex()
                     .flex_col()
                     .child(div().truncate().child(c.title))
-                    .child(div().text_xs().text_color(f.text2).truncate().child(c.value)),
+                    .child(div().text_xs().text_color(if c.success { f.success } else { f.text2 }).truncate().child(c.value)),
             )
     }))
 }
