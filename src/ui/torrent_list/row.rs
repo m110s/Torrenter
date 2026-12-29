@@ -178,7 +178,7 @@ impl TorrentRow {
         button_box.append(&action_button);
 
         // Download Later: stoji dok se neki drugi ne preuzme (samo dok se preuzimaju bar dva)
-        let later_button = small_round_button("preferences-system-time-symbolic", "action-button");
+        let later_button = small_round_button("torrenter-later-symbolic", "action-button");
         later_button.set_tooltip_text(Some("Download later\nStarts by itself when another download finishes"));
         later_button.set_visible(false);
         let current_later = current.clone();

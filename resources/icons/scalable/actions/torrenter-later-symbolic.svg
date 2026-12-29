@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- Clock: ring and hands 2 px thick, as heavy as the pause and delete icons next to it -->
+  <path fill="#222222" fill-rule="evenodd" d="M8 1a7 7 0 1 0 0 14A7 7 0 1 0 8 1zM8 3a5 5 0 1 1 0 10A5 5 0 1 1 8 3z"/>
+  <path fill="#222222" d="M8 4a1 1 0 0 1 1 1v2.5l1.75 1.31a1 1 0 0 1-1.2 1.6L7.4 8.8A1 1 0 0 1 7 8V5a1 1 0 0 1 1-1z"/>
+</svg>
