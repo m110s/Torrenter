@@ -132,7 +132,11 @@ struct FolderRow {
 impl FolderRow {
     fn new(window: &libadwaita::ApplicationWindow, url: &str) -> Rc<Self> {
         let row = libadwaita::ActionRow::builder().title("Download Folder").title_lines(1).subtitle_lines(1).build();
-        row.add_prefix(&gtk::Image::from_icon_name("folder-symbolic"));
+        // Ista ikonica kao folderi u spisku ispod
+        let icon = gtk::Image::from_icon_name("folder-symbolic");
+        icon.set_pixel_size(20);
+        icon.add_css_class("accent-color");
+        row.add_prefix(&icon);
         let group = libadwaita::PreferencesGroup::new();
         group.add(&row);
         // Iste mere kao AdwPreferencesPage ispod
