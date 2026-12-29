@@ -4,6 +4,7 @@
 
 pub mod choose;
 pub mod client;
+pub mod clock;
 pub mod config;
 pub mod countries;
 pub mod daemon;
@@ -23,6 +24,7 @@ pub mod speed_limit;
 pub mod torrent_files;
 pub mod transmission;
 pub mod wanted;
+pub mod why;
 
 pub use client::{get_transmission_client, update_client_session_id};
 pub use formatting::*;

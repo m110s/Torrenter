@@ -195,6 +195,14 @@ pub fn create_limits_page_with_refs(
     torrent_group.add(&ul_entry);
     page.add(&torrent_group);
 
+    // --- Seeding ---
+    let seeding_group = libadwaita::PreferencesGroup::builder()
+        .title("Seeding")
+        .description("How much of the torrent's size to upload before it stops")
+        .build();
+    seeding_group.add(&crate::ui::seed_goal::torrent_row(torrent).row);
+    page.add(&seeding_group);
+
     // --- Legend ---
     let legend_group = libadwaita::PreferencesGroup::new();
     legend_group.set_title("Legend");

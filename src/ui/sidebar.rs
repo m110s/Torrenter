@@ -108,7 +108,7 @@ pub struct SidebarWidgets {
     pub session_ratio: libadwaita::ActionRow,
 
     // Torrent Info
-    pub torrent_file: libadwaita::ActionRow,
+    pub torrent_file: super::why_row::WhyRow,
     pub torrent_size: libadwaita::ActionRow,
     pub torrent_progress: libadwaita::ActionRow,
 
@@ -543,7 +543,7 @@ fn create_session_statistics_section() -> (
 /// Creates Torrent Statistics section with selected torrent info
 fn create_torrent_statistics_section() -> (
     gtk::Widget,
-    libadwaita::ActionRow,
+    super::why_row::WhyRow,
     libadwaita::ActionRow,
     libadwaita::ActionRow,
 ) {
@@ -561,17 +561,9 @@ fn create_torrent_statistics_section() -> (
     let file_group = libadwaita::PreferencesGroup::new();
     file_group.set_title("Selected Torrent");
 
-    let file_info_row = libadwaita::ActionRow::builder()
-        .title("No torrent selected")
-        .title_lines(1) // Automatsko skraćivanje u 1 red
-        .build();
-    file_info_row.set_tooltip_text(Some("No torrent selected"));
-
-    let file_icon = gtk::Image::from_icon_name("text-x-generic-symbolic");
-    file_icon.set_pixel_size(20);
-    file_icon.add_css_class("status-icon");
-    file_info_row.add_prefix(&file_icon);
-    file_group.add(&file_info_row);
+    let file_info_row = super::why_row::WhyRow::new("text-x-generic-symbolic", true);
+    file_info_row.clear();
+    file_group.add(&file_info_row.row);
 
     container.append(&file_group);
 

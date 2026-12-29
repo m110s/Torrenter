@@ -3,6 +3,8 @@ use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use torrenter_core::why::SeedGoal;
+
 use crate::config::AppConfig;
 use crate::{
     apply_speed_limits_to_transmission, get_transmission_client, update_client_session_id,
@@ -614,6 +616,18 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     alt_group.add(&alt_up_row);
     downloading_page.add(&alt_group);
 
+    // Seeding: važi za torrente koji u Properties › Limits nemaju svoju vrednost
+    let seeding_group = libadwaita::PreferencesGroup::builder()
+        .title("Seeding")
+        .description("How much of a torrent's size to upload before it stops")
+        .sensitive(false)
+        .build();
+    let seed_goal_row = crate::ui::seed_goal::SeedGoalRow::new(&SeedGoal::ALL[1..], None, |goal| {
+        session_set("seeding goal", goal.session_arguments());
+    });
+    seeding_group.add(&seed_goal_row.row);
+    downloading_page.add(&seeding_group);
+
     // Queue Management Group
     let queue_group = libadwaita::PreferencesGroup::new();
     queue_group.set_title("Queue Management");
@@ -885,6 +899,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
         let loading = loading.clone();
         let groups = [
             alt_group.clone(),
+            seeding_group.clone(),
             queue_group.clone(),
             encryption_group.clone(),
             port_group.clone(),
@@ -935,6 +950,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
                     max_peers_overall_row.set_text(&settings.peer_limit_global.to_string());
                     alt_down_row.set_text(&settings.alt_speed_down.to_string());
                     alt_up_row.set_text(&settings.alt_speed_up.to_string());
+                    seed_goal_row.set(Some(SeedGoal::from_session(settings.seed_ratio_limited, settings.seed_ratio_limit)));
 
                     loading.set(false);
                     for group in &groups {

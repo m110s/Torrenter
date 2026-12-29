@@ -46,6 +46,23 @@ pub struct TorrentInfo {
     // Broj povezanih peer-ova (laki fetch — odlučuje da li treba dohvatiti `peers` listu)
     #[serde(rename = "peersConnected", default)]
     pub peers_connected: i64,
+    #[serde(rename = "peersSendingToUs", default)]
+    pub peers_sending_to_us: i64,
+    #[serde(rename = "queuePosition", default)]
+    pub queue_position: i64,
+
+    /// Bytes we still need that the connected peers have (details only)
+    #[serde(rename = "desiredAvailable", default)]
+    pub desired_available: i64,
+    /// Per piece: how many connected peers have it, -1 = we have it (details only)
+    #[serde(default)]
+    pub availability: Option<Vec<i32>>,
+
+    /// 0 = as in Preferences, 1 = own `seed_ratio_limit`, 2 = no limit
+    #[serde(rename = "seedRatioMode", default)]
+    pub seed_ratio_mode: i32,
+    #[serde(rename = "seedRatioLimit", default)]
+    pub seed_ratio_limit: f64,
 
     // Wanted statistika bez files liste: bajtovi samo wanted delova / koliko je ostalo
     #[serde(rename = "sizeWhenDone", default)]
@@ -196,6 +213,10 @@ pub struct SessionSettings {
     pub alt_speed_down: u32,
     #[serde(rename = "alt-speed-up", default)]
     pub alt_speed_up: u32,
+    #[serde(rename = "seedRatioLimited", default)]
+    pub seed_ratio_limited: bool,
+    #[serde(rename = "seedRatioLimit", default)]
+    pub seed_ratio_limit: f64,
 }
 
 /// Stanje kornjače (alternativni limiti brzine) — čita se pri svakom osvežavanju liste
@@ -261,6 +282,9 @@ const TORRENT_DETAIL_FIELDS: &[&str] = &[
     "metadataPercentComplete",
     "isPrivate",
     "isStalled",
+    "queuePosition",
+    "desiredAvailable",
+    "availability",
 ];
 
 /// Polja za listu torrenta (bez teških nizova: peers, trackers, files, …)
@@ -307,6 +331,7 @@ const TORRENT_LIGHT_FIELDS: &[&str] = &[
     // Oznake stanja u redu (Windows: Stalled, Fetching metadata)
     "isStalled",
     "metadataPercentComplete",
+    "queuePosition",
 ];
 
 /// What `add_paused` adds

@@ -2,14 +2,14 @@
 
 #[derive(Clone)]
 pub struct InfoWidgets {
-    /// Ime i folder; dok problem postoji, umesto foldera piše greška / zastoj / metadata
-    pub name: libadwaita::ActionRow,
-    pub name_icon: gtk::Image,
+    pub name: crate::ui::why_row::WhyRow,
     pub status: libadwaita::ActionRow,
     pub status_icon: gtk::Image,
     pub progress: libadwaita::ActionRow,
     pub size: libadwaita::ActionRow,
     pub eta: libadwaita::ActionRow,
+    pub swarm: libadwaita::ActionRow,
+    pub availability: libadwaita::ActionRow,
     pub download_speed: libadwaita::ActionRow,
     pub upload_speed: libadwaita::ActionRow,
     pub downloaded: libadwaita::ActionRow,

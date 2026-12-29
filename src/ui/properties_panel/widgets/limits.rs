@@ -5,6 +5,9 @@ use crate::transmission::TorrentInfo;
 use crate::{get_transmission_client, update_client_session_id};
 
 use torrenter_core::details::{effective_limits, global_limits};
+use torrenter_core::why::SeedGoal;
+
+use crate::ui::seed_goal::SeedGoalRow;
 
 use super::facts::{pair, prefix_icon, tile};
 use super::speed_chart::TorrentSpeedChart;
@@ -18,6 +21,7 @@ pub struct LimitsWidgets {
     turtle_down: libadwaita::ActionRow,
     turtle_up: libadwaita::ActionRow,
     chart: TorrentSpeedChart,
+    seed_goal: SeedGoalRow,
 }
 
 /// Globalni limiti i kornjača (panel ostaje prikazan i kad se promene) i grafikon. Limite samog
@@ -40,6 +44,8 @@ pub fn update_limits_widgets(widgets: &LimitsWidgets, torrent: &TorrentInfo) {
     widgets.turtle_down.set_subtitle(&turtle_text(turtle.map(|t| t.down)));
     widgets.turtle_up.set_subtitle(&turtle_text(turtle.map(|t| t.up)));
 
+    widgets.seed_goal.set(Some(SeedGoal::of(torrent)));
+
     let (down, up) = effective_limits(torrent, (global_down, global_up), turtle);
     widgets.chart.update_limits(down, up);
 }
@@ -58,7 +64,7 @@ pub fn create_limits_page_with_refs(
 
     // --- Torrent Speed Limits ---
     let torrent_group = libadwaita::PreferencesGroup::new();
-    torrent_group.set_title("Torrent Speed Limits");
+    torrent_group.set_title("Torrent Limits");
 
     let torrent_id = torrent.id;
     let transmission_url = transmission_url.to_string();
@@ -214,6 +220,8 @@ pub fn create_limits_page_with_refs(
     torrent_group.add(&dl_entry);
     torrent_group.add(&ul_switch);
     torrent_group.add(&ul_entry);
+    let seed_goal = crate::ui::seed_goal::torrent_row(torrent);
+    torrent_group.add(&seed_goal.row);
     page.add(&torrent_group);
 
     // Globalni limiti i kornjača, samo za čitanje
@@ -248,7 +256,7 @@ pub fn create_limits_page_with_refs(
     }
     page.add(&legend_group);
 
-    let widgets = LimitsWidgets { global_down, global_up, turtle_down, turtle_up, chart };
+    let widgets = LimitsWidgets { global_down, global_up, turtle_down, turtle_up, chart, seed_goal };
     update_limits_widgets(&widgets, torrent);
     (page, widgets)
 }

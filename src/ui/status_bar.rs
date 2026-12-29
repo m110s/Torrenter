@@ -88,6 +88,13 @@ pub fn set_alt_limits(down: u32, up: u32) {
     send_alt_speed(serde_json::json!({ "alt-speed-down": down, "alt-speed-up": up }));
 }
 
+/// „Turn Off“ kod razloga zašto je torrent spor
+pub fn turn_turtle_off() {
+    if let Some(button) = TURTLE_BUTTON.with(|b| b.borrow().clone()) {
+        button.set_active(false);
+    }
+}
+
 fn create_turtle_button() -> gtk::ToggleButton {
     let button = gtk::ToggleButton::builder()
         .icon_name("torrenter-turtle-symbolic")

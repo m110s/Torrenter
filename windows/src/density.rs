@@ -14,11 +14,11 @@ pub const LINE_HEIGHT: f32 = 1.3;
 pub const TITLE: f32 = 20.;
 /// Tabovi iznad sadržaja (`widgets::sidebar_tabs`)
 const TABS: f32 = 46.;
-/// Info: General 3, Transfer 3, Timeline 2. Limits: torrent 4, Global 2, Legend 2.
-const ROWS: f32 = 8.;
-/// Tri kartice sa redovima, svaka sa ivicom od 1 px gore i dole, i 3 linije između redova u
+/// Info: General 4, Transfer 3, Timeline 2. Limits: torrent 5, Global 2, Legend 2.
+const ROWS: f32 = 9.;
+/// Tri kartice sa redovima, svaka sa ivicom od 1 px gore i dole, i 4 linije između redova u
 /// Limits (tamo su van visine reda)
-const CARD_BORDERS: f32 = 9.;
+const CARD_BORDERS: f32 = 10.;
 /// Session Speed bez reda sa brzinama: grafikon, razmak ispod njega, ivice
 const SESSION_CHART: f32 = 40.;
 /// Kartica Session / Total: dva reda teksta, razmak, padding, ivice
@@ -101,7 +101,7 @@ mod tests {
     #[test]
     fn everything_fits_from_the_smallest_height_up() {
         let smallest = Density::at(0., false).window_height();
-        assert!(smallest < 750., "{smallest}");
+        assert!(smallest < 800., "{smallest}");
         for height in (smallest.ceil() as i32)..1600 {
             let density = Density::for_height(height as f32);
             assert!(density.window_height() <= height as f32 + 0.01, "{height}: {density:?}");

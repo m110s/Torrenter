@@ -117,7 +117,7 @@ impl AppView {
         if t.file_stats.is_none() {
             return;
         }
-        let live = properties::panel::Live::new(&t, self.torrent_hist.get(&t.id), self.alt);
+        let live = properties::panel::Live::new(&t, self.torrent_hist.get(&t.id), self.alt, self.why_slow(&t));
         match self.panel.as_ref().filter(|p| p.read(cx).torrent_id() == t.id) {
             Some(panel) => panel.update(cx, |panel, cx| panel.update_panel(t, live, cx)),
             None => {

@@ -31,6 +31,8 @@ pub struct InfoWidgets {
     pub session_uploaded_label: libadwaita::ActionRow,
     // Timeline widgets
     pub eta_label: libadwaita::ActionRow,
+    pub swarm: libadwaita::ActionRow,
+    pub availability: libadwaita::ActionRow,
     pub added_label: libadwaita::ActionRow,
     pub started_label: libadwaita::ActionRow,
     pub session_time_label: libadwaita::ActionRow,

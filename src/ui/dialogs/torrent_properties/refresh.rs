@@ -381,6 +381,8 @@ pub fn update_info_widgets(widgets: &InfoWidgets, torrent: &crate::transmission:
         }
     };
     crate::ui::set_eta(&widgets.eta_label, effective_progress >= 1.0, &eta_text);
+    widgets.swarm.set_subtitle(&torrenter_core::why::swarm_text(torrent));
+    widgets.availability.set_subtitle(&torrenter_core::why::availability_text(torrent));
 
     // Added
     let added_text = if let Some(added_date) = torrent.added_date {

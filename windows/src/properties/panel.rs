@@ -9,6 +9,7 @@ use crate::sidebar::{SpeedHistory, speed_bars};
 use crate::density::{LINE_HEIGHT, TITLE};
 use crate::widgets::{Cell, pair_row_sized, sidebar_tabs};
 use torrenter_core::transmission::AltSpeed;
+use torrenter_core::why::Reason;
 
 pub const TABS: [(char, &str); 4] =
     [(icon::INFO, "Info"), (icon::PEOPLE, "Peers"), (icon::FOLDER, "Files"), (icon::SPEED_MEDIUM, "Limits")];
@@ -34,10 +35,12 @@ pub struct Live {
     global: Limits,
     /// Limiti koji sada važe za ovaj torrent
     effective: Limits,
+    /// Zašto torrent stoji ili je spor
+    reason: Option<Reason>,
 }
 
 impl Live {
-    pub fn new(torrent: &TorrentInfo, history: Option<&SpeedHistory>, alt: Option<AltSpeed>) -> Self {
+    pub fn new(torrent: &TorrentInfo, history: Option<&SpeedHistory>, alt: Option<AltSpeed>, reason: Option<Reason>) -> Self {
         let global = details::global_limits(&AppConfig::load().unwrap_or_default());
         Self {
             down: history.map(|h| h.series(false)).unwrap_or_default(),
@@ -45,6 +48,7 @@ impl Live {
             alt,
             global,
             effective: details::effective_limits(torrent, global, alt),
+            reason,
         }
     }
 }
@@ -282,35 +286,10 @@ impl PropertiesView {
         let progress = get_effective_progress(t);
         let size = |wanted_bytes: i64, all: i64| if wanted { format!("{} ✴️", format_size(wanted_bytes)) } else { format_size(all) };
 
-        // Problem se ispisuje umesto foldera (on je i u Files tabu), pa raspored ostaje isti
-        let location = t.download_dir.clone().unwrap_or_else(|| "Unknown".into());
-        let (symbol, color, text, text_color) = match details::problem(t) {
-            Some((title, text, true)) => (icon::ERROR, f.critical, format!("{}: {}", title, text), f.critical),
-            Some((title, text, false)) => (icon::WARNING, rgb(LIMIT_COLOR).into(), format!("{}: {}", title, text), rgb(LIMIT_COLOR).into()),
-            None => (icon::FOLDER, f.accent, location.clone(), f.text2),
-        };
-        let tooltip = if text == location { format!("{}\n{}", t.name, location) } else { format!("{}\n{}\n\n{}", t.name, location, text) };
-        let name = divided(div().flex().h(d.row()).flex_none(), f).child(
-            div()
-                .id("panel-name")
-                .tip(tooltip)
-                .flex_1()
-                .min_w_0()
-                .px(s(12.))
-                .flex()
-                .items_center()
-                .gap(s(12.))
-                .child(glyph(symbol).text_color(color))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(div().truncate().child(t.name.clone()))
-                        .child(div().text_xs().text_color(text_color).truncate().child(text)),
-                ),
-        );
+        let panel = self.panel.as_ref();
+        let name = divided(div().flex().h(d.row()).flex_none(), f).children(panel.map(|panel| {
+            crate::why::why_row(t, panel.live.reason.clone(), icon::FOLDER, false, panel.app.clone(), f)
+        }));
 
         let ratio = t.upload_ratio.filter(|r| *r >= 0.0).unwrap_or(if stats.wanted_downloaded > 0 {
             t.uploaded_ever as f64 / stats.wanted_downloaded as f64
@@ -346,11 +325,15 @@ impl PropertiesView {
                         ),
                         f,
                     ))
-                    .child(pair_row_sized(
+                    .child(divided(
+                        pair_row_sized(
+                            f,
+                            [cell(icon::HARD_DRIVE, "Size", size(stats.wanted_total_size, t.total_size)), self.eta()],
+                            d.row(),
+                        ),
                         f,
-                        [cell(icon::HARD_DRIVE, "Size", size(stats.wanted_total_size, t.total_size)), self.eta()],
-                        d.row(),
-                    )),
+                    ))
+                    .child(pair_row_sized(f, self.swarm(), d.row())),
             ),
             section(
                 d,
@@ -668,13 +651,14 @@ impl PropertiesView {
             _ => "Unknown".to_string(),
         };
         let turtle_icon = || img(icons::image(Svg::Turtle, f.accent)).size(s(16.));
-        let rows = self.limit_rows(f, s(110.), window, cx);
+        let mut rows = self.limit_rows(f, s(110.), window, cx);
+        rows.push(self.seed_goal_row(f, window, cx));
         let count = rows.len();
         let mut page: Vec<AnyElement> = self.speed_chart(Some(live.effective), d, f).into_iter().collect();
         page.extend([
             section(
                 d,
-                "Torrent Speed Limits",
+                "Torrent Limits",
                 None,
                 false,
                 card(f)

@@ -567,6 +567,13 @@ row.problem-warning .subtitle {
     opacity: 1;
 }
 
+/* „Ask Again“, „Start Now“… uz razlog zašto torrent stoji: niže od reda, da ga ne podigne */
+.why-button {
+    color: @accent_color;
+    min-height: 26px;
+    padding: 0 8px;
+}
+
 /* Lista trackera u Peers tabu */
 list.tracker-list > row {
     border-bottom: 1px solid var(--card-shade-color);

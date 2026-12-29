@@ -62,7 +62,7 @@ impl AppView {
             .child(section(f, "Selected Torrent"));
 
         match self.selected_torrent() {
-            Some(t) => content = self.selected_sections(content, t, f),
+            Some(t) => content = self.selected_sections(content, t, cx.weak_entity(), f),
             None => {
                 content = content.child(
                     card(f)
@@ -221,7 +221,7 @@ impl AppView {
             .child(div().flex().child(column(false)).child(column(true)))
     }
 
-    fn selected_sections(&self, content: Div, t: &TorrentInfo, f: &Fluent) -> Div {
+    fn selected_sections(&self, content: Div, t: &TorrentInfo, app: WeakEntity<Self>, f: &Fluent) -> Div {
         let wanted = should_show_wanted_size(t);
         let stats = calculate_wanted_files_stats(t);
         let (size, progress) = if wanted {
@@ -248,7 +248,7 @@ impl AppView {
         };
         let finished = t.status == 6 || get_effective_progress(t) >= 1.0;
         let eta = if t.status == 4 {
-            get_eta_info_with_wanted_support(t)
+            t.eta.map_or_else(|| get_eta_info_with_wanted_support(t), torrenter_core::why::eta_text)
         } else {
             "—".to_string()
         };
@@ -257,15 +257,9 @@ impl AppView {
         content
             .child(
                 card(f)
-                    .id("selected-name")
-                    .tip(t.name.clone())
-                    .px(s(12.))
-                    .py(s(16.))
+                    .py(s(9.))
                     .flex()
-                    .items_center()
-                    .gap(s(12.))
-                    .child(glyph(icon::DOCUMENT).text_color(f.accent))
-                    .child(div().flex_1().min_w_0().truncate().child(t.name.clone())),
+                    .child(crate::why::why_row(t, self.why_slow(t), icon::DOCUMENT, true, app, f)),
             )
             .child(section(f, "Torrent Info"))
             .child(pairs(f, vec![[size_cell, cell(icon::DOWNLOAD, "Progress", format!("{:.1}%", progress * 100.0))]]))

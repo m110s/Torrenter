@@ -306,6 +306,7 @@ pub async fn update_torrent_list(
                 total_upload_speed += torrent.rate_upload;
             }
 
+            crate::ui::why_row::update_session(&torrents);
             crate::ui::status_bar::sync_turtle();
             crate::ui::speed_menu::show_current_speeds(total_download_speed, total_upload_speed);
 
@@ -511,10 +512,7 @@ fn update_sidebar(
 
 /// Updates sidebar with selected torrent info
 fn update_selected_torrent_info(widgets: &SidebarWidgets, torrent: &TorrentInfo) {
-    // Torrent Info - koristi title umesto subtitle
-    let display_name = truncate_name(&torrent.name, 28); // Povećano sa 25 na 34
-    widgets.torrent_file.set_title(&display_name);
-    widgets.torrent_file.set_tooltip_text(Some(&torrent.name));
+    widgets.torrent_file.show(torrent);
 
     // Size/Progress: samo wanted fajlovi kad su neki preskočeni (✴️) — isto kao lista i Properties
     if super::wanted_files::should_show_wanted_size(torrent) {
@@ -665,10 +663,7 @@ fn update_selected_torrent_info(widgets: &SidebarWidgets, torrent: &TorrentInfo)
 
 /// Clears torrent info when no torrent is selected
 fn clear_torrent_info(widgets: &SidebarWidgets) {
-    widgets.torrent_file.set_title("No torrent selected");
-    widgets
-        .torrent_file
-        .set_tooltip_text(Some("No torrent selected"));
+    widgets.torrent_file.clear();
     widgets.torrent_size.set_subtitle("0 B");
     widgets.torrent_progress.set_subtitle("0%");
 
@@ -690,19 +685,3 @@ fn clear_torrent_info(widgets: &SidebarWidgets) {
     widgets.torrent_active.set_subtitle("—");
 }
 
-/// Truncates a name to max_len characters with ellipsis
-fn truncate_name(name: &str, max_len: usize) -> String {
-    if name.len() <= max_len {
-        name.to_string()
-    } else {
-        // BEZBEDNA UTF-8 truncation
-        let mut truncate_at = max_len.saturating_sub(1);
-
-        // Osiguraj da ne sekemo u sredini UTF-8 karaktera
-        while truncate_at > 0 && !name.is_char_boundary(truncate_at) {
-            truncate_at -= 1;
-        }
-
-        format!("{}…", &name[..truncate_at])
-    }
-}

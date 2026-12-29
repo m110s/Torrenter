@@ -4,9 +4,11 @@
 
 use gtk::prelude::*;
 use libadwaita::prelude::*;
-use torrenter_core::details::{problem, status_text};
+use torrenter_core::details::status_text;
+use torrenter_core::why::{availability_text, swarm_text, AVAILABILITY_TIP, SWARM_TIP};
 
 use crate::transmission::TorrentInfo;
+use crate::ui::why_row::WhyRow;
 use crate::utils::{format_size, format_speed};
 
 use crate::ui::dialogs::torrent_properties::helpers::{format_duration, format_eta, format_time_ago};
@@ -42,17 +44,10 @@ pub fn create_information_page_with_refs(
     chart_group.add(&chart.root);
     page.add(&chart_group);
 
-    // Ime + folder; ime i greška nisu markup (mogu da sadrže & i <)
+    // Ime i folder, ili razlog zašto torrent stoji
     let name_group = libadwaita::PreferencesGroup::builder().title("General").build();
-    // Uvek po jedan red (…): duže ime ne sme da promeni visinu kartice i pomeri ostalo
-    let name_row = libadwaita::ActionRow::builder()
-        .use_markup(false)
-        .title_lines(1)
-        .subtitle_lines(1)
-        .build();
-    name_row.set_title(&torrent.name); // tek kad je markup isključen
-    let name_icon = prefix_icon(&name_row, "folder-symbolic", "status-icon");
-    name_group.add(&name_row);
+    let name = WhyRow::new("folder-symbolic", false);
+    name_group.add(&name.row);
 
     let status = libadwaita::ActionRow::builder().title("Status").build();
     let status_icon = prefix_icon(&status, "network-offline-symbolic", "status-icon");
@@ -61,6 +56,11 @@ pub fn create_information_page_with_refs(
     let eta = tile("ETA", "alarm-symbolic");
     name_group.add(&pair(&status, &progress));
     name_group.add(&pair(&size, &eta));
+    let swarm = tile("Swarm", "system-users-symbolic");
+    swarm.set_tooltip_text(Some(SWARM_TIP));
+    let availability = tile("Availability", "view-grid-symbolic");
+    availability.set_tooltip_text(Some(AVAILABILITY_TIP));
+    name_group.add(&pair(&swarm, &availability));
     page.add(&name_group);
 
     let transfer_group = libadwaita::PreferencesGroup::builder().title("Transfer").build();
@@ -87,13 +87,14 @@ pub fn create_information_page_with_refs(
     page.add(&timeline_group);
 
     let widgets = InfoWidgets {
-        name: name_row,
-        name_icon,
+        name,
         status,
         status_icon,
         progress,
         size,
         eta,
+        swarm,
+        availability,
         download_speed,
         upload_speed,
         downloaded,
@@ -116,34 +117,7 @@ pub fn update_info_widgets(widgets: &InfoWidgets, torrent: &TorrentInfo) {
     let show_wanted = should_show_wanted_size_initial(torrent);
     let progress = get_effective_progress_initial(torrent);
 
-    // Problem se ispisuje umesto foldera (on je i u Files tabu), pa raspored ostaje isti
-    let location = torrent.download_dir.as_deref().unwrap_or("Unknown");
-    let (icon, icon_class, row_class, text) = match problem(torrent) {
-        Some((title, text, true)) => {
-            ("dialog-error-symbolic", "error", Some("problem-error"), format!("{}: {}", title, text))
-        }
-        Some((title, text, false)) => {
-            ("dialog-warning-symbolic", "warning", Some("problem-warning"), format!("{}: {}", title, text))
-        }
-        None => ("folder-symbolic", "status-icon", None, location.to_string()),
-    };
-    for class in ["problem-error", "problem-warning"] {
-        if row_class == Some(class) {
-            widgets.name.add_css_class(class);
-        } else {
-            widgets.name.remove_css_class(class);
-        }
-    }
-    widgets.name_icon.set_icon_name(Some(icon));
-    widgets.name_icon.set_css_classes(&[icon_class]);
-    let has_problem = row_class.is_some();
-    widgets.name.set_subtitle(&text);
-    widgets.name.set_tooltip_text(Some(&if has_problem {
-        format!("{}\n{}\n\n{}", torrent.name, location, text)
-    } else {
-        format!("{}\n{}", torrent.name, location)
-    }));
-
+    widgets.name.show(torrent);
     widgets.status.set_subtitle(status_text(torrent.status));
     set_status_icon(&widgets.status_icon, torrent.status);
     widgets
@@ -191,6 +165,8 @@ pub fn update_info_widgets(widgets: &InfoWidgets, torrent: &TorrentInfo) {
         None => "Unknown".to_string(),
     };
     crate::ui::set_eta(&widgets.eta, progress >= 1.0, &eta);
+    widgets.swarm.set_subtitle(&swarm_text(torrent));
+    widgets.availability.set_subtitle(&availability_text(torrent));
 
     let unknown = || "Unknown".to_string();
     widgets.added.set_subtitle(

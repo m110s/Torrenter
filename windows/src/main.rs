@@ -33,6 +33,7 @@ mod speed_menu;
 mod split_view;
 #[allow(dead_code)]
 mod widgets;
+mod why;
 mod window_state;
 
 use fluent::{Fluent, fluent, glyph, icon, s};

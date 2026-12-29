@@ -10,6 +10,8 @@ pub mod sidebar_layout;
 pub mod status_bar;
 pub mod torrent_list;
 pub mod speed_menu;
+pub mod seed_goal;
+pub mod why_row;
 pub mod window;
 
 pub use window::build_ui;

@@ -28,6 +28,7 @@ use torrenter_core::config::{self, AppConfig};
 use torrenter_core::format_size;
 use torrenter_core::layout::SidebarLayout;
 use torrenter_core::transmission::SessionSettings;
+use torrenter_core::why::SeedGoal;
 
 const PAGES: [(char, &str); 3] =
     [(icon::SETTINGS, "General"), (icon::DOWNLOAD, "Downloading"), (icon::NETWORK, "Network")];
@@ -716,6 +717,37 @@ impl PreferencesView {
             ],
         );
 
+        let goal = match &self.daemon {
+            Daemon::Loaded(s) => SeedGoal::from_session(s.seed_ratio_limited, s.seed_ratio_limit),
+            _ => SeedGoal::Forever,
+        };
+        let this = cx.weak_entity();
+        let seeding = self.daemon_group(
+            f,
+            "Seeding",
+            "How much of a torrent's size to upload before it stops",
+            vec![
+                row()
+                    .child(row_title(f, "Seed up to", goal.index().is_none().then(|| format!("Now {}", goal.label())).as_deref()))
+                    .child(crate::why::seed_goal_choice("seed-goal-all", &SeedGoal::ALL[1..], goal, f, move |goal, window, cx| {
+                        let _ = this.update(cx, |this, cx| {
+                            if !this.loaded() {
+                                return;
+                            }
+                            this.with_daemon(|s| {
+                                s.seed_ratio_limited = goal != SeedGoal::Forever;
+                                if let SeedGoal::Ratio(ratio) = goal {
+                                    s.seed_ratio_limit = ratio;
+                                }
+                            });
+                            this.session_set("Seeding goal", goal.session_arguments(), window, cx);
+                            cx.notify();
+                        });
+                    }))
+                    .into_any_element(),
+            ],
+        );
+
         let queue_on = matches!(&self.daemon, Daemon::Loaded(s) if s.download_queue_enabled);
         let queue = self.daemon_group(
             f,
@@ -739,7 +771,7 @@ impl PreferencesView {
             ],
         );
 
-        vec![location.into_any_element(), speed.into_any_element(), alt, queue]
+        vec![location.into_any_element(), speed.into_any_element(), alt, seeding, queue]
     }
 
     fn network_page(&mut self, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {

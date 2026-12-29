@@ -35,6 +35,7 @@ use torrenter_core::port::PortStatus;
 use torrenter_core::file_tree::{Check, FileTree, file_name};
 use torrenter_core::transmission::{SessionSettings, TorrentInfo};
 use torrenter_core::wanted::*;
+use torrenter_core::why::{self, SeedGoal, eta_text};
 use torrenter_core::{format_duration, format_size, format_speed, format_time_ago};
 
 actions!(properties, [NextTab, PrevTab]);
@@ -583,14 +584,23 @@ impl PropertiesView {
     fn eta(&self) -> Cell {
         let t = &self.torrent;
         let eta = match t.eta {
-            Some(eta) if eta >= 0 => format_eta(eta),
+            Some(eta) if eta >= 0 => eta_text(eta),
             _ if t.rate_download > 0 => {
                 let stats = calculate_wanted_files_stats(t);
-                format_eta((stats.wanted_total_size - stats.wanted_downloaded).max(0) / t.rate_download)
+                eta_text((stats.wanted_total_size - stats.wanted_downloaded).max(0) / t.rate_download)
             }
             _ => "Unknown".to_string(),
         };
         eta_cell(get_effective_progress(t) >= 1.0, eta)
+    }
+
+    /// Koliko ljudi deli torrent i da li povezani peer-ovi imaju sve što fali
+    fn swarm(&self) -> [Cell; 2] {
+        let with_tip = |cell: Cell, tip: &str| Cell { tooltip: Some(tip.to_string()), ..cell };
+        [
+            with_tip(cell(icon::PEOPLE, "Swarm", why::swarm_text(&self.torrent)), why::SWARM_TIP),
+            with_tip(cell(icon::VIEW_ALL, "Availability", why::availability_text(&self.torrent)), why::AVAILABILITY_TIP),
+        ]
     }
 
     fn info_page(&self, f: &Fluent) -> Vec<AnyElement> {
@@ -664,6 +674,7 @@ impl PropertiesView {
                             cell(icon::CHEVRON_UP, "Total Uploaded", format_size(t.uploaded_ever)),
                         ],
                         [cell(icon::CLOCK, "Session Time", session_time), cell(icon::SYNC, "Share Ratio", format!("{:.2}", ratio))],
+                        self.swarm(),
                     ],
                 )
                 .into_any_element()],
@@ -1215,6 +1226,41 @@ impl PropertiesView {
         ]
     }
 
+    fn seed_goal_row(&self, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let goal = SeedGoal::of(&self.torrent);
+        let this = cx.weak_entity();
+        let other = goal.index().is_none().then(|| format!("Now {}", goal.label()));
+        self.row(window)
+            .child(row_title(f, "Seed up to", other.as_deref()))
+            .child(crate::why::seed_goal_choice("seed-goal", &SeedGoal::ALL, goal, f, move |goal, _, cx| {
+                let _ = this.update(cx, |this, cx| this.set_seed_goal(goal, cx));
+            }))
+            .into_any_element()
+    }
+
+    fn set_seed_goal(&mut self, goal: SeedGoal, cx: &mut Context<Self>) {
+        (self.torrent.seed_ratio_mode, self.torrent.seed_ratio_limit) = match goal {
+            SeedGoal::Default => (0, 0.),
+            SeedGoal::Ratio(ratio) => (1, ratio),
+            SeedGoal::Forever => (2, 0.),
+        };
+        cx.notify();
+        let mut arguments = goal.torrent_arguments();
+        arguments["ids"] = serde_json::json!([self.id]);
+        cx.spawn(async move |this, cx| {
+            let result = rpc::call(move |mut c| async move {
+                let r = c.raw_request("torrent-set", arguments).await;
+                (c, r)
+            })
+            .await;
+            if let Err(e) = result {
+                eprintln!("❌ Failed to set the seeding goal: {}", e);
+            }
+            let _ = this.update(cx, |this, _| this.refresh_now());
+        })
+        .detach();
+    }
+
     fn limits_page(&self, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let cfg = AppConfig::load().unwrap_or_default();
         let global = |on: bool, value: u32| if on { format!("{} KB/s", value) } else { "Unlimited".to_string() };
@@ -1244,6 +1290,15 @@ impl PropertiesView {
                 Some("Override global limits for this torrent only"),
                 None,
                 rows,
+                true,
+            )
+            .into_any_element(),
+            group(
+                f,
+                "Seeding",
+                Some("How much of the torrent's size to upload before it stops"),
+                None,
+                vec![self.seed_goal_row(f, window, cx)],
                 true,
             )
             .into_any_element(),

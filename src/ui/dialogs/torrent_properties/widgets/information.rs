@@ -1,7 +1,10 @@
 use gtk::prelude::*;
 use libadwaita::prelude::*;
 
+use torrenter_core::why;
+
 use crate::transmission::TorrentInfo;
+use crate::ui::properties_panel::widgets::facts::tile;
 use crate::utils::{format_size, format_speed};
 
 use super::super::helpers::truncate_name;
@@ -419,6 +422,23 @@ pub fn create_information_page_with_refs(
     session_ratio_main_row.set_child(Some(&session_ratio_container));
     transfer_group.add(&session_ratio_main_row);
 
+    // Koliko ljudi deli torrent i da li povezani peer-ovi imaju sve što fali
+    let swarm = tile("Swarm", "system-users-symbolic");
+    swarm.set_subtitle(&why::swarm_text(torrent));
+    swarm.set_tooltip_text(Some(why::SWARM_TIP));
+    let availability = tile("Availability", "view-grid-symbolic");
+    availability.set_subtitle(&why::availability_text(torrent));
+    availability.set_tooltip_text(Some(why::AVAILABILITY_TIP));
+    let swarm_container = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    swarm_container.set_homogeneous(true);
+    swarm_container.set_margin_start(12);
+    swarm_container.set_margin_end(12);
+    swarm_container.append(&crate::ui::inline_row_list(&swarm));
+    swarm_container.append(&crate::ui::inline_row_list(&availability));
+    let swarm_row = libadwaita::ActionRow::new();
+    swarm_row.set_child(Some(&swarm_container));
+    transfer_group.add(&swarm_row);
+
     page.add(&transfer_group);
 
     // Timeline Group - 2 reda (HOMOGENEOUS - RADI DOBRO)
@@ -544,6 +564,8 @@ pub fn create_information_page_with_refs(
         session_downloaded_label: session_downloaded_row.clone(), // DIREKTNA REFERENCA!
         session_uploaded_label: session_uploaded_row.clone(), // DIREKTNA REFERENCA!
         eta_label: eta_row.clone(),         // DIREKTNA REFERENCA!
+        swarm,
+        availability,
         added_label: added_row.clone(),     // DIREKTNA REFERENCA!
         started_label: started_row.clone(), // DIREKTNA REFERENCA!
         session_time_label: session_time_row.clone(), // DIREKTNA REFERENCA!

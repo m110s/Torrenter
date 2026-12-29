@@ -39,21 +39,8 @@ pub fn format_duration(seconds: i64) -> String {
 }
 
 // NOVA FUNKCIJA: Formatiranje ETA-a
-pub fn format_eta(eta_seconds: i64) -> String {
-    if eta_seconds < 0 {
-        "Unknown".to_string()
-    } else if eta_seconds == 0 {
-        "Complete".to_string()
-    } else if eta_seconds < 60 {
-        format!("{}s", eta_seconds)
-    } else if eta_seconds < 3600 {
-        format!("{}m", eta_seconds / 60)
-    } else if eta_seconds < 86400 {
-        format!("{}h {}m", eta_seconds / 3600, (eta_seconds % 3600) / 60)
-    } else {
-        format!("{}d {}h", eta_seconds / 86400, (eta_seconds % 86400) / 3600)
-    }
-}
+/// „2h 5m • 18:42“: koliko još i kad je gotovo
+pub use torrenter_core::why::eta_text as format_eta;
 
 pub fn extract_tracker_domain(url: &str) -> String {
     if let Some(start) = url.find("://") {
