@@ -167,7 +167,7 @@ impl Render for AddForm {
             .child(
                 Checkbox::new("add-choose-files")
                     .label("Choose files before downloading")
-                    .tooltip("A .torrent file is added stopped and you pick its files first; Cancel removes it.\nMagnet links start right away.")
+                    .tooltip("See what is in the torrent and pick its files first; Cancel removes it.\nA magnet link needs a few seconds to get its file list.")
                     .checked(self.choose)
                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                         this.choose = *checked;
@@ -275,47 +275,25 @@ fn submit(view: &WeakEntity<AppView>, form: &Entity<AddForm>, window: &mut Windo
 }
 
 impl AppView {
-    /// Dodaj torrent. Uz „Choose files before downloading“ se .torrent fajl dodaje
-    /// zaustavljen i otvara izbor fajlova (`choose_files`); magnet link i isključena
-    /// opcija → odmah počinje preuzimanje.
+    /// Dodaj torrent: uz „Choose files before downloading“ prvo izbor fajlova
+    /// (`choose_files`), inače odmah počinje preuzimanje.
     pub fn add_torrent(&mut self, source: AddSource, window: &mut Window, cx: &mut Context<Self>) {
         let choose = torrenter_core::config::AppConfig::load().map(|c| c.choose_files_on_add).unwrap_or(true);
-        // Magnet: spisak fajlova stiže tek sa metadata (često minutima) → odmah preuzimanje
-        if !choose || source.is_magnet() {
-            self.run_action(
-                "Add torrent",
-                crate::rpc::call(move |mut c| async move {
-                    let r = match &source {
-                        AddSource::Metainfo(data) => c.add_torrent_file(data).await,
-                        AddSource::Link(link) => c.add_magnet(link, None).await,
-                    };
-                    (c, r)
-                }),
-                window,
-                cx,
-            );
+        if choose {
+            crate::choose_files::add(source, window, cx);
             return;
         }
-        cx.spawn_in(window, async move |this, cx| {
-            let result = crate::rpc::call(move |mut c| async move {
-                let r = c.add_paused(&source).await;
+        self.run_action(
+            "Add torrent",
+            crate::rpc::call(move |mut c| async move {
+                let r = match &source {
+                    AddSource::Metainfo(data) => c.add_torrent_file(data).await,
+                    AddSource::Link(link) => c.add_magnet(link, None).await,
+                };
                 (c, r)
-            })
-            .await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                use gpui_kit::component::notification::Notification;
-                match result {
-                    Ok(added) if added.duplicate => {
-                        crate::widgets::notify(Notification::info(format!("\"{}\" is already in the list", added.name)), false, window, cx);
-                    }
-                    Ok(added) => {
-                        this.refresh();
-                        crate::choose_files::open(cx.entity().downgrade(), added.id, added.name, window, cx);
-                    }
-                    Err(e) => crate::widgets::notify(Notification::error(format!("Add torrent: {}", e)), true, window, cx),
-                }
-            });
-        })
-        .detach();
+            }),
+            window,
+            cx,
+        );
     }
 }

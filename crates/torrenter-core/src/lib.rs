@@ -2,6 +2,7 @@
 //! (`windows/`): Transmission RPC client, settings, starting / stopping our own
 //! transmission-daemon, the periodic fetch, list sections / sort / filter, wanted files.
 
+pub mod choose;
 pub mod client;
 pub mod config;
 pub mod countries;

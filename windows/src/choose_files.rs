@@ -1,144 +1,132 @@
-//! Izbor fajlova pre preuzimanja (ideja: „torrent_choice“ iz rustyfiles): torrent se
-//! doda zaustavljen (`add_paused`), ovde se u stablu foldera sa trostanim kvadratićima
-//! bira šta se preuzima, pa **Download** isključi ostale fajlove i pokrene torrent.
-//! **Cancel** (i zatvaranje dijaloga) ukloni torrent — kao da nije ni dodat.
+//! Izbor fajlova pre preuzimanja (ideja: „torrent_choice“ iz rustyfiles). Dijalog samo
+//! prikazuje događaje i šalje jednu odluku; sve sa daemonom radi `torrenter_core::choose`
+//! (tu piše i kako magnet dolazi do spiska fajlova) — isto kao Linux.
 //!
-//! Magnet nema spisak fajlova dok metadata ne stigne od peer-ova; do tada dijalog
-//! čeka (sa procentom), a Download pokreće ceo torrent. Torrent sa jednim fajlom
-//! nema šta da se bira: pokreće se odmah, bez dijaloga.
+//! U stablu foldera sa trostanim kvadratićima se bira šta se preuzima, pa **Download**
+//! isključi ostale fajlove i pokrene torrent. **Cancel** (i zatvaranje dijaloga) ukloni
+//! torrent — kao da nije ni dodat. Magnet čeka da neko pošalje spisak; Download tada
+//! dodaje ceo torrent.
 
 use crate::AppView;
 use crate::fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
-use crate::rpc;
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
+    notification::Notification,
     spinner::Spinner,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
-use std::time::Duration;
+use tokio::sync::oneshot;
+use torrenter_core::choose::{self, Decision, Event};
 use torrenter_core::file_tree::{Check, FileTree, FolderNode, file_name};
 use torrenter_core::format_size;
+use torrenter_core::transmission::{AddSource, TorrentInfo};
 
 /// Do ovoliko fajlova stablo se otvara celo; veće samo prvi nivo
 const EXPAND_ALL_UP_TO: usize = 300;
 
 pub struct ChooseFiles {
-    view: WeakEntity<AppView>,
-    id: i32,
     name: String,
-    metadata: f64,
+    /// Dok nema spiska: koliko ga je stiglo (0–1) i da li se predugo čeka
+    percent: f64,
+    slow: bool,
     tree: Option<FileTree>,
     /// Otvoreni folderi (putanja u odnosu na koren torrenta)
     expanded: HashSet<String>,
-    /// Download ili Cancel je već urađen — zatvaranje dijaloga ništa ne briše
-    done: bool,
-    _poll: Task<()>,
+    /// None = odluka je već poslata (ili više nije potrebna)
+    decision: Option<oneshot::Sender<Decision>>,
+}
+
+/// Dodaj torrent i otvori dijalog; petlja živi do kraja posla u `choose::run`
+pub fn add(source: AddSource, window: &mut Window, cx: &mut Context<AppView>) {
+    let (event_tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let (decision_tx, decision_rx) = oneshot::channel();
+    crate::rpc::RUNTIME.spawn(choose::run(torrenter_core::config::transmission_url(), source, event_tx, decision_rx));
+
+    cx.spawn_in(window, async move |this, cx| {
+        let mut decision_tx = Some(decision_tx);
+        let mut chooser: Option<Entity<ChooseFiles>> = None;
+        while let Some(event) = events.recv().await {
+            let alive = this.update_in(cx, |this, window, cx| match event {
+                Event::Added { name } => {
+                    if let Some(tx) = decision_tx.take() {
+                        chooser = Some(open(name, tx, window, cx));
+                    }
+                }
+                Event::Duplicate { name } => {
+                    crate::widgets::notify(Notification::info(format!("\"{}\" is already in the list", name)), false, window, cx);
+                }
+                Event::Waiting { percent, slow } => {
+                    if let Some(c) = &chooser {
+                        c.update(cx, |c, cx| {
+                            if (c.percent, c.slow) != (percent, slow) {
+                                (c.percent, c.slow) = (percent, slow);
+                                cx.notify();
+                            }
+                        });
+                    }
+                }
+                Event::Files(torrent) => {
+                    if let Some(c) = &chooser {
+                        c.update(cx, |c, cx| c.show_files(&torrent, cx));
+                    }
+                }
+                Event::Gone => close(&chooser, window, cx),
+                Event::Failed(e) => {
+                    eprintln!("❌ Add torrent: {}", e);
+                    close(&chooser, window, cx);
+                    crate::widgets::notify(Notification::error(format!("Add torrent: {}", e)), true, window, cx);
+                }
+                Event::Changed => this.refresh(),
+            });
+            if alive.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+/// Zatvori dijalog ako još čeka odluku (posle nje je već zatvoren)
+fn close(chooser: &Option<Entity<ChooseFiles>>, window: &mut Window, cx: &mut Context<AppView>) {
+    if let Some(c) = chooser {
+        if c.update(cx, |c, _| c.decision.take()).is_some() {
+            window.close_dialog(cx);
+        }
+    }
 }
 
 impl ChooseFiles {
-    fn new(view: WeakEntity<AppView>, id: i32, name: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let poll = cx.spawn_in(window, async move |this, cx| {
-            loop {
-                let info = rpc::call(move |mut c| async move {
-                    let r = c.get_file_list(id).await;
-                    (c, r)
-                })
-                .await;
-                let Ok(keep) = this.update_in(cx, |this, window, cx| this.apply(info, window, cx)) else { break };
-                if !keep {
-                    break;
-                }
-                cx.background_executor().timer(Duration::from_millis(800)).await;
-            }
-        });
-        Self { view, id, name, metadata: 0., tree: None, expanded: HashSet::new(), done: false, _poll: poll }
-    }
-
-    /// Rezultat provere; false = ne proveravaj više
-    fn apply(&mut self, info: Result<Option<torrenter_core::transmission::TorrentInfo>, String>, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let t = match info {
-            Ok(Some(t)) => t,
-            // Torrent je uklonjen spolja — nema šta da se bira
-            Ok(None) => {
-                self.done = true;
-                window.close_dialog(cx);
-                return false;
-            }
-            Err(_) => return true,
-        };
-        if !t.name.is_empty() {
-            self.name = t.name.clone();
-        }
-        self.metadata = t.metadata_percent_complete;
-        let files = t.files.as_ref().map_or(0, |f| f.len());
-        if files == 0 {
-            cx.notify();
-            return true;
-        }
-        if files == 1 {
-            // Jedan fajl: nema izbora — preuzmi odmah
-            self.download(window, cx);
-            return false;
-        }
-        let tree = FileTree::from_torrent(&t);
+    fn show_files(&mut self, t: &TorrentInfo, cx: &mut Context<Self>) {
+        self.name = t.name.clone();
+        let tree = FileTree::from_torrent(t);
         let all = tree.file_count() <= EXPAND_ALL_UP_TO;
         let mut expanded = HashSet::new();
         collect_folders(tree.display_root(), all, true, &mut expanded);
         self.expanded = expanded;
         self.tree = Some(tree);
         cx.notify();
-        false
     }
 
     fn download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.done || self.tree.as_ref().is_some_and(|t| t.total_wanted() == 0) {
+        if self.tree.as_ref().is_some_and(|t| t.total_wanted() == 0) {
             return;
         }
-        self.done = true;
-        let id = self.id;
         let skipped: Vec<usize> = self.tree.as_ref().map_or_else(Vec::new, |t| (0..t.file_count()).filter(|&i| !t.wanted[i]).collect());
-        let _ = self.view.update(cx, |this, cx| {
-            this.run_action(
-                "Start torrent",
-                rpc::call(move |mut c| async move {
-                    let mut r = Ok(());
-                    if !skipped.is_empty() {
-                        r = c.set_files_wanted(id, skipped, false).await;
-                    }
-                    if r.is_ok() {
-                        r = c.set_torrent_action(id, "torrent-start").await;
-                    }
-                    (c, r)
-                }),
-                window,
-                cx,
-            );
-        });
-        window.close_dialog(cx);
+        if let Some(tx) = self.decision.take() {
+            let _ = tx.send(Decision::Download { skipped });
+            window.close_dialog(cx);
+        }
     }
 
-    /// Ukloni torrent koji je dodat samo zbog izbora (podaci još ne postoje)
-    fn cancel(&mut self, window: &mut Window, cx: &mut App) {
-        if self.done {
-            return;
+    /// Ukloni torrent koji je dodat samo zbog izbora
+    fn cancel(&mut self) {
+        if let Some(tx) = self.decision.take() {
+            let _ = tx.send(Decision::Cancel);
         }
-        self.done = true;
-        let id = self.id;
-        let _ = self.view.update(cx, |this, cx| {
-            this.run_action(
-                "Remove torrent",
-                rpc::call(move |mut c| async move {
-                    let r = c.remove_torrent(id, false).await;
-                    (c, r)
-                }),
-                window,
-                cx,
-            );
-        });
     }
 
     fn render_tree(&self, tree: &FileTree, f: &Fluent, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -232,7 +220,8 @@ impl Render for ChooseFiles {
             .child(div().flex_1().min_w_0().font_weight(FontWeight::BOLD).truncate().child(if self.name.is_empty() { "Torrent".to_string() } else { self.name.clone() }));
 
         let Some(tree) = &self.tree else {
-            // Magnet: spisak fajlova stiže sa metadata od peer-ova
+            // Magnet: spisak fajlova stiže od peer-ova
+            let (title, text) = choose::waiting_text(self.percent, self.slow);
             return div()
                 .flex()
                 .flex_col()
@@ -248,8 +237,8 @@ impl Render for ChooseFiles {
                         .justify_center()
                         .gap(s(12.))
                         .child(Spinner::new().color(f.text2).with_size(px(28.)))
-                        .child(div().text_color(f.text2).child(format!("Getting the file list from peers… {:.0}%", self.metadata * 100.)))
-                        .child(div().text_xs().text_color(f.text3).child("Download starts the whole torrent without waiting")),
+                        .child(div().text_color(f.text1).child(title))
+                        .children(text.lines().map(|line| div().text_xs().text_color(f.text2).child(line.to_string())).collect::<Vec<_>>()),
                 )
                 .into_any_element();
         };
@@ -273,7 +262,8 @@ impl Render for ChooseFiles {
                         files_text(total.file_count),
                         format_size(total.wanted_size)
                     )))
-                    .child(Button::new("choose-all").label("Select All").min_w(px(96.)).on_click(cx.listener(|this, _, _, cx| {
+                    // Jedan fajl: vidi se šta je, ali nema šta da se bira
+                    .when(tree.file_count() > 1, |d| d.child(Button::new("choose-all").label("Select All").min_w(px(96.)).on_click(cx.listener(|this, _, _, cx| {
                         if let Some(tree) = &mut this.tree {
                             tree.select_all();
                         }
@@ -284,7 +274,7 @@ impl Render for ChooseFiles {
                             tree.select_none();
                         }
                         cx.notify();
-                    }))),
+                    })))),
             )
             .child(
                 crate::widgets::card(&f)
@@ -315,13 +305,16 @@ fn collect_folders(node: &FolderNode, all: bool, top: bool, out: &mut HashSet<St
     }
 }
 
-/// Dijalog za torrent koji je upravo dodat zaustavljen
-pub fn open(view: WeakEntity<AppView>, id: i32, name: String, window: &mut Window, cx: &mut App) {
-    let chooser = cx.new(|cx| ChooseFiles::new(view, id, name, window, cx));
+/// Dijalog za torrent koji je upravo dodat
+fn open(name: String, decision: oneshot::Sender<Decision>, window: &mut Window, cx: &mut App) -> Entity<ChooseFiles> {
+    let chooser = cx.new(|_| ChooseFiles { name, percent: 0., slow: false, tree: None, expanded: HashSet::new(), decision: Some(decision) });
+    let shown = chooser.clone();
     window.open_dialog(cx, move |dialog, _, cx| {
         let f = fluent(cx).clone();
         let (c_cancel, c_ok, c_close) = (chooser.clone(), chooser.clone(), chooser.clone());
-        let can_download = chooser.read(cx).tree.as_ref().is_none_or(|t| t.total_wanted() > 0);
+        let state = chooser.read(cx);
+        let can_download = state.tree.as_ref().is_none_or(|t| t.total_wanted() > 0);
+        let label = choose::download_label(state.tree.is_some(), state.slow);
         dialog
             .bg(f.chrome_solid)
             .title("Choose Files")
@@ -335,12 +328,12 @@ pub fn open(view: WeakEntity<AppView>, id: i32, name: String, window: &mut Windo
                     .justify_end()
                     .gap_2()
                     .child(Button::new("choose-cancel").label("Cancel").min_w(px(96.)).on_click(move |_, window, cx| {
-                        c_cancel.update(cx, |this, cx| this.cancel(window, cx));
+                        c_cancel.update(cx, |this, _| this.cancel());
                         window.close_dialog(cx);
                     }))
                     .child(
                         Button::new("choose-ok")
-                            .label("Download")
+                            .label(label)
                             .primary()
                             .min_w(px(96.))
                             .disabled(!can_download)
@@ -348,6 +341,7 @@ pub fn open(view: WeakEntity<AppView>, id: i32, name: String, window: &mut Windo
                     ),
             )
             // Esc / X: kao Cancel (torrent je dodat samo zbog ovog izbora)
-            .on_close(move |_, window, cx| c_close.update(cx, |this, cx| this.cancel(window, cx)))
+            .on_close(move |_, _, cx| c_close.update(cx, |this, _| this.cancel()))
     });
+    shown
 }

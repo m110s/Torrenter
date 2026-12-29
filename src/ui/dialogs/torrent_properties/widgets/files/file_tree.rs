@@ -391,7 +391,7 @@ fn build_file_tree_group(
     });
     if !root.name.is_empty() {
         group.set_description(Some(&format!("📁 {}", escape(&root.name))));
-    } else {
+    } else if !root.folders.is_empty() {
         group.set_description(Some("Click a folder to open it"));
     }
 

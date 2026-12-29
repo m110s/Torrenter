@@ -24,6 +24,9 @@ pub async fn fetch_snapshot(url: &str, selected: Option<i32>) -> Result<Snapshot
     // 1. Light fields for all torrents
     let mut torrents = client.get_torrents_light().await.map_err(|e| e.to_string())?;
 
+    // Magnets that only wait for their file list in the Choose Files dialog
+    crate::choose::take_probes(&mut client, &mut torrents).await;
+
     // 2. All fields only for the selected torrent (sidebar "Selected Torrent", piece map)
     let selected = selected.filter(|id| torrents.iter().any(|t| t.id == *id));
     if let Some(sel) = selected {

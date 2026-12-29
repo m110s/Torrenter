@@ -1,20 +1,18 @@
 //! Izbor fajlova pre preuzimanja (ideja: „torrent_choice“ iz rustyfiles; isto kao Windows).
-//! Torrent se doda zaustavljen (`add_paused`), u dijalogu se u stablu foldera (isto kao
-//! Properties › Files) bira šta se preuzima, pa **Download** isključi ostale fajlove i
-//! pokrene torrent. **Cancel** (i zatvaranje dijaloga, Esc) ukloni torrent — kao da nije
-//! ni dodat.
+//! Dijalog samo prikazuje događaje i šalje jednu odluku; sve sa daemonom radi
+//! `torrenter_core::choose` (tu piše i kako magnet dolazi do spiska fajlova).
 //!
-//! Magnet nema spisak fajlova dok metadata ne stigne od peer-ova; do tada dijalog čeka
-//! (sa procentom), a Download pokreće ceo torrent. Torrent sa jednim fajlom nema šta da
-//! se bira: pokreće se odmah, bez dijaloga.
+//! Spisak je isto stablo foldera kao Properties › Files. **Download** isključi neoznačene
+//! fajlove i pokrene torrent; **Cancel** (i zatvaranje dijaloga, Esc) ukloni torrent — kao
+//! da nije ni dodat. Magnet čeka da neko pošalje spisak; Download tada dodaje ceo torrent.
 
 use gtk::prelude::*;
 use libadwaita::prelude::*;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
-use torrenter_core::transmission::{AddSource, TorrentInfo};
+use torrenter_core::choose::{self, Decision, Event};
+use torrenter_core::transmission::AddSource;
 
 use crate::ui::dialogs::torrent_properties::widgets::files::file_tree::{
     create_choose_files_group, files_word, FileTreeState,
@@ -39,11 +37,10 @@ pub fn set_choose_files_enabled(enabled: bool) {
     }
 }
 
-/// Dodaj torrent: odmah (opcija isključena) ili zaustavljen, pa izbor fajlova
+/// Dodaj torrent: odmah (opcija isključena) ili uz izbor fajlova
 pub fn add_torrent(window: &libadwaita::ApplicationWindow, source: AddSource) {
     let url = crate::config::transmission_url();
-    // Magnet: spisak fajlova stiže tek sa metadata (često minutima) → odmah preuzimanje
-    if !choose_files_enabled() || source.is_magnet() {
+    if !choose_files_enabled() {
         gtk::glib::spawn_future_local(async move {
             crate::run_on_tokio(async move {
                 let mut client = match crate::get_transmission_client(&url) {
@@ -68,256 +65,232 @@ pub fn add_torrent(window: &libadwaita::ApplicationWindow, source: AddSource) {
         return;
     }
 
+    let (event_tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let (decision_tx, decision_rx) = tokio::sync::oneshot::channel();
+    crate::TOKIO_RUNTIME.spawn(choose::run(url.clone(), source, event_tx, decision_rx));
+
     let window = window.clone();
     gtk::glib::spawn_future_local(async move {
-        let added = crate::run_on_tokio(async move {
-            let mut client = crate::get_transmission_client(&url).map_err(|e| e.to_string())?;
-            let added = client.add_paused(&source).await.map_err(|e| e.to_string());
-            if let Some(session_id) = &client.session_id {
-                crate::update_client_session_id(&url, session_id.clone());
+        let mut decision_tx = Some(decision_tx);
+        let mut dialog: Option<ChooseDialog> = None;
+        // Petlja živi i posle zatvaranja dijaloga — do kraja posla u `choose::run`
+        while let Some(event) = events.recv().await {
+            match event {
+                Event::Added { name } => {
+                    if let Some(tx) = decision_tx.take() {
+                        dialog = Some(ChooseDialog::open(&window, &name, tx));
+                    }
+                }
+                Event::Duplicate { name } => {
+                    crate::ui::window::show_app_toast(&format!("“{}” is already in the list", name));
+                }
+                Event::Waiting { percent, slow } => {
+                    if let Some(d) = &dialog {
+                        d.show_waiting(percent, slow);
+                    }
+                }
+                Event::Files(torrent) => {
+                    if let Some(d) = &dialog {
+                        d.show_files(&torrent, &url);
+                    }
+                }
+                Event::Gone => {
+                    if let Some(d) = &dialog {
+                        d.dialog.close();
+                    }
+                }
+                Event::Failed(e) => {
+                    eprintln!("❌ Add torrent: {}", e);
+                    crate::ui::window::show_app_toast(&format!("Could not add the torrent: {}", e));
+                    if let Some(d) = &dialog {
+                        d.dialog.close();
+                    }
+                }
+                Event::Changed => crate::ui::torrent_list::trigger_immediate_refresh(),
             }
-            added
-        })
-        .await;
-        crate::ui::torrent_list::trigger_immediate_refresh();
-        match added {
-            Some(Ok(added)) if added.duplicate => {
-                crate::ui::window::show_app_toast(&format!("“{}” is already in the list", added.name));
-            }
-            Some(Ok(added)) => open(&window, added.id, added.name),
-            Some(Err(e)) => crate::ui::window::show_app_toast(&format!("Could not add the torrent: {}", e)),
-            None => {}
         }
     });
 }
 
-/// Dijalog za torrent `id` koji je upravo dodat zaustavljen
-fn open(window: &libadwaita::ApplicationWindow, id: i32, name: String) {
-    let url = crate::config::transmission_url();
-    // Download ili Cancel je već urađen — zatvaranje dijaloga tada ništa ne briše
-    let done = Rc::new(Cell::new(false));
-    let tree: Rc<RefCell<Option<Rc<FileTreeState>>>> = Rc::default();
+struct ChooseDialog {
+    dialog: libadwaita::Dialog,
+    title: libadwaita::WindowTitle,
+    stack: gtk::Stack,
+    waiting: libadwaita::StatusPage,
+    files_page: libadwaita::PreferencesPage,
+    select_all: gtk::Button,
+    select_none: gtk::Button,
+    download: gtk::Button,
+    tree: Rc<RefCell<Option<Rc<FileTreeState>>>>,
+}
 
-    let title = libadwaita::WindowTitle::new("Choose Files", &name);
-    let header = libadwaita::HeaderBar::new();
-    header.set_title_widget(Some(&title));
+impl ChooseDialog {
+    fn open(
+        window: &libadwaita::ApplicationWindow,
+        name: &str,
+        decision: tokio::sync::oneshot::Sender<Decision>,
+    ) -> Self {
+        let decision = Rc::new(RefCell::new(Some(decision)));
+        let tree: Rc<RefCell<Option<Rc<FileTreeState>>>> = Rc::default();
 
-    let waiting = libadwaita::StatusPage::builder()
-        .title("Getting the File List")
-        .description(waiting_text(0.0))
-        .build();
-    waiting.set_paintable(Some(&libadwaita::SpinnerPaintable::new(Some(&waiting))));
-    let files_page = libadwaita::PreferencesPage::new();
-    let stack = gtk::Stack::new();
-    stack.set_transition_type(gtk::StackTransitionType::Crossfade);
-    stack.add_named(&waiting, Some("wait"));
-    stack.add_named(&files_page, Some("tree"));
-    stack.set_visible_child_name("wait");
+        let title = libadwaita::WindowTitle::new("Choose Files", name);
+        let header = libadwaita::HeaderBar::new();
+        header.set_title_widget(Some(&title));
 
-    let root_toolbar = libadwaita::ToolbarView::new();
-    root_toolbar.add_top_bar(&header);
-    root_toolbar.set_content(Some(&stack));
-    let root_page = libadwaita::NavigationPage::builder()
-        .title("Choose Files")
-        .child(&root_toolbar)
-        .build();
-    // Folderi se otvaraju kao podstrane (isto kao Properties › Files)
-    let nav = libadwaita::NavigationView::new();
-    nav.add(&root_page);
+        let waiting = libadwaita::StatusPage::builder()
+            .build();
+        waiting.set_paintable(Some(&libadwaita::SpinnerPaintable::new(Some(&waiting))));
+        let files_page = libadwaita::PreferencesPage::new();
+        let stack = gtk::Stack::new();
+        stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+        stack.add_named(&waiting, Some("wait"));
+        stack.add_named(&files_page, Some("tree"));
+        stack.set_visible_child_name("wait");
 
-    let select_all = gtk::Button::with_label("Select All");
-    let select_none = gtk::Button::with_label("Select None");
-    for b in [&select_all, &select_none] {
-        b.add_css_class("flat");
-        b.set_sensitive(false);
+        let root_toolbar = libadwaita::ToolbarView::new();
+        root_toolbar.add_top_bar(&header);
+        root_toolbar.set_content(Some(&stack));
+        let root_page = libadwaita::NavigationPage::builder()
+            .title("Choose Files")
+            .child(&root_toolbar)
+            .build();
+        // Folderi se otvaraju kao podstrane (isto kao Properties › Files)
+        let nav = libadwaita::NavigationView::new();
+        nav.add(&root_page);
+
+        let select_all = gtk::Button::with_label("Select All");
+        let select_none = gtk::Button::with_label("Select None");
+        for b in [&select_all, &select_none] {
+            b.add_css_class("flat");
+            b.set_sensitive(false);
+        }
+        let cancel = gtk::Button::with_label("Cancel");
+        let download = gtk::Button::with_label("Download");
+        download.add_css_class("suggested-action");
+        download.set_tooltip_text(Some("Download the checked files"));
+
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        bar.set_margin_top(12);
+        bar.set_margin_bottom(12);
+        bar.set_margin_start(12);
+        bar.set_margin_end(12);
+        bar.append(&select_all);
+        bar.append(&select_none);
+        let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        spacer.set_hexpand(true);
+        bar.append(&spacer);
+        bar.append(&cancel);
+        bar.append(&download);
+
+        let outer = libadwaita::ToolbarView::new();
+        outer.set_content(Some(&nav));
+        outer.add_bottom_bar(&bar);
+        outer.set_bottom_bar_style(libadwaita::ToolbarStyle::Raised);
+
+        let dialog = libadwaita::Dialog::builder()
+            .title("Choose Files")
+            .content_width(600)
+            .content_height(640)
+            .child(&outer)
+            .build();
+
+        download.connect_clicked({
+            let decision = decision.clone();
+            let tree = tree.clone();
+            let dialog = dialog.downgrade();
+            move |_| {
+                if let Some(tx) = decision.borrow_mut().take() {
+                    let skipped = tree.borrow().as_ref().map(|s| s.skipped()).unwrap_or_default();
+                    let _ = tx.send(Decision::Download { skipped });
+                }
+                if let Some(dialog) = dialog.upgrade() {
+                    dialog.close();
+                }
+            }
+        });
+        cancel.connect_clicked({
+            let dialog = dialog.downgrade();
+            move |_| {
+                if let Some(dialog) = dialog.upgrade() {
+                    dialog.close();
+                }
+            }
+        });
+        select_all.connect_clicked({
+            let tree = tree.clone();
+            move |_| {
+                if let Some(state) = tree.borrow().as_ref() {
+                    state.select_all();
+                }
+            }
+        });
+        select_none.connect_clicked({
+            let tree = tree.clone();
+            move |_| {
+                if let Some(state) = tree.borrow().as_ref() {
+                    state.select_none();
+                }
+            }
+        });
+        // Zatvaranje bez Download (Cancel, X, Esc) = torrent se uklanja
+        dialog.connect_closed(move |_| {
+            if let Some(tx) = decision.borrow_mut().take() {
+                let _ = tx.send(Decision::Cancel);
+            }
+        });
+
+        let this = Self {
+            dialog,
+            title,
+            stack,
+            waiting,
+            files_page,
+            select_all,
+            select_none,
+            download,
+            tree,
+        };
+        this.show_waiting(0.0, false);
+        this.dialog.present(Some(window));
+        this
     }
-    let cancel = gtk::Button::with_label("Cancel");
-    let download = gtk::Button::with_label("Download");
-    download.add_css_class("suggested-action");
-    download.set_tooltip_text(Some("Download the checked files"));
 
-    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    bar.set_margin_top(12);
-    bar.set_margin_bottom(12);
-    bar.set_margin_start(12);
-    bar.set_margin_end(12);
-    bar.append(&select_all);
-    bar.append(&select_none);
-    let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    spacer.set_hexpand(true);
-    bar.append(&spacer);
-    bar.append(&cancel);
-    bar.append(&download);
+    fn show_waiting(&self, percent: f64, slow: bool) {
+        let (title, text) = choose::waiting_text(percent, slow);
+        self.waiting.set_title(title);
+        self.waiting.set_description(Some(&text));
+        self.download.set_label(choose::download_label(false, slow));
+        self.download.set_tooltip_text(Some("Add the whole torrent without waiting for the file list"));
+    }
 
-    let outer = libadwaita::ToolbarView::new();
-    outer.set_content(Some(&nav));
-    outer.add_bottom_bar(&bar);
-    outer.set_bottom_bar_style(libadwaita::ToolbarStyle::Raised);
-
-    let dialog = libadwaita::Dialog::builder()
-        .title("Choose Files")
-        .content_width(600)
-        .content_height(640)
-        .child(&outer)
-        .build();
-
-    // Download: isključi neoznačene fajlove i pokreni torrent
-    let start = {
-        let done = done.clone();
-        let tree = tree.clone();
-        let dialog = dialog.downgrade();
-        let url = url.clone();
-        Rc::new(move || {
-            if done.replace(true) {
-                return;
-            }
-            let skipped = tree.borrow().as_ref().map(|s| s.skipped()).unwrap_or_default();
-            let url = url.clone();
-            gtk::glib::spawn_future_local(async move {
-                crate::run_on_tokio(async move {
-                    let Ok(mut client) = crate::get_transmission_client(&url) else { return };
-                    if !skipped.is_empty() {
-                        if let Err(e) = client.set_files_wanted(id, skipped, false).await {
-                            eprintln!("❌ Failed to skip files of torrent {}: {}", id, e);
-                        }
-                    }
-                    if let Err(e) = client.set_torrent_action(id, "torrent-start").await {
-                        eprintln!("❌ Failed to start torrent {}: {}", id, e);
-                    }
-                })
-                .await;
-                crate::ui::torrent_list::trigger_immediate_refresh();
-            });
-            if let Some(dialog) = dialog.upgrade() {
-                dialog.close();
-            }
-        })
-    };
-    download.connect_clicked({
-        let start = start.clone();
-        move |_| start()
-    });
-    cancel.connect_clicked({
-        let dialog = dialog.downgrade();
-        move |_| {
-            if let Some(dialog) = dialog.upgrade() {
-                dialog.close();
-            }
+    fn show_files(&self, torrent: &torrenter_core::transmission::TorrentInfo, url: &str) {
+        if self.tree.borrow().is_some() {
+            return;
         }
-    });
-    select_all.connect_clicked({
-        let tree = tree.clone();
-        move |_| {
-            if let Some(state) = tree.borrow().as_ref() {
-                state.select_all();
-            }
+        let (group, state) = create_choose_files_group(torrent, url);
+        self.files_page.add(&group);
+        // Ime torrenta (kod magneta iz linka, sada pravo) ostaje iznad spiska
+        self.title.set_title(&torrent.name);
+        self.download.set_label(choose::download_label(true, false));
+        self.download.set_tooltip_text(Some("Download the checked files"));
+        let title = self.title.downgrade();
+        let download = self.download.downgrade();
+        state.register(Box::new(move |state| {
+            let (Some(title), Some(download)) = (title.upgrade(), download.upgrade()) else {
+                return false;
+            };
+            let (wanted, total, size) = state.wanted_summary();
+            title.set_subtitle(&format!("{} of {}  •  {}", wanted, files_word(total), format_size(size)));
+            download.set_sensitive(wanted > 0);
+            true
+        }));
+        // Jedan fajl: vidi se šta je, ali nema šta da se bira
+        let many = state.file_count() > 1;
+        for b in [&self.select_all, &self.select_none] {
+            b.set_sensitive(many);
+            b.set_visible(many);
         }
-    });
-    select_none.connect_clicked({
-        let tree = tree.clone();
-        move |_| {
-            if let Some(state) = tree.borrow().as_ref() {
-                state.select_none();
-            }
-        }
-    });
-
-    // Zatvaranje bez Download (Cancel, X, Esc) = torrent se uklanja
-    dialog.connect_closed({
-        let done = done.clone();
-        let url = url.clone();
-        move |_| {
-            if done.replace(true) {
-                return;
-            }
-            let url = url.clone();
-            gtk::glib::spawn_future_local(async move {
-                crate::run_on_tokio(async move {
-                    if let Ok(mut client) = crate::get_transmission_client(&url) {
-                        if let Err(e) = client.remove_torrent(id, false).await {
-                            eprintln!("❌ Failed to remove torrent {}: {}", id, e);
-                        }
-                    }
-                })
-                .await;
-                crate::ui::torrent_list::trigger_immediate_refresh();
-            });
-        }
-    });
-
-    dialog.present(Some(window));
-
-    // Čekaj spisak fajlova (magnet: dok metadata ne stigne)
-    let dialog_weak = dialog.downgrade();
-    gtk::glib::spawn_future_local(async move {
-        loop {
-            if done.get() || dialog_weak.upgrade().is_none() {
-                break;
-            }
-            let fetch_url = url.clone();
-            let info: Option<Result<Option<TorrentInfo>, String>> = crate::run_on_tokio(async move {
-                let mut client = crate::get_transmission_client(&fetch_url).map_err(|e| e.to_string())?;
-                client.get_file_list(id).await.map_err(|e| e.to_string())
-            })
-            .await;
-            if done.get() {
-                break;
-            }
-            match info {
-                // Torrent je uklonjen spolja — nema šta da se bira
-                Some(Ok(None)) => {
-                    done.set(true);
-                    if let Some(dialog) = dialog_weak.upgrade() {
-                        dialog.close();
-                    }
-                    break;
-                }
-                Some(Ok(Some(t))) => {
-                    if !t.name.is_empty() {
-                        title.set_subtitle(&t.name);
-                    }
-                    let files = t.files.as_ref().map_or(0, |f| f.len());
-                    if files == 1 {
-                        start();
-                        break;
-                    }
-                    if files > 1 {
-                        let (group, state) = create_choose_files_group(&t, &url);
-                        files_page.add(&group);
-                        let title = title.downgrade();
-                        let download = download.downgrade();
-                        state.register(Box::new(move |state| {
-                            let (Some(title), Some(download)) = (title.upgrade(), download.upgrade()) else {
-                                return false;
-                            };
-                            let (wanted, total, size) = state.wanted_summary();
-                            title.set_subtitle(&format!(
-                                "{} of {}  •  {}",
-                                wanted,
-                                files_word(total),
-                                format_size(size)
-                            ));
-                            download.set_sensitive(wanted > 0);
-                            true
-                        }));
-                        *tree.borrow_mut() = Some(state);
-                        select_all.set_sensitive(true);
-                        select_none.set_sensitive(true);
-                        stack.set_visible_child_name("tree");
-                        break;
-                    }
-                    waiting.set_description(Some(&waiting_text(t.metadata_percent_complete)));
-                }
-                _ => {}
-            }
-            gtk::glib::timeout_future(Duration::from_millis(800)).await;
-        }
-    });
-}
-
-fn waiting_text(metadata: f64) -> String {
-    format!(
-        "Asking peers for the torrent's file list… {:.0}%\nDownload starts the whole torrent without waiting",
-        metadata * 100.0
-    )
+        *self.tree.borrow_mut() = Some(state);
+        self.stack.set_visible_child_name("tree");
+    }
 }

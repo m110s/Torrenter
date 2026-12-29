@@ -319,8 +319,7 @@ pub enum AddSource {
 
 impl AddSource {
     /// A magnet link: its file list arrives only after the metadata is fetched
-    /// from peers (often minutes), so it is not offered for choosing files and
-    /// starts right away.
+    /// from peers (see `choose`)
     pub fn is_magnet(&self) -> bool {
         matches!(self, AddSource::Link(link) if link.trim_start().get(..7).is_some_and(|p| p.eq_ignore_ascii_case("magnet:")))
     }
@@ -645,7 +644,20 @@ impl TransmissionClient {
     /// (`filename`) or base64 `.torrent` data (`metainfo`). Returns the new torrent, or the
     /// one already in the list (`duplicate`).
     pub async fn add_paused(&mut self, source: &AddSource) -> anyhow::Result<AddedTorrent> {
-        let mut arguments = serde_json::json!({ "paused": true });
+        self.add_torrent(source, true, None).await
+    }
+
+    /// `download_dir` None = the daemon's own folder
+    pub async fn add_torrent(
+        &mut self,
+        source: &AddSource,
+        paused: bool,
+        download_dir: Option<&str>,
+    ) -> anyhow::Result<AddedTorrent> {
+        let mut arguments = serde_json::json!({ "paused": paused });
+        if let Some(dir) = download_dir {
+            arguments["download-dir"] = serde_json::json!(dir);
+        }
         match source {
             AddSource::Link(link) => arguments["filename"] = serde_json::json!(link),
             AddSource::Metainfo(data) => arguments["metainfo"] = serde_json::json!(data),
@@ -681,6 +693,38 @@ impl TransmissionClient {
             .await?
             .into_iter()
             .next())
+    }
+
+    /// Where the daemon keeps the `.torrent` (or `.magnet`) file of a torrent
+    pub async fn get_torrent_file_path(&mut self, id: i32) -> anyhow::Result<Option<String>> {
+        let response = self
+            .make_request("torrent-get", serde_json::json!({ "ids": [id], "fields": ["torrentFile"] }))
+            .await?;
+        Ok(response
+            .arguments
+            .as_ref()
+            .and_then(|a| a.pointer("/torrents/0/torrentFile"))
+            .and_then(|p| p.as_str())
+            .map(str::to_string))
+    }
+
+    /// The daemon's folder for new torrents
+    pub async fn get_download_dir(&mut self) -> anyhow::Result<String> {
+        let response = self.make_request("session-get", serde_json::json!({ "fields": ["download-dir"] })).await?;
+        response
+            .arguments
+            .as_ref()
+            .and_then(|a| a.get("download-dir"))
+            .and_then(|d| d.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| anyhow::anyhow!("session-get: no download-dir"))
+    }
+
+    /// Change the folder of a torrent without moving its files
+    pub async fn set_location(&mut self, id: i32, dir: &str) -> anyhow::Result<()> {
+        self.make_request("torrent-set-location", serde_json::json!({ "ids": [id], "location": dir, "move": false }))
+            .await?;
+        Ok(())
     }
 
     // Ažurirana metoda za fajlove - prima base64 string umesto file path
