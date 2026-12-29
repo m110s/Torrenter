@@ -26,7 +26,7 @@ const TRACKER_ROWS_LOW: usize = 3;
 /// Iznad linije limita ostaje 1/8 njegove visine, za kratke skokove preko limita
 const LIMIT_HEADROOM: i64 = 8;
 
-type Limits = (Option<u32>, Option<u32>);
+pub type Limits = (Option<u32>, Option<u32>);
 
 /// Ono što ne stiže sa torrentom: istorija brzina, globalni limiti, kornjača
 pub struct Live {
@@ -87,6 +87,73 @@ fn section(d: &Density, title: &str, suffix: Option<AnyElement>, fill: bool, bod
         )
         .child(body)
         .into_any_element()
+}
+
+/// Kartica sa brzinom jednog torrenta za poslednji minut: Download i Upload. Bez limita uz natpis
+/// stoji najveća brzina. Visinu i padding dodaje pozivalac (tabovi se rastežu, Classic ne).
+pub fn chart_card(series: [&[i64]; 2], limits: Option<Limits>, big_speed: bool, gap: f32, f: &Fluent) -> Stateful<Div> {
+    let column = |title: &'static str, series: &[i64], limit: Option<Option<u32>>| {
+        let peak = series.iter().copied().max().unwrap_or(0);
+        let value = match limit {
+            Some(Some(limit)) => format!("Limit {} KB/s", limit),
+            Some(None) => "No limit".to_string(),
+            None => format!("Peak {}", format_speed(peak)),
+        };
+        // Transmission: 1 KB = 1000 B
+        let limit = limit.flatten().filter(|l| *l > 0).map(|l| l as i64 * 1000);
+        let scale = limit.map_or(peak, |l| l + l / LIMIT_HEADROOM);
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(s(gap))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(s(6.))
+                    .text_xs()
+                    .child(div().flex_1().font_weight(FontWeight::BOLD).child(title))
+                    .child(div().flex_none().text_color(f.text2).child(value)),
+            )
+            // Isto kao na pločicama iznad liste
+            .when(big_speed, |column| {
+                let speed = speed_text(series.last().copied().unwrap_or(0));
+                column.child(div().flex_none().text_size(s(17.)).font_weight(FontWeight::BOLD).truncate().child(speed))
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    // Tanke linije na četvrtinama — kartica nije prazna ni bez prenosa
+                    .children((0..4).map(|i| {
+                        div().absolute().left_0().right_0().top(relative(i as f32 / 4.)).h(px(1.)).bg(f.accent.opacity(0.12))
+                    }))
+                    .child(div().absolute().inset_0().child(speed_bars(series, scale, f)))
+                    // Isprekidana linija od crtica (GPUI ne crta `border_dashed` na elementu bez visine)
+                    .children(limit.map(|limit| {
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .top(relative(1. - limit as f32 / scale as f32))
+                            .h(px(2.))
+                            .overflow_hidden()
+                            .flex()
+                            .gap(px(3.))
+                            .children((0..60).map(|_| div().flex_none().w(px(5.)).h_full().bg(rgb(LIMIT_COLOR))))
+                    })),
+            )
+    };
+    card(f)
+        .id("torrent-chart")
+        .tip("Speed of this torrent in the last minute")
+        .flex()
+        .gap(s(20.))
+        .child(column("Download", series[0], limits.map(|l| l.0)))
+        .child(column("Upload", series[1], limits.map(|l| l.1)))
 }
 
 /// Ikonica, naslov i vrednost, svako u jednom redu
@@ -215,72 +282,11 @@ impl PropertiesView {
     fn speed_chart(&self, limits: Option<Limits>, d: &Density, f: &Fluent) -> Option<AnyElement> {
         let live = &self.panel.as_ref()?.live;
         let height = d.chart?;
-        let column = |title: &'static str, series: &[i64], limit: Option<Option<u32>>| {
-            let peak = series.iter().copied().max().unwrap_or(0);
-            let value = match limit {
-                Some(Some(limit)) => format!("Limit {} KB/s", limit),
-                Some(None) => "No limit".to_string(),
-                None => format!("Peak {}", format_speed(peak)),
-            };
-            // Transmission: 1 KB = 1000 B
-            let limit = limit.flatten().filter(|l| *l > 0).map(|l| l as i64 * 1000);
-            let scale = limit.map_or(peak, |l| l + l / LIMIT_HEADROOM);
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(s(d.title_gap.min(8.)))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(s(6.))
-                        .text_xs()
-                        .child(div().flex_1().font_weight(FontWeight::BOLD).child(title))
-                        .child(div().flex_none().text_color(f.text2).child(value)),
-                )
-                // Isto kao na pločicama iznad liste
-                .when(d.big_speed, |column| {
-                    let speed = speed_text(series.last().copied().unwrap_or(0));
-                    column.child(div().flex_none().text_size(s(17.)).font_weight(FontWeight::BOLD).truncate().child(speed))
-                })
-                .child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_h_0()
-                        // Tanke linije na četvrtinama — kartica nije prazna ni bez prenosa
-                        .children((0..4).map(|i| {
-                            div().absolute().left_0().right_0().top(relative(i as f32 / 4.)).h(px(1.)).bg(f.accent.opacity(0.12))
-                        }))
-                        .child(div().absolute().inset_0().child(speed_bars(series, scale, f)))
-                        // Isprekidana linija od crtica (GPUI ne crta `border_dashed` na elementu bez visine)
-                        .children(limit.map(|limit| {
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .top(relative(1. - limit as f32 / scale as f32))
-                                .h(px(2.))
-                                .overflow_hidden()
-                                .flex()
-                                .gap(px(3.))
-                                .children((0..60).map(|_| div().flex_none().w(px(5.)).h_full().bg(rgb(LIMIT_COLOR))))
-                        })),
-                )
-        };
-        let chart = card(f)
-            .id("torrent-chart")
-            .tip("Speed of this torrent in the last minute")
+        let card = chart_card([&live.down, &live.up], limits, d.big_speed, d.title_gap.min(8.), f)
             .flex_auto()
             .min_h(s(height))
-            .p(s(if height < 80. { 8. } else { 12. }))
-            .flex()
-            .gap(s(20.))
-            .child(column("Download", &live.down, limits.map(|l| l.0)))
-            .child(column("Upload", &live.up, limits.map(|l| l.1)));
-        Some(section(d, "Torrent Speed", None, true, chart))
+            .p(s(if height < 80. { 8. } else { 12. }));
+        Some(section(d, "Torrent Speed", None, true, card))
     }
 
     // ── Info ────────────────────────────────────────────────────────────────

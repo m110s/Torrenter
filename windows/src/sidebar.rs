@@ -6,7 +6,7 @@ use crate::AppView;
 use crate::density::{Density, LINE_HEIGHT, TITLE};
 use crate::fluent::{Fluent, glyph, glyph_sized, icon, s};
 use crate::layout::SidebarLayout;
-use crate::properties::panel::TABS;
+use crate::properties::panel::{TABS, chart_card};
 use crate::widgets::{Tip as _, card, cell, eta_cell, pair_row, pair_row_sized, pairs, sidebar_tabs};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -15,6 +15,9 @@ use torrenter_core::wanted::*;
 use torrenter_core::{format_duration, format_size, format_speed, format_time_ago};
 
 pub use torrenter_core::live::{SPEED_SAMPLES, SpeedHistory};
+
+/// Classic: visina kartice Torrent Speed (Linux: `CLASSIC_HEIGHT` u speed_chart.rs)
+const CHART_CARD: f32 = 126.;
 
 impl AppView {
     /// ↓ / ↑ cele sesije (session-stats, ili zbir torrenta dok ih nema)
@@ -256,6 +259,9 @@ impl AppView {
         };
         let active = t.activity_date.filter(|d| *d > 0).map(format_time_ago).unwrap_or_else(|| "—".into());
 
+        let history = self.torrent_hist.get(&t.id);
+        let [down, up] = [false, true].map(|upload| history.map(|h| h.series(upload)).unwrap_or_default());
+
         content
             .child(
                 card(f)
@@ -263,13 +269,14 @@ impl AppView {
                     .flex()
                     .child(crate::why::why_row(t, self.why_slow(t), icon::DOCUMENT, true, app, f)),
             )
+            .child(section(f, "Torrent Speed"))
+            .child(chart_card([&down, &up], None, true, 8., f).h(s(CHART_CARD)).p(s(12.)))
             .child(section(f, "Torrent Info"))
             .child(pairs(f, vec![[size_cell, cell(icon::DOWNLOAD, "Progress", format!("{:.1}%", progress * 100.0))]]))
             .child(section(f, "Torrent Transfer"))
             .child(pairs(
                 f,
                 vec![
-                    [cell(icon::CHEVRON_DOWN, "Download", format!("↓ {}", speed(t.rate_download))), cell(icon::CHEVRON_UP, "Upload", format!("↑ {}", speed(t.rate_upload)))],
                     [
                         cell(icon::CHEVRON_DOWN, "Session DL", format_size((t.downloaded_ever - d0).max(0))),
                         cell(icon::CHEVRON_UP, "Session UL", format_size((t.uploaded_ever - u0).max(0))),

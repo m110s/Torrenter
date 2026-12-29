@@ -333,6 +333,9 @@ pub async fn update_torrent_list(
             crate::ui::fixes::update(&torrents);
             crate::ui::tiles::update_tiles(&torrents, total_download_speed, total_upload_speed);
 
+            // Istorija za grafikon izabranog torrenta (oba izgleda), pre nego što se nacrta
+            crate::ui::properties_panel::widgets::speed_chart::record_torrent_speeds(&torrents);
+
             // Update sidebar widgets
             update_sidebar(
                 &sidebar_widgets,
@@ -344,8 +347,6 @@ pub async fn update_torrent_list(
 
             render_torrent_list(&torrents);
 
-            // Istorija za grafikon izabranog torrenta teče i u izgledu Classic
-            crate::ui::properties_panel::widgets::speed_chart::record_torrent_speeds(&torrents);
             // Posle liste: ona bira torrent na startu i kad izabrani nestane (autoselect)
             crate::ui::sidebar_layout::refresh_panel();
         }
@@ -516,6 +517,7 @@ fn update_sidebar(
 /// Updates sidebar with selected torrent info
 fn update_selected_torrent_info(widgets: &SidebarWidgets, torrent: &TorrentInfo) {
     widgets.torrent_file.show(torrent);
+    widgets.torrent_chart.show(Some(torrent.id));
 
     // Size/Progress: samo wanted fajlovi kad su neki preskočeni (✴️) — isto kao lista i Properties
     if super::wanted_files::should_show_wanted_size(torrent) {
@@ -541,13 +543,6 @@ fn update_selected_torrent_info(widgets: &SidebarWidgets, torrent: &TorrentInfo)
     }
 
     // Torrent Transfer
-    widgets
-        .torrent_download_speed
-        .set_subtitle(&format!("↓ {}", format_speed(torrent.rate_download)));
-    widgets
-        .torrent_upload_speed
-        .set_subtitle(&format!("↑ {}", format_speed(torrent.rate_upload)));
-
     // Session DL/UL - calculate as delta from app start baseline (same as Session Statistics)
     let baseline = TORRENT_SESSION_BASELINE.lock().unwrap();
     let (initial_dl, initial_ul) = baseline.get(&torrent.id).unwrap_or(&(0, 0));
@@ -667,11 +662,10 @@ fn update_selected_torrent_info(widgets: &SidebarWidgets, torrent: &TorrentInfo)
 /// Clears torrent info when no torrent is selected
 fn clear_torrent_info(widgets: &SidebarWidgets) {
     widgets.torrent_file.clear();
+    widgets.torrent_chart.show(None);
     widgets.torrent_size.set_subtitle("0 B");
     widgets.torrent_progress.set_subtitle("0%");
 
-    widgets.torrent_download_speed.set_subtitle("↓ 0 B/s");
-    widgets.torrent_upload_speed.set_subtitle("↑ 0 B/s");
     widgets.torrent_session_dl.set_subtitle("0 B");
     widgets.torrent_session_ul.set_subtitle("0 B");
     widgets.torrent_total_dl.set_subtitle("0 B");

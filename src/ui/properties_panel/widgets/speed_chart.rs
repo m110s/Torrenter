@@ -1,5 +1,5 @@
-//! Grafikon brzine izabranog torrenta (poslednji minut), u Info i Limits tabu. Stoji prvi i
-//! rasteže se, pa svi tabovi imaju istu visinu.
+//! Grafikon brzine izabranog torrenta (poslednji minut). U Info i Limits tabu stoji prvi i
+//! rasteže se, pa svi tabovi imaju istu visinu; u izgledu Classic ima stalnu visinu.
 //!
 //! Istorija se vodi za sve torrente u listi — grafikon je pun čim se torrent izabere.
 
@@ -27,6 +27,9 @@ pub fn record_torrent_speeds(torrents: &[TorrentInfo]) {
     });
 }
 
+/// ID koji Transmission ne dodeljuje: istorija je prazna
+const NO_TORRENT: i32 = -1;
+
 fn series(id: i32, upload: bool) -> Vec<i64> {
     HISTORY.with_borrow(|h| h.get(&id).map_or_else(Vec::new, |h| h.series(upload)))
 }
@@ -36,6 +39,8 @@ fn series(id: i32, upload: bool) -> Vec<i64> {
 const BIG_SPEED_HEIGHT: f64 = 58.0;
 /// Razmak između krupne brzine i stubića
 const BIG_SPEED_GAP: f64 = 6.0;
+/// Classic: visina krupne brzine i stubića zajedno
+const CLASSIC_HEIGHT: i32 = 66;
 
 /// Iznad linije limita ostaje 1/8 njegove visine, za kratke skokove preko limita
 const LIMIT_HEADROOM: i64 = 8;
@@ -53,7 +58,7 @@ struct Column {
 }
 
 impl Column {
-    fn new(title: &str, torrent_id: i32, upload: bool) -> Self {
+    fn new(title: &str, torrent_id: Rc<Cell<i32>>, upload: bool) -> Self {
         let title = gtk::Label::builder().label(title).xalign(0.0).hexpand(true).build();
         title.add_css_class("caption-heading");
         let value = gtk::Label::new(None);
@@ -77,7 +82,7 @@ impl Column {
             let speed = speed.clone();
             move |area, cr, width, height| {
                 let (width, mut height) = (width as f64, height as f64);
-                let series = series(torrent_id, upload);
+                let series = series(torrent_id.get(), upload);
                 if height >= BIG_SPEED_HEIGHT {
                     let used = speed.height() as f64 + BIG_SPEED_GAP;
                     cr.translate(0.0, used);
@@ -132,15 +137,17 @@ fn draw_grid(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, width: f64, heig
 #[derive(Clone)]
 pub struct TorrentSpeedChart {
     pub root: gtk::Box,
-    torrent_id: i32,
+    /// U izgledu Classic se menja sa izborom u listi
+    torrent_id: Rc<Cell<i32>>,
     down: Column,
     up: Column,
 }
 
 impl TorrentSpeedChart {
     pub fn new(torrent_id: i32) -> Self {
-        let down = Column::new("Download", torrent_id, false);
-        let up = Column::new("Upload", torrent_id, true);
+        let torrent_id = Rc::new(Cell::new(torrent_id));
+        let down = Column::new("Download", torrent_id.clone(), false);
+        let up = Column::new("Upload", torrent_id.clone(), true);
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 20);
         root.set_homogeneous(true);
         root.set_vexpand(true);
@@ -152,9 +159,27 @@ impl TorrentSpeedChart {
         Self { root, torrent_id, down, up }
     }
 
+    /// Izgled Classic: strana se skroluje, pa je visina stalna; torrent bira `show`
+    pub fn fixed() -> Self {
+        let chart = Self::new(NO_TORRENT);
+        chart.root.set_vexpand(false);
+        for column in [&chart.down, &chart.up] {
+            column.area.set_vexpand(false);
+            column.area.set_content_height(CLASSIC_HEIGHT);
+        }
+        chart.show(None);
+        chart
+    }
+
+    /// Prikaži ovaj torrent (`None` = nijedan nije izabran)
+    pub fn show(&self, torrent_id: Option<i32>) {
+        self.torrent_id.set(torrent_id.unwrap_or(NO_TORRENT));
+        self.update_peak();
+    }
+
     fn update_speed(&self) {
         for (column, upload) in [(&self.down, false), (&self.up, true)] {
-            column.speed.set_label(&speed_text(series(self.torrent_id, upload).last().copied().unwrap_or(0)));
+            column.speed.set_label(&speed_text(series(self.torrent_id.get(), upload).last().copied().unwrap_or(0)));
             column.area.queue_draw();
         }
     }
@@ -162,7 +187,7 @@ impl TorrentSpeedChart {
     /// Uz natpis stoji najveća brzina u poslednjem minutu
     pub fn update_peak(&self) {
         for (column, upload) in [(&self.down, false), (&self.up, true)] {
-            let peak = series(self.torrent_id, upload).into_iter().max().unwrap_or(0);
+            let peak = series(self.torrent_id.get(), upload).into_iter().max().unwrap_or(0);
             column.value.set_label(&format!("Peak {}", format_speed(peak)));
         }
         self.update_speed();

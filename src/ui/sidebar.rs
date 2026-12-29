@@ -6,6 +6,7 @@ use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use super::properties_panel::widgets::speed_chart::TorrentSpeedChart;
 use super::dialogs::add_torrent::show_add_dialog;
 use super::inline_row_list;
 use super::sidebar_tabs::{create_tabs_content, TabsWidgets};
@@ -109,12 +110,11 @@ pub struct SidebarWidgets {
 
     // Torrent Info
     pub torrent_file: super::why_row::WhyRow,
+    pub torrent_chart: TorrentSpeedChart,
     pub torrent_size: libadwaita::ActionRow,
     pub torrent_progress: libadwaita::ActionRow,
 
     // Torrent Transfer
-    pub torrent_download_speed: libadwaita::ActionRow,
-    pub torrent_upload_speed: libadwaita::ActionRow,
     pub torrent_session_dl: libadwaita::ActionRow,
     pub torrent_session_ul: libadwaita::ActionRow,
     pub torrent_total_dl: libadwaita::ActionRow,
@@ -255,15 +255,13 @@ fn create_classic_content(speed_chart: SpeedChart, tabs: TabsWidgets) -> (gtk::B
     content_box.append(&stats_section);
 
     // 3. Torrent Statistics Section
-    let (torrent_section, torrent_file, torrent_size, torrent_progress) =
+    let (torrent_section, torrent_file, torrent_chart, torrent_size, torrent_progress) =
         create_torrent_statistics_section();
     content_box.append(&torrent_section);
 
     // 4. Transfer Statistics Section (za selektovani torrent)
     let (
         transfer_section,
-        torrent_download_speed,
-        torrent_upload_speed,
         torrent_session_dl,
         torrent_session_ul,
         torrent_total_dl,
@@ -293,10 +291,9 @@ fn create_classic_content(speed_chart: SpeedChart, tabs: TabsWidgets) -> (gtk::B
         session_active,
         session_ratio,
         torrent_file,
+        torrent_chart,
         torrent_size,
         torrent_progress,
-        torrent_download_speed,
-        torrent_upload_speed,
         torrent_session_dl,
         torrent_session_ul,
         torrent_total_dl,
@@ -545,16 +542,16 @@ fn create_session_statistics_section() -> (
 fn create_torrent_statistics_section() -> (
     gtk::Widget,
     super::why_row::WhyRow,
+    TorrentSpeedChart,
     libadwaita::ActionRow,
     libadwaita::ActionRow,
 ) {
     let container = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    container.set_margin_top(8);
 
     // Horizontalna linija separator
     let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
     separator.set_margin_top(8);
-    separator.set_margin_bottom(12);
+    separator.set_margin_bottom(4);
     separator.set_opacity(0.7);
     container.append(&separator);
 
@@ -568,7 +565,14 @@ fn create_torrent_statistics_section() -> (
 
     container.append(&file_group);
 
-    // 2. Torrent Info - Size | Progress
+    // 2. Brzina tog torrenta za poslednji minut
+    let chart_group = libadwaita::PreferencesGroup::new();
+    chart_group.set_title("Torrent Speed");
+    let chart = TorrentSpeedChart::fixed();
+    chart_group.add(&chart.root);
+    container.append(&chart_group);
+
+    // 3. Torrent Info - Size | Progress
     let size_progress_group = libadwaita::PreferencesGroup::new();
     size_progress_group.set_title("Torrent Info");
 
@@ -604,7 +608,7 @@ fn create_torrent_statistics_section() -> (
 
     container.append(&size_progress_group);
 
-    (container.upcast(), file_info_row, size_row, progress_row)
+    (container.upcast(), file_info_row, chart, size_row, progress_row)
 }
 
 /// Creates Transfer Statistics section for selected torrent
@@ -617,44 +621,11 @@ fn create_transfer_statistics_section() -> (
     libadwaita::ActionRow,
     libadwaita::ActionRow,
     libadwaita::ActionRow,
-    libadwaita::ActionRow,
-    libadwaita::ActionRow,
 ) {
     let transfer_group = libadwaita::PreferencesGroup::new();
     transfer_group.set_title("Torrent Transfer");
 
-    // Red 1: Download | Upload (trenutna brzina tog torrenta)
-    let speed_container = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    speed_container.set_homogeneous(true);
-    speed_container.set_margin_start(0);
-    speed_container.set_margin_end(0);
-
-    let download_speed_row = libadwaita::ActionRow::builder()
-        .title("Download")
-        .subtitle("↓ 0 B/s")
-        .build();
-    let dl_speed_icon = gtk::Image::from_icon_name("go-down-symbolic");
-    dl_speed_icon.set_pixel_size(20);
-    dl_speed_icon.add_css_class("status-icon");
-    download_speed_row.add_prefix(&dl_speed_icon);
-
-    let upload_speed_row = libadwaita::ActionRow::builder()
-        .title("Upload")
-        .subtitle("↑ 0 B/s")
-        .build();
-    let ul_speed_icon = gtk::Image::from_icon_name("go-up-symbolic");
-    ul_speed_icon.set_pixel_size(20);
-    ul_speed_icon.add_css_class("status-icon");
-    upload_speed_row.add_prefix(&ul_speed_icon);
-
-    speed_container.append(&inline_row_list(&download_speed_row));
-    speed_container.append(&inline_row_list(&upload_speed_row));
-
-    let speed_main_row = libadwaita::ActionRow::new();
-    speed_main_row.set_child(Some(&speed_container));
-    transfer_group.add(&speed_main_row);
-
-    // Red 2: Session DL | Session UL (preuzeto/poslato u tekućoj sesiji za taj torrent)
+    // Red 1: Session DL | Session UL (preuzeto/poslato u tekućoj sesiji za taj torrent)
     let session_container = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     session_container.set_homogeneous(true);
     session_container.set_margin_start(0);
@@ -685,7 +656,7 @@ fn create_transfer_statistics_section() -> (
     session_main_row.set_child(Some(&session_container));
     transfer_group.add(&session_main_row);
 
-    // Red 3: Total DL | Total UL (ukupno preuzeto/poslato za taj torrent all-time)
+    // Red 2: Total DL | Total UL (ukupno preuzeto/poslato za taj torrent all-time)
     let total_container = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     total_container.set_homogeneous(true);
     total_container.set_margin_start(0);
@@ -716,7 +687,7 @@ fn create_transfer_statistics_section() -> (
     total_main_row.set_child(Some(&total_container));
     transfer_group.add(&total_main_row);
 
-    // Red 4: Ratio | Time
+    // Red 3: Ratio | Time
     let ratio_time_container = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     ratio_time_container.set_homogeneous(true);
     ratio_time_container.set_margin_start(0);
@@ -749,8 +720,6 @@ fn create_transfer_statistics_section() -> (
 
     (
         transfer_group.upcast(),
-        download_speed_row,
-        upload_speed_row,
         session_dl_row,
         session_ul_row,
         total_dl_row,
