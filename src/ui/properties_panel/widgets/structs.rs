@@ -57,4 +57,9 @@ pub struct TrackersWidgets {
     pub selected_tracker_index: std::rc::Rc<std::cell::RefCell<Option<usize>>>,
 }
 
-pub use crate::ui::dialogs::torrent_properties::widgets::FilesWidgets;
+#[derive(Clone)]
+pub struct FilesWidgets {
+    /// Zbir svih fajlova; napredak je podloga reda
+    pub file_info_row: crate::ui::progress_row::ProgressRow,
+    pub file_tree: std::rc::Rc<crate::ui::dialogs::torrent_properties::widgets::files::file_tree::FileTreeState>,
+}

@@ -138,29 +138,5 @@ pub fn update_files_widgets(widgets: &FilesWidgets, torrent: &crate::transmissio
     };
     widgets.file_info_row.set_subtitle(&downloaded_text);
 
-    // Ažuriraj total progress bar sa WANTED progress
-    widgets
-        .file_info_progress_bar
-        .set_fraction(effective_progress);
-
-    // Ažuriraj progress bar CSS klase na osnovu statusa
-    widgets
-        .file_info_progress_bar
-        .remove_css_class("downloading");
-    widgets.file_info_progress_bar.remove_css_class("seeding");
-    widgets.file_info_progress_bar.remove_css_class("paused");
-
-    // ISPRAVKA: Proveri da li je wanted torrent completed
-    let is_wanted_complete = effective_progress >= 1.0;
-    if is_wanted_complete {
-        widgets.file_info_progress_bar.add_css_class("seeding");
-    } else {
-        match torrent.status {
-            4 => widgets.file_info_progress_bar.add_css_class("downloading"),
-            6 => widgets.file_info_progress_bar.add_css_class("seeding"),
-            0 => widgets.file_info_progress_bar.add_css_class("paused"),
-            _ => {}
-        }
-    }
-
+    widgets.file_info_row.set_progress(effective_progress, false);
 }

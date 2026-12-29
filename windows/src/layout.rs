@@ -33,7 +33,7 @@ impl AppView {
     pub fn sidebar_width(&self, window: &Window) -> Pixels {
         match self.layout {
             SidebarLayout::Classic => px((f32::from(window.viewport_size().width) * 0.27).clamp(320., 420.)),
-            SidebarLayout::Tabs => px(420.),
+            SidebarLayout::Tabs => px(400.),
         }
     }
 

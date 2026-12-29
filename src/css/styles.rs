@@ -531,11 +531,6 @@ button.layout-switch:active {
     border-spacing: 16px;
 }
 
-/* Adwaita traži bar 150px — pored imena peer-a ili fajla je to previše, tekst se lomi */
-.properties-pages progressbar > trough {
-    min-width: 80px;
-}
-
 /* Select All / Select None / Invert: sa podrazumevanim GNOME fontom bi inače bili širi od
    bočne trake, pa bi se ona pomerala pri prelasku na Files tab */
 .properties-pages .file-controls > button {

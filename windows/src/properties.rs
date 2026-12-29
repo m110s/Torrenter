@@ -1091,7 +1091,12 @@ impl PropertiesView {
                     .into_any_element(),
             );
         }
+        let in_panel = self.panel.is_some();
+        let row_count = rows.len() + node.folders.len() + node.files.len();
+        // Kartica ide do dna taba; poslednji red je na njenom dnu tek kad se tab skroluje
+        let fills = self.page_scroll.max_offset().y > px(0.);
         for folder in &node.folders {
+            let (first, last) = (rows.is_empty(), fills && rows.len() + 1 == row_count);
             let name = folder.name.clone();
             let indices = folder.all_files.clone();
             let st = tree.stats(&indices);
@@ -1103,6 +1108,8 @@ impl PropertiesView {
             };
             rows.push(
                 self.row(window)
+                    .relative()
+                    .when(in_panel, |d| d.child(row_progress(st.progress() as f32, if st.wanted_count == 0 { f.text3 } else { f.accent }, first, last)))
                     .id(SharedString::from(format!("folder-{}", folder.path)))
                     .cursor_pointer()
                     .hover(|s| s.bg(f.subtle_hover))
@@ -1148,12 +1155,15 @@ impl PropertiesView {
             );
         }
         for &i in &node.files {
+            let (first, last) = (rows.is_empty(), fills && rows.len() + 1 == row_count);
             let name = file_name(&tree.names[i]).to_string();
             let progress = tree.file_progress(i);
             let wanted = tree.wanted[i];
             let (ch, color) = file_icon(&name, f);
             rows.push(
                 self.row(window)
+                    .relative()
+                    .when(in_panel, |d| d.child(row_progress(progress as f32, if wanted { f.accent } else { f.text3 }, first, last)))
                     .id(("file", i as u64))
                     .tip(name.clone())
                     .child(glyph(ch).text_color(color))
@@ -1172,11 +1182,10 @@ impl PropertiesView {
                                 if wanted { "" } else { "  •  skipped" }
                             ))),
                     )
-                    .child(div().w(s(60.)).flex_none().child(bar(
-                        progress as f32,
-                        if progress >= 1.0 { f.success } else if wanted { f.accent } else { f.text3 },
-                        f,
-                    )))
+                    .when(!in_panel, |d| {
+                        let color = if progress >= 1.0 { f.success } else if wanted { f.accent } else { f.text3 };
+                        d.child(div().w(s(60.)).flex_none().child(bar(progress as f32, color, f)))
+                    })
                     .child(
                         Checkbox::new(("file-check", i as u64))
                             .checked(wanted)
@@ -1407,6 +1416,32 @@ pub(crate) fn file_icon(name: &str, f: &Fluent) -> (char, Hsla) {
         "srt" | "ass" | "ssa" | "sub" => (icon::SUBTITLE, f.text2),
         _ => (icon::DOCUMENT, f.text2),
     }
+}
+
+/// Bočna traka: napredak je podloga celog reda (roditelj je `relative`), pa traka pored imena ne
+/// uzima širinu. Linux: progress_row.rs
+const TINT: f32 = 0.14;
+
+///
+/// `top` / `bottom`: red je na vrhu / dnu kartice, pa podloga prati njene uglove (`overflow_hidden`
+/// u GPUI-ju seče samo pravougaono).
+fn row_progress(progress: f32, color: Hsla, top: bool, bottom: bool) -> Div {
+    let progress = progress.clamp(0., 1.);
+    let done = progress >= 1.;
+    // Kartica: 12 px, od toga ivica 1 px
+    let radius = |round: bool| px(if round { 11. } else { 0. });
+    div()
+        .absolute()
+        .left_0()
+        .top_0()
+        .bottom_0()
+        .w(relative(progress))
+        .rounded_tl(radius(top))
+        .rounded_bl(radius(bottom))
+        .rounded_tr(radius(top && done))
+        .rounded_br(radius(bottom && done))
+        // Gotovo je upola bleđe: lista sa mnogo seeder-a bi inače izgledala kao da je sva izabrana
+        .bg(color.opacity(if done { TINT / 2. } else { TINT }))
 }
 
 fn bar(progress: f32, color: Hsla, f: &Fluent) -> Div {

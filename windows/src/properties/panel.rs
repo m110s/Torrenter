@@ -488,11 +488,17 @@ impl PropertiesView {
         let row_height = if height >= base { height / (height / base).floor() } else { base };
         let last = peers.len() - 1;
         let fills = peers.len() as f32 * row_height >= height - 1.;
+        let scrolled = f32::from(panel.peers_scroll.offset().y);
         let rows = peers.into_iter().enumerate().map(|(i, p)| {
+            // Red koji je sada uz gornju, odnosno donju ivicu kartice
+            let y = i as f32 * row_height + scrolled;
+            let (top, bottom) = (y.abs() < row_height / 4., (y + row_height - height).abs() < row_height / 4.);
             let seeder = p.is_seeder();
             let progress = if seeder { format!("{} Complete", p.circle()) } else { format!("{} {:.1}%", p.circle(), p.progress * 100.0) };
             div()
                 .id(("panel-peer", i))
+                .relative()
+                .child(row_progress(p.progress as f32, f.accent, top, bottom))
                 .tip(format!("{}\n{}", p.address, p.client_name))
                 .h(px(row_height))
                 .flex_none()
@@ -521,7 +527,6 @@ impl PropertiesView {
                             format_speed(p.rate_to_peer)
                         ))),
                 )
-                .child(div().w(s(80.)).flex_none().child(bar(p.progress as f32, if seeder { f.success } else { f.accent }, f)))
         });
         // Sadržaj je `absolute`, da broj peer-ova ne bi razvlačio karticu
         let min_height = base * (last + 1).min(PEER_ROWS_MIN) as f32;
@@ -623,14 +628,12 @@ impl PropertiesView {
         let all: Vec<usize> = (0..tree.file_count()).collect();
         let total = tree.stats(&all);
         let partial = total.wanted_count < total.file_count;
-        let summary = tile(
+        let summary = div().relative().flex().h(d.row()).child(row_progress(total.progress() as f32, f.accent, true, true)).child(tile(
             glyph(icon::FOLDER).text_color(f.accent),
             format!("Size: {}{} • {:.1}% complete", format_size(total.wanted_size), if partial { " ✴️" } else { "" }, total.progress() * 100.0),
             format!("Downloaded: {}{}", format_size(total.wanted_completed), if partial { " of wanted files" } else { "" }),
             f,
-        )
-        .h(d.row())
-        .child(div().w(s(80.)).flex_none().child(bar(total.progress() as f32, f.accent, f)));
+        ));
 
         let (title, description, suffix, rows) = self.file_rows(tree, f, window, cx);
         let count = rows.len();

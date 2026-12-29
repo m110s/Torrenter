@@ -6,6 +6,7 @@ use libadwaita::prelude::*;
 
 use crate::transmission::TorrentInfo;
 use crate::ui::data_object::DataObject;
+use crate::ui::progress_row::ProgressHeader;
 use crate::utils::format_speed;
 use crate::utils::safe_peer_client_name;
 
@@ -193,6 +194,8 @@ fn peer_list_scroller() -> gtk::ScrolledWindow {
         .build();
     scrolled.add_css_class("card");
     scrolled.add_css_class("scrolled-list");
+    // Podloga redova prati zaobljene uglove kartice
+    scrolled.set_overflow(gtk::Overflow::Hidden);
     scrolled
 }
 
@@ -304,19 +307,17 @@ fn set_peer_list(widgets: &PeersWidgets, peers: &[serde_json::Value]) {
 /// isto kao ranije; AdwActionRow sam ne sme u ListView (samo u GtkListBox)
 #[derive(Clone)]
 struct PeerRow {
-    header: gtk::Box,
+    /// Napredak peer-a je podloga celog reda
+    header: ProgressHeader,
     icon: gtk::Image,
     title: gtk::Label,
     subtitle: gtk::Label,
-    progress: gtk::ProgressBar,
 }
 
 impl PeerRow {
     fn new() -> Self {
-        let header = gtk::Box::builder()
-            .orientation(gtk::Orientation::Horizontal)
-            .valign(gtk::Align::Center)
-            .build();
+        let header = ProgressHeader::new();
+        header.set_valign(gtk::Align::Center);
         header.add_css_class("header");
 
         let prefixes = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -347,17 +348,7 @@ impl PeerRow {
         title_box.append(&subtitle);
         header.append(&title_box);
 
-        let suffixes = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        suffixes.add_css_class("suffixes");
-        let progress = gtk::ProgressBar::builder()
-            .valign(gtk::Align::Center)
-            .width_request(80)
-            .build();
-        progress.add_css_class("osd");
-        suffixes.append(&progress);
-        header.append(&suffixes);
-
-        Self { header, icon, title, subtitle, progress }
+        Self { header, icon, title, subtitle }
     }
 
     fn update(&self, peer: &PeerData) {
@@ -393,16 +384,14 @@ impl PeerRow {
             format_speed(peer.rate_to_peer)
         ));
 
-        // Seeder: upload ikonica i puna traka; leecher: download ikonica
-        let (icon_class, old_icon_class, bar_class, old_bar_class) = if seeder {
-            ("status-icon-upload", "status-icon-download", "seeding", "downloading")
+        // Seeder: upload ikonica; leecher: download ikonica
+        let (icon_class, old_icon_class) = if seeder {
+            ("status-icon-upload", "status-icon-download")
         } else {
-            ("status-icon-download", "status-icon-upload", "downloading", "seeding")
+            ("status-icon-download", "status-icon-upload")
         };
         self.icon.remove_css_class(old_icon_class);
         self.icon.add_css_class(icon_class);
-        self.progress.remove_css_class(old_bar_class);
-        self.progress.add_css_class(bar_class);
-        self.progress.set_fraction(peer.progress);
+        self.header.set_progress(peer.progress);
     }
 }

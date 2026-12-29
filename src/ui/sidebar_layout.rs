@@ -18,12 +18,12 @@ pub use torrenter_core::layout::SidebarLayout;
 
 /// Najmanja i najveća širina bočne trake.
 /// Classic 320: sa podrazumevanim GNOME fontom (Adwaita Sans 11) „Downloaded“ u dve kolone
-/// inače puca u „Download-ed“. Tabs 420: dve kolone u Info tabu; uže od toga se sa tim fontom
+/// inače puca u „Download-ed“. Tabs 400: dve kolone u Info tabu; uže od toga se sa tim fontom
 /// lome natpisi („Download Speed“, opis kornjače u Limits).
 fn sidebar_width(layout: SidebarLayout) -> (f64, f64) {
     match layout {
         SidebarLayout::Classic => (320.0, 350.0),
-        SidebarLayout::Tabs => (420.0, 420.0),
+        SidebarLayout::Tabs => (400.0, 400.0),
     }
 }
 

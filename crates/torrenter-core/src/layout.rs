@@ -59,7 +59,7 @@ impl SidebarLayout {
     pub fn collapse_width(self) -> f32 {
         match self {
             SidebarLayout::Classic => 932.,
-            SidebarLayout::Tabs => 1020.,
+            SidebarLayout::Tabs => 1000.,
         }
     }
 }

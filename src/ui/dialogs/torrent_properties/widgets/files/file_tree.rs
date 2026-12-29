@@ -15,6 +15,7 @@ use libadwaita::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use crate::ui::progress_row::ProgressRow;
 use crate::transmission::TorrentInfo;
 use crate::utils::format_size;
 
@@ -451,6 +452,8 @@ fn folder_by_id<'a>(state: &'a FileTreeState, id: &[usize]) -> &'a FolderNode {
 fn new_boxed_list() -> gtk::ListBox {
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
     list.add_css_class("boxed-list");
+    // Podloga `ProgressRow`-a prati zaobljene uglove kartice
+    list.set_overflow(gtk::Overflow::Hidden);
     list
 }
 
@@ -595,14 +598,13 @@ fn escape(text: &str) -> gtk::glib::GString {
     gtk::glib::markup_escape_text(text)
 }
 
-fn create_folder_row(state: &Rc<FileTreeState>, id: FolderId) -> libadwaita::ActionRow {
+fn create_folder_row(state: &Rc<FileTreeState>, id: FolderId) -> ProgressRow {
     let node = folder_by_id(state, &id);
 
-    let row = libadwaita::ActionRow::builder()
-        .title(escape(&node.name))
-        .title_lines(1)
-        .activatable(true)
-        .build();
+    let row = ProgressRow::new();
+    row.set_title(&escape(&node.name));
+    row.set_title_lines(1);
+    row.set_activatable(true);
     row.set_tooltip_text(Some(&node.name));
 
     let icon = gtk::Image::from_icon_name("folder-symbolic");
@@ -642,16 +644,21 @@ fn create_folder_row(state: &Rc<FileTreeState>, id: FolderId) -> libadwaita::Act
                 s.progress() * 100.0
             ));
         }
+        if state.place == TreePlace::Panel {
+            row.set_progress(s.progress(), s.wanted_count == 0);
+        }
         true
     }));
 
     row
 }
 
-fn create_file_row(state: &Rc<FileTreeState>, index: usize) -> libadwaita::ActionRow {
+fn create_file_row(state: &Rc<FileTreeState>, index: usize) -> ProgressRow {
     let name = file_name(&state.names[index]).to_string();
 
-    let row = libadwaita::ActionRow::builder().title(escape(&name)).title_lines(1).build();
+    let row = ProgressRow::new();
+    row.set_title(&escape(&name));
+    row.set_title_lines(1);
     row.set_tooltip_text(Some(&name));
     row.add_prefix(&create_file_icon(&name));
 
@@ -659,7 +666,8 @@ fn create_file_row(state: &Rc<FileTreeState>, index: usize) -> libadwaita::Actio
     progress_bar.set_valign(gtk::Align::Center);
     progress_bar.set_width_request(60);
     progress_bar.add_css_class("osd");
-    progress_bar.set_visible(state.place != TreePlace::Choosing);
+    // U bočnoj traci je napredak podloga reda
+    progress_bar.set_visible(state.place == TreePlace::Dialog);
     row.add_suffix(&progress_bar);
 
     let checkbox = gtk::CheckButton::new();
@@ -707,6 +715,9 @@ fn create_file_row(state: &Rc<FileTreeState>, index: usize) -> libadwaita::Actio
             progress * 100.0,
             if wanted { "" } else { "  •  skipped" }
         ));
+        if state.place == TreePlace::Panel {
+            row.set_progress(progress, !wanted);
+        }
         bar.set_fraction(progress);
         for class in ["seeding", "downloading", "paused"] {
             bar.remove_css_class(class);

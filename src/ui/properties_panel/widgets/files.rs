@@ -2,6 +2,7 @@ use gtk::prelude::*;
 use libadwaita::prelude::*;
 
 use crate::transmission::TorrentInfo;
+use crate::ui::progress_row::ProgressRow;
 use crate::utils::format_size;
 
 use super::structs::FilesWidgets;
@@ -27,7 +28,7 @@ pub fn create_files_page_with_refs(torrent: &TorrentInfo, transmission_url: &str
     page.add(&controls_group);
 
     // File Summary grupa - SA WANTED FILES SUPPORT
-    let (summary_group, file_info_row, file_info_progress_bar) = create_file_summary_group(torrent);
+    let (summary_group, file_info_row) = create_file_summary_group(torrent);
     page.add(&summary_group);
 
     // File List — stablo sa ulaskom u foldere (model + podstrane)
@@ -52,11 +53,7 @@ pub fn create_files_page_with_refs(torrent: &TorrentInfo, transmission_url: &str
 
     let widgets = FilesWidgets {
         file_info_row,
-        file_info_progress_bar,
         file_tree,
-        select_all_btn,
-        select_none_btn,
-        invert_btn,
     };
 
     (page, widgets)
@@ -83,7 +80,7 @@ fn create_download_location_group(torrent: &TorrentInfo) -> libadwaita::Preferen
     location_row.connect_map(move |row| {
         let free_space = get_free_space(&path_for_space);
         row.set_subtitle(&format!(
-            "💾 Available Space: {}  •  Click to open folder",
+            "Available Space: {}  •  Click to open",
             format_size(free_space)
         ));
     });
@@ -124,7 +121,7 @@ fn create_download_location_group(torrent: &TorrentInfo) -> libadwaita::Preferen
     location_group
 }
 
-fn create_file_summary_group(torrent: &TorrentInfo) -> (libadwaita::PreferencesGroup, libadwaita::ActionRow, gtk::ProgressBar) {
+fn create_file_summary_group(torrent: &TorrentInfo) -> (libadwaita::PreferencesGroup, ProgressRow) {
     let summary_group = libadwaita::PreferencesGroup::new();
     summary_group.set_title("File Summary");
 
@@ -146,41 +143,23 @@ fn create_file_summary_group(torrent: &TorrentInfo) -> (libadwaita::PreferencesG
         format!("Downloaded: {}", format_size(torrent.downloaded_ever))
     };
 
-    let file_info_row = libadwaita::ActionRow::builder()
-        .title(format!("Size: {} • {:.1}% complete",
-                       size_text,
-                       effective_progress * 100.0))
-        .title_lines(1)
-        .subtitle(&downloaded_text)
-        .subtitle_lines(1)
-        .build();
+    let file_info_row = ProgressRow::new();
+    file_info_row.set_title(&format!("Size: {} • {:.1}% complete", size_text, effective_progress * 100.0));
+    file_info_row.set_title_lines(1);
+    file_info_row.set_subtitle(&downloaded_text);
+    file_info_row.set_subtitle_lines(1);
 
     let file_icon = gtk::Image::from_icon_name("folder-symbolic");
     file_icon.set_pixel_size(20);
     file_icon.add_css_class("status-icon");
     file_info_row.add_prefix(&file_icon);
 
-    let file_info_progress_bar = gtk::ProgressBar::builder()
-        .fraction(effective_progress)
-        .valign(gtk::Align::Center)
-        .build();
-    file_info_progress_bar.add_css_class("osd");
-
-    // ISPRAVKA: CSS klasa na osnovu wanted completion + torrent status
-    let is_wanted_complete = is_wanted_torrent_completed(torrent);
-    if is_wanted_complete {
-        file_info_progress_bar.add_css_class("seeding");
-    } else {
-        match torrent.status {
-            4 => file_info_progress_bar.add_css_class("downloading"),
-            6 => file_info_progress_bar.add_css_class("seeding"),
-            0 => file_info_progress_bar.add_css_class("paused"),
-            _ => {}
-        }
+    file_info_row.set_progress(effective_progress, false);
+    summary_group.add(&file_info_row);
+    // Podloga prati zaobljene uglove kartice
+    if let Some(list) = file_info_row.parent() {
+        list.set_overflow(gtk::Overflow::Hidden);
     }
 
-    file_info_row.add_suffix(&file_info_progress_bar);
-    summary_group.add(&file_info_row);
-
-    (summary_group, file_info_row, file_info_progress_bar)
+    (summary_group, file_info_row)
 }

@@ -245,7 +245,7 @@ pub fn create_limits_page_with_refs(
         ),
         (
             "Turtle mode",
-            "In the status bar, turns on the slower limits for all torrents",
+            "In the status bar, slower limits for all torrents",
             TURTLE_ICON,
             "status-icon",
         ),

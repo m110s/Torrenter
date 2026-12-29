@@ -1,3 +1,4 @@
+pub mod progress_row;
 pub mod data_object;
 pub mod dialogs;
 pub mod header;
