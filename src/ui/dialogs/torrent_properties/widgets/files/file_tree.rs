@@ -404,7 +404,7 @@ fn build_file_tree_group(
 
     // Checkbox za ceo prikazani koren (kad je koren jedan glavni folder)
     if !root.name.is_empty() && state.file_count() > 1 {
-        group.set_header_suffix(Some(&create_folder_checkbox(&state, folder_id(&state, root))));
+        group.set_header_suffix(Some(&create_header_checkbox(&state, folder_id(&state, root))));
     }
 
     (group, state)
@@ -482,7 +482,7 @@ fn open_folder_page(widget: &gtk::Widget, state: &Rc<FileTreeState>, id: FolderI
     let group = libadwaita::PreferencesGroup::new();
     group.set_title(&escape(&node.name));
     group.set_description(Some(&escape(&node.path)));
-    group.set_header_suffix(Some(&create_folder_checkbox(state, id.clone())));
+    group.set_header_suffix(Some(&create_header_checkbox(state, id.clone())));
 
     let list = new_boxed_list();
     fill_folder_list(&list, state, id);
@@ -552,6 +552,14 @@ fn create_folder_checkbox(state: &Rc<FileTreeState>, id: FolderId) -> gtk::Check
     checkbox
 }
 
+/// Checkbox celog foldera u zaglavlju, u istoj koloni sa checkbox-ovima redova ispod
+/// (12 px = Adwaita padding ActionRow-a, 2 px = padding reda liste)
+fn create_header_checkbox(state: &Rc<FileTreeState>, id: FolderId) -> gtk::CheckButton {
+    let checkbox = create_folder_checkbox(state, id);
+    checkbox.set_margin_end(14);
+    checkbox
+}
+
 /// U sidebar-u kartica ide do dna taba (kao i ostali tabovi)
 fn fit_panel(group: &libadwaita::PreferencesGroup, list: &gtk::ListBox) {
     single_line_description(group);
@@ -602,10 +610,11 @@ fn create_folder_row(state: &Rc<FileTreeState>, id: FolderId) -> libadwaita::Act
     icon.add_css_class("accent-color");
     row.add_prefix(&icon);
 
-    row.add_suffix(&create_folder_checkbox(state, id.clone()));
+    // Strelica ispred: checkbox-ovi foldera i fajlova su u istoj koloni
     let arrow = gtk::Image::from_icon_name("go-next-symbolic");
     arrow.add_css_class("dim-label");
     row.add_suffix(&arrow);
+    row.add_suffix(&create_folder_checkbox(state, id.clone()));
 
     row.connect_activated({
         let state = state.clone();

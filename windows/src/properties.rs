@@ -1044,10 +1044,12 @@ impl PropertiesView {
         let suffix = in_sub.then(|| {
             let indices = node.all_files.clone();
             let check = tree.check(&indices);
+            // Desni razmak = padding reda + okvir kartice: ista kolona kao checkbox-ovi ispod
             div()
                 .flex()
                 .items_center()
-                .gap(s(8.))
+                .pr(s(8.))
+                .mr(px(1.))
                 .child(
                     Checkbox::new("folder-check")
                         .checked(check == Check::All)
@@ -1115,6 +1117,8 @@ impl PropertiesView {
                                 st.progress() * 100.0
                             ))),
                     )
+                    // Strelica ispred: checkbox-ovi foldera i fajlova su u istoj koloni
+                    .child(glyph(icon::CHEVRON_RIGHT).text_color(f.text3))
                     .child(
                         div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
                             Checkbox::new(SharedString::from(format!("folder-check-{}", folder.path)))
@@ -1129,7 +1133,6 @@ impl PropertiesView {
                                 })),
                         ),
                     )
-                    .child(glyph(icon::CHEVRON_RIGHT).text_color(f.text3))
                     .into_any_element(),
             );
         }
