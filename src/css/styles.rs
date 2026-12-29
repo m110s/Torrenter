@@ -454,6 +454,11 @@ stackswitcher button image {
     min-width: 180px;
 }
 
+/* Stop / Download Later ispod ⏸ */
+.stop-menu > contents {
+    min-width: 150px;
+}
+
 .check-menu button.check-row {
     padding: 6px 10px;
     font-weight: normal;

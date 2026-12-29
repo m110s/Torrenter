@@ -118,15 +118,17 @@ impl AppView {
             return self.render_placeholder(f).into_any_element();
         }
         // Tooltip reda ispod miša ne sme preko otvorenog dijaloga (dupli klik → Properties)
-        let tips = !window.has_active_dialog(cx) && !self.menu_open;
+        // ni preko menija ispod ⏸ (dok je njegov red u listi)
         let slots = self.list_slots(cx);
+        let stop_menu = slots.iter().any(|s| matches!(s, Slot::Row(t) if self.stop_menu == Some(t.id)));
+        let tips = !window.has_active_dialog(cx) && !self.menu_open && !stop_menu;
         let mut rows: Vec<AnyElement> = Vec::with_capacity(slots.len());
         for (ix, slot) in slots.iter().enumerate() {
             rows.push(match slot {
                 Slot::Header { rank, count, collapsed } => self.render_section_header(ix, *rank, *count, *collapsed, f, cx),
                 Slot::Row(t) => {
                     let after_header = ix > 0 && matches!(slots[ix - 1], Slot::Header { .. });
-                    self.render_row(t, after_header, tips, f, cx)
+                    self.render_row(t, after_header, tips, f, window, cx)
                 }
             });
         }
@@ -206,7 +208,7 @@ impl AppView {
             .into_any_element()
     }
 
-    fn render_row(&self, t: &TorrentInfo, after_header: bool, tips: bool, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(&self, t: &TorrentInfo, after_header: bool, tips: bool, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let id = t.id;
         let selected = self.selected == Some(id);
         let pending = has_pending_label(&t.labels);
@@ -275,7 +277,7 @@ impl AppView {
                             )
                             .child(subtitle(t, &self.waiting, f)),
                     )
-                    .child(self.row_buttons(t, tips, f, cx)),
+                    .child(self.row_buttons(t, tips, f, window, cx)),
             )
             .child(progress_bar(progress, if stopped { f.text3 } else { accent }, f))
             .when(stopped, |d| d.opacity(0.65));
@@ -290,17 +292,57 @@ impl AppView {
     }
 
     /// Ikonica limita (klik — kasnije Properties › Limits), ⏸ / ▶, kanta
-    fn row_buttons(&self, t: &TorrentInfo, tips: bool, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
+    fn row_buttons(&self, t: &TorrentInfo, tips: bool, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let id = t.id;
         let limited = t.download_limit_enabled || t.upload_limit_enabled;
         let running = t.status != 0;
         let torrent = t.clone();
-        let play_tip = if running {
+        // Otvoren meni ostaje i ako se u međuvremenu ostala preuzimanja završe
+        let menu_open = self.stop_menu == Some(id);
+        let can_wait = menu_open || self.waiting.can_download_later(t);
+        let play_tip = if can_wait {
+            "Stop or download later"
+        } else if running {
             "Stop torrent"
         } else if has_pending_label(&t.labels) {
             "Start now"
         } else {
             "Start torrent"
+        };
+        let play = Button::new(("play", id as u64))
+            .ghost()
+            .when(!menu_open, |b| b.tooltip(play_tip))
+            .child(glyph(if running { icon::PAUSE } else { icon::PLAY }).text_color(f.accent));
+        // Dok se preuzima bar još jedan torrent, ⏸ otvara meni Stop / Download Later
+        let play = if can_wait {
+            let view = cx.weak_entity();
+            let state = view.clone();
+            crate::widgets::shadow_dropdown(format!("stop-{id}"), Anchor::TopRight, play, f, window, cx, move |menu, _, _| {
+                let (stop, later) = (view.clone(), view.clone());
+                let torrent = torrent.clone();
+                menu.min_w(px(180.))
+                    .item(menu_row(Some(icon::PAUSE), "Stop", None).on_click(move |_, window, cx| {
+                        let _ = stop.update(cx, |this, cx| this.start_stop(&torrent, window, cx));
+                    }))
+                    .item(menu_row(Some(icon::CLOCK), "Download Later", None).on_click(move |_, window, cx| {
+                        let _ = later.update(cx, |this, cx| this.download_later(id, window, cx));
+                    }))
+            })
+            .on_open_change(move |open, _, cx| {
+                let open = *open;
+                let _ = state.update(cx, |this, cx| {
+                    // Klik na ⏸ drugog reda: novi meni može da se otvori pre nego što se stari zatvori
+                    if open {
+                        this.stop_menu = Some(id);
+                    } else if this.stop_menu == Some(id) {
+                        this.stop_menu = None;
+                    }
+                    cx.notify();
+                });
+            })
+            .into_any_element()
+        } else {
+            play.on_click(cx.listener(move |this, _, window, cx| this.start_stop(&torrent, window, cx))).into_any_element()
         };
         div()
             .flex_none()
@@ -327,29 +369,7 @@ impl AppView {
                         .child(img(icons::image(Svg::SpeedLimit, rgb(LIMIT_COLOR).into())).size(s(16.))),
                 )
             })
-            .child(
-                div()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(
-                        Button::new(("play", id as u64))
-                            .ghost()
-                            .tooltip(play_tip)
-                            .child(glyph(if running { icon::PAUSE } else { icon::PLAY }).text_color(f.accent))
-                            .on_click(cx.listener(move |this, _, window, cx| this.start_stop(&torrent, window, cx))),
-                    ),
-            )
-            // Stoji dok se neki drugi ne preuzme (samo dok se preuzimaju bar dva)
-            .when(self.waiting.can_download_later(t), |d| {
-                d.child(
-                    div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
-                        Button::new(("later", id as u64))
-                            .ghost()
-                            .tooltip("Download later\nStarts by itself when another download finishes")
-                            .child(glyph(icon::CLOCK).text_color(f.accent))
-                            .on_click(cx.listener(move |this, _, window, cx| this.download_later(id, window, cx))),
-                    ),
-                )
-            })
+            .child(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(play))
             .child(
                 div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
                     Button::new(("delete", id as u64))

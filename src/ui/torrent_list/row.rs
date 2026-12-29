@@ -2,7 +2,7 @@
 //! (`TorrentRow::new`, iz factory `setup`), a `update` ih puni podacima torrenta koji red
 //! trenutno prikazuje — ListView isti red koristi za razne torrente pri skrolovanju.
 //! Izgled je isti kao ranije: kartica `.torrent-container`, naslov, podnaslov,
-//! dugmad (limit / ⏸▶ / Download Later / brisanje) i tanka traka napretka.
+//! dugmad (limit / ⏸▶ / brisanje) i tanka traka napretka.
 
 use gtk::prelude::*;
 use libadwaita::prelude::*;
@@ -35,7 +35,6 @@ pub struct TorrentRow {
     subtitle_label: gtk::Label,
     progress_bar: gtk::ProgressBar,
     action_button: gtk::Button,
-    later_button: gtk::Button,
     limit_icon: gtk::Button,
     current: Current,
 }
@@ -155,7 +154,7 @@ impl TorrentRow {
         text_box.append(&subtitle_label);
         row.append(&text_box);
 
-        // Dugmad zbijena: tri zauzimaju skoro isto koliko ranije dva, da ostane mesta za ime
+        // Dugmad zbijena, da ostane više mesta za ime
         let button_box = gtk::Box::new(gtk::Orientation::Horizontal, 2);
 
         // Dugme limita brzine (vidljivo samo kad torrent ima sopstveni limit; klik → Properties › Limits)
@@ -169,26 +168,18 @@ impl TorrentRow {
         });
         button_box.append(&limit_icon);
 
-        // Start / Stop
+        // Start / Stop (dok se preuzimaju bar dva: meni Stop / Download Later)
         let action_button = small_round_button("media-playback-pause-symbolic", "action-button");
         let current_action = current.clone();
         action_button.connect_clicked(move |button| {
             let Some(torrent) = current_action.borrow().clone() else { return };
-            on_start_stop_clicked(button, &torrent);
-        });
-        button_box.append(&action_button);
-
-        // Download Later: stoji dok se neki drugi ne preuzme (samo dok se preuzimaju bar dva)
-        let later_button = small_round_button("torrenter-later-symbolic", "action-button");
-        later_button.set_tooltip_text(Some("Download later\nStarts by itself when another download finishes"));
-        later_button.set_visible(false);
-        let current_later = current.clone();
-        later_button.connect_clicked(move |_| {
-            if let Some(id) = current_later.borrow().as_ref().map(|t| t.id) {
-                download_later(id);
+            if can_download_later(&torrent) {
+                super::context_menu::show_stop_menu(button, torrent.id);
+            } else {
+                on_start_stop_clicked(button, &torrent);
             }
         });
-        button_box.append(&later_button);
+        button_box.append(&action_button);
 
         let delete_button = small_round_button("user-trash-symbolic", "delete-button");
         delete_button.set_tooltip_text(Some("Remove torrent"));
@@ -278,7 +269,6 @@ impl TorrentRow {
             subtitle_label,
             progress_bar,
             action_button,
-            later_button,
             limit_icon,
             current,
         })
@@ -375,14 +365,13 @@ impl TorrentRow {
         let (icon, tooltip) = match torrent.status {
             0 if is_pending => ("media-playback-start-symbolic", "Start now"),
             0 => ("media-playback-start-symbolic", "Start torrent"),
+            _ if can_download_later(torrent) => ("media-playback-pause-symbolic", "Stop or download later"),
             _ => ("media-playback-pause-symbolic", "Stop torrent"),
         };
         self.action_button.set_icon_name(icon);
         if !menu_open {
             self.action_button.set_tooltip_text(Some(tooltip));
         }
-
-        self.later_button.set_visible(can_download_later(torrent));
 
         // Ikonica limita brzine
         let limited = has_speed_limit(torrent);
