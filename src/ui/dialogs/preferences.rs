@@ -965,6 +965,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
             let config_borrow = config_clone.borrow();
             apply_speed_limits_to_transmission(&config_borrow);
         }
+        crate::ui::speed_menu::sync_speed_menu();
     });
 
     dialog.present(Some(window));

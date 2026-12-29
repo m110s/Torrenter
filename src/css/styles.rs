@@ -306,15 +306,23 @@ menubutton.header-indicator-active > button {
     background-color: alpha(@accent_color, 0.12);
 }
 
-/* Uska strelica uz kornjaču: popover sa limitima */
-.turtle-menu > button {
-    min-width: 16px;
-    padding-left: 2px;
-    padding-right: 2px;
+/* Limiti brzine pored kornjače: narandžasto dok neki važi */
+.speed-menu > button {
+    padding-left: 8px;
+    padding-right: 6px;
 }
 
-.turtle-popover > contents {
+.speed-menu .limited {
+    color: #e66100;
+}
+
+.speed-popover > contents {
     padding: 12px;
+}
+
+/* Klizač do ivica: prva i poslednja oznaka inače odu van njega */
+.speed-popover scale {
+    padding: 8px 12px 4px 12px;
 }
 
 .limit-indicator:hover {

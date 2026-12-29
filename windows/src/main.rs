@@ -28,8 +28,8 @@ mod shell;
 mod shortcuts;
 mod single_instance;
 mod tray;
-mod turtle;
 mod sidebar;
+mod speed_menu;
 mod split_view;
 #[allow(dead_code)]
 mod widgets;
@@ -120,8 +120,10 @@ pub struct AppView {
     pub panel_tab: usize,
     /// Port dostupan spolja (tab Peers, Preferences › Network)
     pub port: port::Port,
-    /// Otvoren popover kornjače
-    turtle: Option<Entity<turtle::TurtleView>>,
+    /// Limiti za sve torrente iz podešavanja (KB/s, `None` = bez limita)
+    pub global_limits: (Option<u32>, Option<u32>),
+    /// Otvoren meni za brzinu
+    speed_menu: Option<Entity<speed_menu::SpeedMenu>>,
     /// Bočna traka u uskom prozoru (sklopljena, prikazuje se preko liste)
     split_view: split_view::SplitView,
     /// Sklopljene sekcije liste (`section_rank`), čuvaju se u config-u
@@ -208,7 +210,8 @@ impl AppView {
             panel: None,
             panel_tab: 0,
             port: Default::default(),
-            turtle: None,
+            global_limits: torrenter_core::details::global_limits(&cfg),
+            speed_menu: None,
             split_view: Default::default(),
             collapsed: cfg.collapsed_sections.iter().copied().collect(),
             menu_open: false,
@@ -296,6 +299,7 @@ impl AppView {
 
                 let Ok(pending_check) = this.update_in(cx, |this, window, cx| {
                     let pending = this.apply_snapshot(result, cx);
+                    this.sync_speed_menu(window, cx);
                     this.sync_panel(window, cx);
                     pending
                 }) else {
@@ -376,6 +380,10 @@ impl AppView {
                 self.torrent_hist.retain(|id, _| self.torrents.iter().any(|t| t.id == *id));
                 for t in &self.torrents {
                     self.torrent_hist.entry(t.id).or_default().push(t.rate_download, t.rate_upload);
+                }
+                // Preferences ih upisuje samo u config
+                if let Ok(cfg) = AppConfig::load() {
+                    self.global_limits = torrenter_core::details::global_limits(&cfg);
                 }
                 if snap.alt_speed.is_some() {
                     self.alt = snap.alt_speed;

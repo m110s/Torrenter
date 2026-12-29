@@ -9,7 +9,7 @@ pub mod sidebar_tabs;
 pub mod sidebar_layout;
 pub mod status_bar;
 pub mod torrent_list;
-pub mod turtle_popover;
+pub mod speed_menu;
 pub mod window;
 
 pub use window::build_ui;

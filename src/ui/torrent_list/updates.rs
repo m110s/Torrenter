@@ -307,6 +307,7 @@ pub async fn update_torrent_list(
             }
 
             crate::ui::status_bar::sync_turtle();
+            crate::ui::speed_menu::show_current_speeds(total_download_speed, total_upload_speed);
 
             crate::tray::update(
                 format!("↓ {} · ↑ {}", format_speed(total_download_speed), format_speed(total_upload_speed)),

@@ -42,7 +42,7 @@ actions!(properties, [NextTab, PrevTab]);
 pub const CONTEXT: &str = "Properties";
 const REFRESH_INTERVAL: Duration = Duration::from_secs(3);
 /// Linux .limit-indicator
-const LIMIT_COLOR: u32 = 0xe66100;
+use crate::list::LIMIT_COLOR;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {

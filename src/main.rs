@@ -85,16 +85,6 @@ pub fn apply_speed_limits_to_transmission(config: &AppConfig) {
         0
     };
 
-    println!("📊 DEBUG: Config values before applying to transmission:");
-    println!(
-        "  - download_speed_enabled: {}",
-        config.download_speed_enabled
-    );
-    println!("  - max_download_speed: {}", config.max_download_speed);
-    println!("  - upload_speed_enabled: {}", config.upload_speed_enabled);
-    println!("  - max_upload_speed: {}", config.max_upload_speed);
-    println!("  - dl_limit: {}, ul_limit: {}", dl_limit, ul_limit);
-
     // Spawn on global runtime - non-blocking
     TOKIO_RUNTIME.spawn(async move {
         match get_transmission_client(&transmission_url) {

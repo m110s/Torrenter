@@ -25,7 +25,7 @@ use torrenter_core::wanted::*;
 use torrenter_core::{format_size, format_speed};
 
 /// Linux .limit-indicator (#e66100, ista u obe teme)
-const LIMIT_COLOR: u32 = 0xe66100;
+pub const LIMIT_COLOR: u32 = 0xe66100;
 /// Linux: seeders zelena, leechers plava (#2d7d32 / #1976d2)
 const SEEDERS_COLOR: u32 = 0x2d7d32;
 const LEECHERS_COLOR: u32 = 0x1976d2;
@@ -562,14 +562,10 @@ impl AppView {
 
     /// Kornjača, ↓ / ↑ cele sesije, broj torrenta, veza (Linux: status_bar.rs)
     pub fn render_status_bar(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
-        let (down, up) = self
-            .stats
-            .as_ref()
-            .map(|s| (s.download_speed, s.upload_speed))
-            .unwrap_or_else(|| (self.torrents.iter().map(|t| t.rate_download).sum(), self.torrents.iter().map(|t| t.rate_upload).sum()));
+        let (down, up) = self.session_speeds();
         let count = self.torrents.len();
         let (conn_icon, conn_text) = match &self.conn {
-            Connection::Connected => (icon::WIFI, if torrenter_core::daemon::is_local_url(&torrenter_core::config::transmission_url()) { "Connected (managed)" } else { "Connected" }),
+            Connection::Connected => (icon::WIFI, ""),
             Connection::Starting => (icon::SYNC, "Connecting…"),
             Connection::Failed(_) | Connection::Lost(_) => (icon::WARNING, "Disconnected"),
         };
@@ -585,8 +581,8 @@ impl AppView {
             .child(div().child(format!("↓ {}", speed(down))))
             .child(div().child(format!("↑ {}", speed(up))))
             .child(div().flex_1())
-            .child(div().child(if count == 1 { "1 torrent".to_string() } else { format!("{} torrents", count) }))
-            .child(div().flex().items_center().gap(s(6.)).child(glyph_sized(conn_icon, 14.)).child(conn_text))
+            .child(div().min_w_0().truncate().child(if count == 1 { "1 torrent".to_string() } else { format!("{} torrents", count) }))
+            .child(div().flex().items_center().gap(s(6.)).child(glyph_sized(conn_icon, 14.)).when(!conn_text.is_empty(), |d| d.child(conn_text)))
     }
 }
 
