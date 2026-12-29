@@ -1,5 +1,5 @@
-//! Redovi u tabovima bočne trake (peer, fajl, zbir fajlova) čija je podloga ujedno i napredak:
-//! blaga akcentna boja od leve ivice. Traka pored imena bi uzimala ~90 px širine.
+//! Redovi u tabovima bočne trake (peer, fajl, zbir fajlova) sa napretkom kao tankom
+//! linijom ispod imena. Traka pored imena bi uzimala ~90 px širine.
 
 use gtk::glib;
 use gtk::graphene::Rect;
@@ -8,9 +8,11 @@ use gtk::subclass::prelude::*;
 use libadwaita::subclass::prelude::*;
 use std::cell::Cell;
 
-/// Providnost podloge (Windows: `TINT` u properties.rs). Gotovo (100 %) je upola bleđe: lista sa
-/// mnogo seeder-a bi inače izgledala kao da je sva izabrana.
-const TINT: f32 = 0.14;
+/// Linija počinje ispod imena (iza ikonice) i staje pre desne ivice
+const LINE_START: f32 = 46.0;
+const LINE_END: f32 = 14.0;
+const LINE_HEIGHT: f32 = 3.0;
+const LINE_BOTTOM: f32 = 4.0;
 
 #[derive(Default)]
 struct Progress {
@@ -35,8 +37,22 @@ impl Progress {
         } else {
             libadwaita::StyleManager::default().accent_color_rgba()
         };
-        color.set_alpha(if self.dimmed.get() || fraction >= 1.0 { TINT / 2.0 } else { TINT });
-        snapshot.append_color(&color, &Rect::new(row.x(), row.y(), row.width() * fraction, row.height()));
+        // Proba: kratka linija ispod imena, od početka teksta do margine sa desne strane
+        let line = |snapshot: &gtk::Snapshot, color: &gtk::gdk::RGBA, width: f32| {
+            let y = row.y() + row.height() - LINE_BOTTOM - LINE_HEIGHT;
+            let rect = Rect::new(row.x() + LINE_START, y, width, LINE_HEIGHT);
+            snapshot.push_rounded_clip(&gtk::gsk::RoundedRect::from_rect(rect, LINE_HEIGHT / 2.0));
+            snapshot.append_color(color, &rect);
+            snapshot.pop();
+        };
+        let full = row.width() - LINE_START - LINE_END;
+        let mut track = widget.color();
+        track.set_alpha(0.1);
+        line(snapshot, &track, full);
+        if fraction > 0.0 {
+            color.set_alpha(if self.dimmed.get() { 0.3 } else if fraction >= 1.0 { 0.4 } else { 0.8 });
+            line(snapshot, &color, (full * fraction).max(LINE_HEIGHT));
+        }
     }
 }
 
