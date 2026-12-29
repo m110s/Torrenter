@@ -31,6 +31,19 @@ pub fn last_upload(t: &TorrentInfo) -> String {
     format!("last upload {}", if ago == "Just now" { "just now" } else { &ago })
 }
 
+/// Circle in front of the progress: 🟢 complete, 🟠 ≥ 50 %, 🟡 > 0, ⚪ 0
+pub fn progress_circle(progress: f64) -> &'static str {
+    if progress >= 1.0 {
+        "🟢"
+    } else if progress >= 0.5 {
+        "🟠"
+    } else if progress > 0.0 {
+        "🟡"
+    } else {
+        "⚪"
+    }
+}
+
 /// One peer for the Peers list
 #[derive(Clone, Debug)]
 pub struct Peer {
@@ -46,17 +59,8 @@ impl Peer {
         self.progress >= 1.0
     }
 
-    /// 🟢 complete, 🟠 ≥ 50 %, 🟡 > 0, ⚪ 0
     pub fn circle(&self) -> &'static str {
-        if self.is_seeder() {
-            "🟢"
-        } else if self.progress >= 0.5 {
-            "🟠"
-        } else if self.progress > 0.0 {
-            "🟡"
-        } else {
-            "⚪"
-        }
+        progress_circle(self.progress)
     }
 }
 

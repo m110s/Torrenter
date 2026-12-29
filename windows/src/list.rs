@@ -632,7 +632,8 @@ fn render_badge(id: i32, badge: StatusBadge, tips: bool, f: &Fluent) -> impl Int
 /// seeders / leechers, ETA, prioritet, šta čeka
 fn subtitle(t: &TorrentInfo, waiting: &Waiting, f: &Fluent) -> Div {
     let pending = has_pending_label(&t.labels);
-    let progress = (get_effective_progress(t) * 100.0) as u32;
+    let effective = get_effective_progress(t);
+    let progress = (effective * 100.0) as u32;
     let size = if should_show_wanted_size(t) {
         format!("{} ✴️", format_size(calculate_wanted_files_stats(t).wanted_total_size))
     } else {
@@ -663,7 +664,7 @@ fn subtitle(t: &TorrentInfo, waiting: &Waiting, f: &Fluent) -> Div {
         .text_color(f.text2)
         .overflow_hidden()
         .whitespace_nowrap()
-        .child(format!("{}% of {}", progress, size));
+        .child(div().flex().items_center().gap(s(4.)).child(progress_dot(effective, f)).child(format!("{}% of {}", progress, size)));
     let active_dl = t.status == 4 && (t.rate_download > 0 || t.rate_upload > 0);
     let active_ul = t.status == 6 && t.rate_upload > 0;
     if active_dl {
@@ -694,6 +695,18 @@ fn subtitle(t: &TorrentInfo, waiting: &Waiting, f: &Fluent) -> Div {
         d = d.child(dot()).child(status);
     }
     d.child(dot()).child(priority)
+}
+
+/// Kružić ispred napretka, boje kao na Linuxu. Crta se jer ⚪ iz fonta ume da bude sitan
+/// znak bez boje, a ostali su emoji.
+fn progress_dot(progress: f64, f: &Fluent) -> Div {
+    let color: Hsla = match torrenter_core::details::progress_circle(progress) {
+        "🟢" => rgb(0x7cb342).into(),
+        "🟠" => rgb(0xf57c00).into(),
+        "🟡" => rgb(0xfdd835).into(),
+        _ => f.text1.opacity(0.18),
+    };
+    div().flex_none().size(s(10.)).rounded_full().bg(color)
 }
 
 fn progress_bar(progress: f32, color: Hsla, f: &Fluent) -> Div {

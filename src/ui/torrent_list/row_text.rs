@@ -178,15 +178,7 @@ pub fn subtitle_markup(torrent: &TorrentInfo) -> String {
     };
 
     // Kružić sa bojom u zavisnosti od progresa (kao u peers)
-    let circle = if effective_progress >= 1.0 {
-        "🟢" // Zelena - 100%
-    } else if effective_progress >= 0.5 {
-        "🟠" // Narandžasta - 50-99%
-    } else if effective_progress > 0.0 {
-        "🟡" // Svetlo žuta - 1-49%
-    } else {
-        "⚪" // Bela/siva - 0%
-    };
+    let circle = torrenter_core::details::progress_circle(effective_progress);
 
     let priority_label = match torrent.bandwidth_priority {
         1 => "H",
