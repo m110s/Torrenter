@@ -81,6 +81,8 @@ fn create_notification_widget(window: &libadwaita::ApplicationWindow) -> gtk::Re
     notification_box.set_margin_start(12);
     notification_box.set_margin_end(12);
     notification_box.set_margin_top(12);
+    // Sa gornjom marginom pločica (4px) isto koliko i ispod njih: 14px
+    notification_box.set_margin_bottom(10);
     notification_box.set_height_request(48);
     notification_box.set_halign(gtk::Align::Center);
     notification_box.add_css_class("toolbar");

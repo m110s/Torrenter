@@ -58,6 +58,8 @@ impl AppView {
         // U samoj listi iznad torrenta (Linux: GtkRevealer SlideDown), gura listu na dole
         div()
             .pt(s(12.))
+            // Sa razmakom iznad pločica isto koliko i ispod njih: 14 px
+            .pb(s(2.))
             .px(s(12.))
             .flex()
             .justify_center()
