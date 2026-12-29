@@ -452,8 +452,6 @@ fn folder_by_id<'a>(state: &'a FileTreeState, id: &[usize]) -> &'a FolderNode {
 fn new_boxed_list() -> gtk::ListBox {
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
     list.add_css_class("boxed-list");
-    // Podloga `ProgressRow`-a prati zaobljene uglove kartice
-    list.set_overflow(gtk::Overflow::Hidden);
     list
 }
 
@@ -666,7 +664,7 @@ fn create_file_row(state: &Rc<FileTreeState>, index: usize) -> ProgressRow {
     progress_bar.set_valign(gtk::Align::Center);
     progress_bar.set_width_request(60);
     progress_bar.add_css_class("osd");
-    // U bočnoj traci je napredak podloga reda
+    // U bočnoj traci je napredak linija ispod imena
     progress_bar.set_visible(state.place == TreePlace::Dialog);
     row.add_suffix(&progress_bar);
 

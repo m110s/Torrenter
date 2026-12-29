@@ -8,9 +8,10 @@ use gtk::subclass::prelude::*;
 use libadwaita::subclass::prelude::*;
 use std::cell::Cell;
 
-/// Linija počinje ispod imena (iza ikonice) i staje pre desne ivice
+/// Linija počinje ispod imena (iza ikonice), a završava se u ravni sa desnom ivicom checkbox-a
+/// (fajlovi, trackeri)
 const LINE_START: f32 = 46.0;
-const LINE_END: f32 = 14.0;
+const LINE_END: f32 = 17.0;
 const LINE_HEIGHT: f32 = 3.0;
 const LINE_BOTTOM: f32 = 4.0;
 
@@ -37,7 +38,6 @@ impl Progress {
         } else {
             libadwaita::StyleManager::default().accent_color_rgba()
         };
-        // Proba: kratka linija ispod imena, od početka teksta do margine sa desne strane
         let line = |snapshot: &gtk::Snapshot, color: &gtk::gdk::RGBA, width: f32| {
             let y = row.y() + row.height() - LINE_BOTTOM - LINE_HEIGHT;
             let rect = Rect::new(row.x() + LINE_START, y, width, LINE_HEIGHT);
@@ -50,6 +50,7 @@ impl Progress {
         track.set_alpha(0.1);
         line(snapshot, &track, full);
         if fraction > 0.0 {
+            // Gotovo je bleđe: u listi se ističu oni koji još preuzimaju
             color.set_alpha(if self.dimmed.get() { 0.3 } else if fraction >= 1.0 { 0.4 } else { 0.8 });
             line(snapshot, &color, (full * fraction).max(LINE_HEIGHT));
         }
@@ -112,14 +113,14 @@ mod imp {
 }
 
 glib::wrapper! {
-    /// AdwActionRow sa napretkom u podlozi (lista mora da seče sadržaj na zaobljene uglove)
+    /// AdwActionRow sa linijom napretka
     pub struct ProgressRow(ObjectSubclass<imp::ProgressRow>)
         @extends libadwaita::ActionRow, libadwaita::PreferencesRow, gtk::ListBoxRow, gtk::Widget,
         @implements gtk::Accessible, gtk::Actionable, gtk::Buildable, gtk::ConstraintTarget;
 }
 
 glib::wrapper! {
-    /// Sadržaj reda u GtkListView-u (AdwActionRow tamo ne sme); boji ceo red, i preko svojih margina
+    /// Sadržaj reda u GtkListView-u (AdwActionRow tamo ne sme); linija se meri prema celom redu
     pub struct ProgressHeader(ObjectSubclass<imp::ProgressHeader>)
         @extends gtk::Box, gtk::Widget,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget, gtk::Orientable;

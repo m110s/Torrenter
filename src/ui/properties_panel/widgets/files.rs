@@ -156,10 +156,6 @@ fn create_file_summary_group(torrent: &TorrentInfo) -> (libadwaita::PreferencesG
 
     file_info_row.set_progress(effective_progress, false);
     summary_group.add(&file_info_row);
-    // Podloga prati zaobljene uglove kartice
-    if let Some(list) = file_info_row.parent() {
-        list.set_overflow(gtk::Overflow::Hidden);
-    }
 
     (summary_group, file_info_row)
 }

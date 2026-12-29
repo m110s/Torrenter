@@ -194,8 +194,6 @@ fn peer_list_scroller() -> gtk::ScrolledWindow {
         .build();
     scrolled.add_css_class("card");
     scrolled.add_css_class("scrolled-list");
-    // Podloga redova prati zaobljene uglove kartice
-    scrolled.set_overflow(gtk::Overflow::Hidden);
     scrolled
 }
 
@@ -307,7 +305,7 @@ fn set_peer_list(widgets: &PeersWidgets, peers: &[serde_json::Value]) {
 /// isto kao ranije; AdwActionRow sam ne sme u ListView (samo u GtkListBox)
 #[derive(Clone)]
 struct PeerRow {
-    /// Napredak peer-a je podloga celog reda
+    /// Crta i napredak peer-a (linija ispod imena)
     header: ProgressHeader,
     icon: gtk::Image,
     title: gtk::Label,

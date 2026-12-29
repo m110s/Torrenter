@@ -468,7 +468,8 @@ pub fn create_basic_tracker_list_with_checkboxes(
 fn create_tracker_checkbox_by_id(tracker_id: i32, announce_url: String, checkbox_manager: CheckboxManager) -> gtk::CheckButton {
     let checkbox = gtk::CheckButton::new();
     checkbox.set_valign(gtk::Align::Center);
-    checkbox.set_margin_end(8);
+    // Ista kolona kao checkbox-ovi u Files i kraj linije napretka (progress_row.rs)
+    checkbox.set_margin_end(2);
 
     // Tooltip
     checkbox.set_tooltip_text(Some("Select for removal"));
