@@ -8,6 +8,7 @@ use crate::fluent::glyph_sized;
 use crate::sidebar::{SpeedHistory, speed_bars};
 use crate::density::{LINE_HEIGHT, TITLE};
 use crate::widgets::{Cell, pair_row_sized, sidebar_tabs};
+use torrenter_core::overview::speed_text;
 use torrenter_core::transmission::AltSpeed;
 use torrenter_core::why::Reason;
 
@@ -239,6 +240,11 @@ impl PropertiesView {
                         .child(div().flex_1().font_weight(FontWeight::BOLD).child(title))
                         .child(div().flex_none().text_color(f.text2).child(value)),
                 )
+                // Isto kao na pločicama iznad liste
+                .when(d.big_speed, |column| {
+                    let speed = speed_text(series.last().copied().unwrap_or(0));
+                    column.child(div().flex_none().text_size(s(17.)).font_weight(FontWeight::BOLD).truncate().child(speed))
+                })
                 .child(
                     div()
                         .relative()

@@ -306,7 +306,7 @@ menubutton.header-indicator-active > button {
     background-color: alpha(@accent_color, 0.12);
 }
 
-/* Limiti brzine pored kornjače: narandžasto dok neki važi */
+/* Limiti brzine pored kornjače: ikonica je narandžasta dok neki važi */
 .speed-menu > button {
     padding-left: 8px;
     padding-right: 6px;
@@ -590,7 +590,7 @@ row.problem-warning .subtitle {
 
 /* Pločice iznad liste (ui/tiles.rs): iste margine kao kartice u listi */
 .overview-tiles {
-    margin: 4px 26px 4px 26px;
+    margin: 4px 26px 14px 26px;
 }
 
 .overview-tile {

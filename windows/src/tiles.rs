@@ -42,7 +42,7 @@ impl AppView {
                 .gap(s(10.))
                 .px(s(36.))
                 .pt(s(12.))
-                .pb(s(4.))
+                .pb(s(14.))
                 .child(speed_tile("Download", icon::CHEVRON_DOWN, "↓", down, false))
                 .child(speed_tile("Upload", icon::CHEVRON_UP, "↑", up, true))
                 .child(tile("All done in", icon::CLOCK, done.value, done.tooltip, detail, f))

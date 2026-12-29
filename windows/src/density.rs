@@ -25,6 +25,10 @@ const SESSION_CHART: f32 = 40.;
 /// Kartica Session / Total: dva reda teksta, razmak, padding, ivice
 const TOTALS: f32 = 70.;
 
+/// Od ove visine kartice iznad stubića stoji i trenutna brzina krupnim slovima (Linux:
+/// `BIG_SPEED_HEIGHT` u speed_chart.rs)
+const BIG_SPEED: f32 = 106.;
+
 /// Da li je Session Speed u traci (kad pločica iznad liste nema)
 static SESSION_SPEED: AtomicBool = AtomicBool::new(true);
 
@@ -44,6 +48,8 @@ pub struct Density {
     pub bottom: f32,
     /// Najmanja visina kartice sa grafikonom torrenta; `None` = nema mesta za nju
     pub chart: Option<f32>,
+    /// Kartica je dovoljno visoka i za trenutnu brzinu krupnim slovima
+    pub big_speed: bool,
 }
 
 impl Density {
@@ -57,6 +63,7 @@ impl Density {
             top: mix(8., 14.),
             bottom: mix(6., 12.),
             chart: chart.then(|| mix(62., 100.)),
+            big_speed: false,
         }
     }
 
@@ -77,11 +84,19 @@ impl Density {
         Self::at(((height - low) / (high - low)).clamp(0., 1.), chart)
     }
 
+    /// Stvarna visina kartice sa grafikonom: ona dobija sav višak
+    fn chart_card(&self, height: f32, session_speed: bool) -> f32 {
+        self.chart.map_or(0., |chart| chart + (height - self.window_height(session_speed)).max(0.))
+    }
+
     pub fn of(window: &Window) -> Self {
         let scale = f32::from(window.rem_size()) / 14.;
         let height = f32::from(window.viewport_size().height) / scale;
         // 2 px rezerve za ono što nema svoju meru (linije oko teksta)
-        Self::for_height(height - 2., SESSION_SPEED.load(Ordering::Relaxed)).whole_pixels(scale * window.scale_factor())
+        let session_speed = SESSION_SPEED.load(Ordering::Relaxed);
+        let mut density = Self::for_height(height - 2., session_speed);
+        density.big_speed = density.chart_card(height - 2., session_speed) >= BIG_SPEED;
+        density.whole_pixels(scale * window.scale_factor())
     }
 
     /// Mere naniže na cele piksele ekrana (Windows na 125 % ili 150 %): razlomljene bi se pri crtanju zaokružile naviše i zajedno
@@ -95,6 +110,7 @@ impl Density {
             top: floor(self.top),
             bottom: floor(self.bottom),
             chart: self.chart.map(floor),
+            big_speed: self.big_speed,
         }
     }
 
@@ -117,6 +133,14 @@ mod tests {
                 assert!(density.window_height(session_speed) <= height as f32 + 0.01, "{height}: {density:?}");
             }
         }
+    }
+
+    #[test]
+    fn big_speed_needs_a_tall_window() {
+        let card = |height: f32| Density::for_height(height, false).chart_card(height, false);
+        assert!(card(900.) < super::BIG_SPEED);
+        assert!(card(1100.) > super::BIG_SPEED);
+        assert!((card(1200.) - card(1100.) - 100.).abs() < 0.01);
     }
 
     #[test]

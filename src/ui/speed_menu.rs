@@ -27,6 +27,8 @@ struct Direction {
     now: gtk::Label,
     entry: gtk::Entry,
     slider: gtk::Scale,
+    /// Osnovna skala (kad limita nema)
+    base: Cell<Scale>,
     scale: Cell<Scale>,
     limit: Cell<Option<u32>>,
 }
@@ -53,7 +55,7 @@ impl Direction {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 4);
         root.append(&line);
         root.append(&slider);
-        Self { root, now, entry, slider, scale: Cell::new(speed_limit::DOWNLOAD), limit: Cell::new(None) }
+        Self { root, now, entry, slider, base: Cell::new(speed_limit::DOWNLOAD), scale: Cell::new(speed_limit::DOWNLOAD), limit: Cell::new(None) }
     }
 
     fn set_scale(&self, scale: Scale) {
@@ -74,6 +76,8 @@ impl Direction {
         self.entry.set_text(&speed_limit::text_or_none(limit));
         self.entry.remove_css_class("error");
         if move_slider {
+            // Otkucana vrednost je uvek na 2/3; dok se klizač vuče, skala mora da miruje
+            self.set_scale(self.base.get().around(limit));
             self.slider.set_value(self.scale.get().position(limit));
         }
     }
@@ -133,8 +137,8 @@ impl SpeedMenu {
         self.loading.set(true);
         self.turtle.set(turtle);
         self.heading.set_text(if turtle { "Turtle limits" } else { "Limits for all torrents" });
-        self.down.set_scale(if turtle { speed_limit::TURTLE } else { speed_limit::DOWNLOAD });
-        self.up.set_scale(if turtle { speed_limit::TURTLE } else { speed_limit::UPLOAD });
+        self.down.base.set(if turtle { speed_limit::TURTLE } else { speed_limit::DOWNLOAD });
+        self.up.base.set(if turtle { speed_limit::TURTLE } else { speed_limit::UPLOAD });
         self.down.show(down, true);
         self.up.show(up, true);
         self.loading.set(false);
@@ -156,15 +160,8 @@ impl SpeedMenu {
             self.label.set_text(&text);
         }
         let limited = limits != (None, None);
-        for widget in [self.icon.upcast_ref::<gtk::Widget>(), self.label.upcast_ref()] {
-            if limited {
-                widget.add_css_class("limited");
-                widget.remove_css_class("dim-label");
-            } else {
-                widget.remove_css_class("limited");
-                widget.add_css_class("dim-label");
-            }
-        }
+        // Samo ikonica je narandžasta; tekst je siv kao i ostatak statusne trake
+        self.icon.set_css_classes(&[if limited { "limited" } else { "dim-label" }]);
         self.button.set_tooltip_text(Some(&format!(
             "Speed limits for all torrents\nDownload: {}\nUpload: {}",
             speed_limit::text_or_none(limits.0),
@@ -262,6 +259,7 @@ pub fn create_speed_menu(turtle: &gtk::ToggleButton) -> gtk::MenuButton {
     let icon = gtk::Image::from_icon_name(LIMIT_ICON);
     let label = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).build();
     label.add_css_class("status-bar-text");
+    label.add_css_class("dim-label");
     let face = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     face.append(&icon);
     face.append(&label);

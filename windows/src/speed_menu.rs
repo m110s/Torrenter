@@ -33,6 +33,8 @@ struct Direction {
     title: &'static str,
     input: Entity<InputState>,
     slider: Entity<SliderState>,
+    /// Osnovna skala (kad limita nema)
+    base: Scale,
     scale: Scale,
     limit: Option<u32>,
     /// U polju je nešto što nije vrednost
@@ -45,6 +47,8 @@ impl Direction {
         self.invalid = false;
         self.input.update(cx, |input, cx| input.set_value(speed_limit::text_or_none(limit), window, cx));
         if move_slider {
+            // Otkucana vrednost je uvek na 2/3; dok se klizač vuče, skala mora da miruje
+            self.scale = self.base.around(limit);
             let (position, end) = (self.scale.position(limit) as f32, self.scale.end() as f32);
             self.slider.update(cx, |slider, cx| {
                 slider.set_max(end, window, cx);
@@ -74,6 +78,7 @@ impl SpeedMenu {
             title,
             input: cx.new(|cx| InputState::new(window, cx)),
             slider: cx.new(|_| SliderState::new().min(0.).max(6.).step(0.05)),
+            base: speed_limit::DOWNLOAD,
             scale: speed_limit::DOWNLOAD,
             limit: None,
             invalid: false,
@@ -111,8 +116,8 @@ impl SpeedMenu {
     /// Prikaži limite koji važe
     fn load(&mut self, turtle: bool, limits: Limits, window: &mut Window, cx: &mut Context<Self>) {
         self.turtle = turtle;
-        self.down.scale = if turtle { speed_limit::TURTLE } else { speed_limit::DOWNLOAD };
-        self.up.scale = if turtle { speed_limit::TURTLE } else { speed_limit::UPLOAD };
+        self.down.base = if turtle { speed_limit::TURTLE } else { speed_limit::DOWNLOAD };
+        self.up.base = if turtle { speed_limit::TURTLE } else { speed_limit::UPLOAD };
         self.down.show(limits.0, true, window, cx);
         self.up.show(limits.1, true, window, cx);
         cx.notify();
@@ -464,7 +469,8 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap(s(6.))
-                    .text_color(color)
+                    // Samo ikonica je narandžasta; tekst je siv kao i ostatak statusne trake
+                    .text_color(f.text3)
                     .child(img(icons::image(Svg::SpeedLimit, color)).size(s(16.)))
                     .child(div().text_size(s(14.)).whitespace_nowrap().child(text))
                     .child(glyph_sized(icon::CHEVRON_UP, 10.).text_color(f.text2)),

@@ -11,28 +11,68 @@ pub const MAX: u32 = 999_999;
 /// Slider positions closer than this to a notch snap to it
 const SNAP: f64 = 0.08;
 
+/// Notches of a slider, "No limit" included
+const NOTCHES: usize = 7;
+/// The notch that holds the current limit: two thirds of the slider
+const CURRENT: usize = 4;
+/// Below this there are not enough round values for the notches under the limit
+const LOWEST_CENTER: u32 = 20;
+/// Neighbours of the current limit are at least this many times lower or higher
+const APART: f64 = 1.4;
+/// With "No limit" only one notch is left above the current limit, so it goes further
+const FAR_APART: f64 = 3.;
+
 /// Notches of a slider, evenly spaced, with logarithmic steps between them
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scale {
-    pub notches: &'static [u32],
+    /// The rest of the array is empty (0)
+    notches: [u32; NOTCHES],
     /// One more notch at the end: "No limit"
     pub unlimited: bool,
 }
 
-pub const DOWNLOAD: Scale = Scale { notches: &[500, 1000, 2000, 5000, 10_000, 20_000], unlimited: true };
-pub const UPLOAD: Scale = Scale { notches: &[100, 250, 500, 1000, 2000, 5000], unlimited: true };
+pub const DOWNLOAD: Scale = Scale { notches: [500, 1000, 2000, 5000, 10_000, 20_000, 0], unlimited: true };
+pub const UPLOAD: Scale = Scale { notches: [100, 250, 500, 1000, 2000, 5000, 0], unlimited: true };
 /// The turtle has no "no limit": 0 in the daemon would stop the traffic
-pub const TURTLE: Scale = Scale { notches: &[25, 50, 100, 250, 500, 1000, 2000], unlimited: false };
+pub const TURTLE: Scale = Scale { notches: [25, 50, 100, 250, 500, 1000, 2000], unlimited: false };
+
+/// 1, 2, 5, 10, 20, 50, …
+fn round_values() -> impl DoubleEndedIterator<Item = u32> {
+    (0..7).flat_map(|power| [1, 2, 5].map(|digit| digit * 10u32.pow(power)))
+}
 
 impl Scale {
+    fn notches(&self) -> &[u32] {
+        &self.notches[..NOTCHES - self.unlimited as usize]
+    }
+
+    /// The same kind of slider with `limit` at two thirds and round values around it.
+    /// Without a limit there is nothing to centre, so it stays as it is.
+    pub fn around(self, limit: Option<u32>) -> Scale {
+        let Some(limit) = limit else { return self };
+        let limit = limit.clamp(LOWEST_CENTER, MAX);
+        let mut notches = [0; NOTCHES];
+        notches[CURRENT] = limit;
+        let lower = round_values().rev().filter(|v| *v as f64 * APART <= limit as f64);
+        for (i, value) in (0..CURRENT).rev().zip(lower) {
+            notches[i] = value;
+        }
+        let apart = if self.unlimited { FAR_APART } else { APART };
+        let higher = round_values().filter(|v| *v as f64 >= limit as f64 * apart);
+        for (i, value) in (CURRENT + 1..NOTCHES - self.unlimited as usize).zip(higher) {
+            notches[i] = value;
+        }
+        Scale { notches, ..self }
+    }
+
     /// Position of the last notch (the first one is 0)
     pub fn end(&self) -> f64 {
-        (self.notches.len() - 1 + self.unlimited as usize) as f64
+        (self.notches().len() - 1 + self.unlimited as usize) as f64
     }
 
     /// Labels under the notches, first to last
     pub fn labels(&self) -> Vec<String> {
-        self.notches
+        self.notches()
             .iter()
             .map(|n| short(*n))
             .chain(self.unlimited.then(|| "∞".to_string()))
@@ -40,13 +80,14 @@ impl Scale {
     }
 
     pub fn position(&self, limit: Option<u32>) -> f64 {
-        let last = self.notches.len() - 1;
+        let notches = self.notches();
+        let last = notches.len() - 1;
         let Some(limit) = limit else { return self.end() };
-        if limit <= self.notches[0] {
+        if limit <= notches[0] {
             return 0.;
         }
         for i in 0..last {
-            let (low, high) = (self.notches[i] as f64, self.notches[i + 1] as f64);
+            let (low, high) = (notches[i] as f64, notches[i + 1] as f64);
             if limit as f64 <= high {
                 return i as f64 + (limit as f64 / low).ln() / (high / low).ln();
             }
@@ -55,15 +96,19 @@ impl Scale {
     }
 
     pub fn limit_at(&self, position: f64) -> Option<u32> {
-        let last = self.notches.len() - 1;
+        let notches = self.notches();
+        let last = notches.len() - 1;
         let position = position.clamp(0., self.end());
         let nearest = position.round();
         let position = if (position - nearest).abs() < SNAP { nearest } else { position };
         if position >= last as f64 {
-            return if self.unlimited && position > last as f64 + 0.5 { None } else { Some(self.notches[last]) };
+            return if self.unlimited && position > last as f64 + 0.5 { None } else { Some(notches[last].min(MAX)) };
         }
         let i = position.floor() as usize;
-        let (low, high) = (self.notches[i] as f64, self.notches[i + 1] as f64);
+        if position == i as f64 {
+            return Some(notches[i]);
+        }
+        let (low, high) = (notches[i] as f64, notches[i + 1] as f64);
         Some(two_digits(low * (high / low).powf(position - i as f64)))
     }
 }
@@ -90,7 +135,7 @@ pub fn text_or_none(limit: Option<u32>) -> String {
 
 /// Text under a notch: "500 K", "2 M"
 fn short(limit: u32) -> String {
-    if limit >= 1000 { format!("{} M", limit / 1000) } else { format!("{limit} K") }
+    text(limit).replace("B/s", "")
 }
 
 /// A typed value: "3 MB", "3,5", "500 kb/s", "no limit". A number without a unit has the unit of
@@ -145,7 +190,7 @@ mod tests {
     #[test]
     fn notches_and_back() {
         for scale in [DOWNLOAD, UPLOAD, TURTLE] {
-            for (i, notch) in scale.notches.iter().enumerate() {
+            for (i, notch) in scale.notches().iter().enumerate() {
                 assert_eq!(scale.position(Some(*notch)), i as f64);
                 assert_eq!(scale.limit_at(i as f64), Some(*notch));
             }
@@ -166,6 +211,23 @@ mod tests {
         assert_eq!(DOWNLOAD.limit_at(2.05), Some(2000));
         let position = DOWNLOAD.position(Some(3000));
         assert_eq!(DOWNLOAD.limit_at(position), Some(3000));
+    }
+
+    #[test]
+    fn the_limit_is_at_two_thirds() {
+        for base in [DOWNLOAD, UPLOAD, TURTLE] {
+            for limit in [20, 40, 137, 400, 1000, 2100, 3200, 4250, 90_000, MAX] {
+                let scale = base.around(Some(limit));
+                assert!(scale.notches().windows(2).all(|n| n[0] > 0 && n[0] < n[1]), "{scale:?}");
+                assert_eq!(scale.position(Some(limit)) / scale.end(), 2. / 3.);
+                assert_eq!(scale.limit_at(scale.position(Some(limit))), Some(limit));
+            }
+            assert_eq!(base.around(None), base);
+        }
+        assert_eq!(TURTLE.around(Some(3200)).labels(), ["200 K", "500 K", "1 M", "2 M", "3.2 M", "5 M", "10 M"]);
+        assert_eq!(UPLOAD.around(Some(400)).labels(), ["20 K", "50 K", "100 K", "200 K", "400 K", "2 M", "∞"]);
+        // Too low for round values under it
+        assert!(TURTLE.around(Some(5)).position(Some(5)) < 4.);
     }
 
     #[test]
