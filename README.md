@@ -21,11 +21,15 @@ and shows your torrents grouped by what they are doing: downloading, waiting and
   of the selected torrent, with its properties in a dialog; **Tabs** — the properties of the selected torrent always at hand
   in the sidebar (Info, Peers with trackers, Files, Limits), next to the list, with the session below them.
   In a narrow window the sidebar slides over the list from a button in the header.
+- **Overview above the list** — download and upload with a chart of the last minute, when everything will be done, and today's transfer with the last seven days.
+- **Why is it slow** — the selected torrent says in one line what holds it back (no peers, the queue, a speed limit, silent trackers…), with a button that helps.
+- **What to fix** — a warning in the header when something needs you: torrents with errors, a full disk, trackers that no longer answer (remove them all at once), a closed port.
 - **Piece map** of the selected torrent.
 - **Properties** — information, peers (with countries), trackers, files (select, skip, priorities),
   speed limits and torrent health.
 - **Speed limits** — global, per torrent (marked in the list with a gauge icon) and alternative
-  limits (*turtle mode*) switched on and set from the status bar.
+  limits (*turtle mode*), all set from the status bar.
+- **Seeding goal** — stop at a share ratio, for all torrents or for one.
 - **Pending queue** — torrents that start by themselves when a download slot is free.
 - **Magnet links** from the clipboard, `.torrent` files and magnet links opened from other apps.
 - **Tray icon** (optional) — closing the window keeps the torrents running; needs a system tray

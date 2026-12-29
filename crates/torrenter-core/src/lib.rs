@@ -12,6 +12,7 @@ pub mod details;
 pub mod fetch;
 pub mod file_tree;
 pub mod filter;
+pub mod fixes;
 pub mod formatting;
 pub mod history;
 pub mod layout;

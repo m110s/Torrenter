@@ -154,11 +154,22 @@ fn apply_fix(button: &gtk::Button, id: i32, fix: Fix) {
 
 /// Jedan RPC poziv, poruka o ishodu i osvežavanje liste
 pub fn torrent_rpc(method: &'static str, arguments: serde_json::Value, done: Option<&'static str>) {
+    torrent_rpcs(vec![(method, arguments)], done);
+}
+
+/// Pozivi redom; prvi neuspeo prekida
+pub fn torrent_rpcs(calls: Vec<(&'static str, serde_json::Value)>, done: Option<&'static str>) {
     gtk::glib::spawn_future_local(async move {
         let result = crate::run_on_tokio(async move {
             let url = crate::config::transmission_url();
             let mut client = crate::get_transmission_client(&url)?;
-            let result = client.raw_request(method, arguments).await;
+            let mut result = Ok(());
+            for (method, arguments) in calls {
+                result = client.raw_request(method, arguments).await;
+                if result.is_err() {
+                    break;
+                }
+            }
             if let Some(session_id) = &client.session_id {
                 crate::update_client_session_id(&url, session_id.clone());
             }
@@ -174,6 +185,7 @@ pub fn torrent_rpc(method: &'static str, arguments: serde_json::Value, done: Opt
             }
             Err(e) => crate::ui::window::show_app_toast(&format!("Transmission: {e}")),
         }
+        torrenter_core::fixes::check_soon();
         crate::ui::torrent_list::trigger_immediate_refresh();
     });
 }

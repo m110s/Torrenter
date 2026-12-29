@@ -574,6 +574,20 @@ row.problem-warning .subtitle {
     padding: 0 8px;
 }
 
+/* What to fix (ui/fixes.rs): dugme u zaglavlju i lista problema */
+.fix-button > button {
+    color: @warning_color;
+}
+
+.fix-button.serious > button {
+    color: @error_color;
+}
+
+.fix-actions button {
+    min-height: 26px;
+    padding: 0 10px;
+}
+
 /* Pločice iznad liste (ui/tiles.rs): iste margine kao kartice u listi */
 .overview-tiles {
     margin: 4px 26px 4px 26px;

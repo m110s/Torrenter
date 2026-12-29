@@ -46,6 +46,9 @@ pub struct AppConfig {
     #[serde(default = "default_true")]
     pub show_tiles: bool,
 
+    /// „What to fix“: trackeri i port koje korisnik ne želi više da vidi (`fixes::Step::Hide`)
+    pub hidden_problems: Vec<String>,
+
     /// Zatvaranje prozora: false = izlaz, true = aplikacija ostaje u tray-u
     pub close_to_tray: bool,
 
@@ -127,6 +130,7 @@ impl Default for AppConfig {
             single_click_open: false, // Default: properties na dupli klik
             sidebar_layout: default_sidebar_layout(),
             show_tiles: true,
+            hidden_problems: Vec::new(),
             close_to_tray: false,
             collapsed_sections: Vec::new(),
             choose_files_on_add: true,

@@ -107,6 +107,7 @@ pub async fn fetch_snapshot(url: &str, selected: Option<i32>) -> Result<Snapshot
         crate::history::record(url, all_time.downloaded_bytes, all_time.uploaded_bytes);
     }
     let alt_speed = client.get_alt_speed().await.ok();
+    crate::fixes::check_if_old(&mut client, url, &torrents).await;
 
     if let Some(session_id) = &client.session_id {
         update_client_session_id(url, session_id.clone());

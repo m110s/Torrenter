@@ -29,7 +29,7 @@ pub fn listen(update: impl Fn(&State) -> bool + 'static) {
     LISTENERS.with_borrow_mut(|l| l.push(Box::new(update)));
 }
 
-fn state() -> State {
+pub fn state() -> State {
     STATE.with_borrow(|s| *s)
 }
 

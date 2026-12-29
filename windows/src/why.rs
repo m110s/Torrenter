@@ -42,9 +42,27 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.torrent_rpcs(what, vec![(method, arguments)], done, window, cx);
+    }
+
+    /// Pozivi redom; prvi neuspeo prekida
+    pub fn torrent_rpcs(
+        &mut self,
+        what: &'static str,
+        calls: Vec<(&'static str, serde_json::Value)>,
+        done: Option<&'static str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn_in(window, async move |this, cx| {
             let result = crate::rpc::call(move |mut c| async move {
-                let r = c.raw_request(method, arguments).await;
+                let mut r = Ok(());
+                for (method, arguments) in calls {
+                    r = c.raw_request(method, arguments).await;
+                    if r.is_err() {
+                        break;
+                    }
+                }
                 (c, r)
             })
             .await;
@@ -54,6 +72,7 @@ impl AppView {
                     (Ok(()), Some(text)) => crate::widgets::notify(Notification::info(text), false, window, cx),
                     _ => {}
                 }
+                torrenter_core::fixes::check_soon();
                 this.refresh();
             });
         })

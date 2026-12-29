@@ -212,6 +212,29 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     });
     let overview_group = libadwaita::PreferencesGroup::new();
     overview_group.add(&tiles_row);
+
+    // Trackeri i port sakriveni u „What to fix“ (ui/fixes.rs)
+    let hidden = config.borrow().hidden_problems.clone();
+    if !hidden.is_empty() {
+        let hidden_row = libadwaita::ActionRow::builder()
+            .title("Hidden problems")
+            .subtitle(torrenter_core::fixes::hidden_text(&hidden))
+            .build();
+        let show_button = gtk::Button::builder().label("Show Again").valign(gtk::Align::Center).build();
+        show_button.connect_clicked({
+            let config = config.clone();
+            let row = hidden_row.downgrade();
+            move |_| {
+                config.borrow_mut().hidden_problems.clear();
+                if let Some(row) = row.upgrade() {
+                    row.set_visible(false);
+                }
+                crate::ui::torrent_list::trigger_immediate_refresh();
+            }
+        });
+        hidden_row.add_suffix(&show_button);
+        overview_group.add(&hidden_row);
+    }
     general_page.add(&overview_group);
 
     // Interaction Group — single vs double click za otvaranje properties

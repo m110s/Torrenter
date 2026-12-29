@@ -13,6 +13,7 @@ mod add;
 mod choose_files;
 mod clipboard;
 mod density;
+mod fixes;
 #[allow(dead_code)]
 mod fluent;
 mod icons;
@@ -113,6 +114,8 @@ pub struct AppView {
     pub speed_hist: crate::sidebar::SpeedHistory,
     /// Pločice iznad liste (tiles.rs)
     pub show_tiles: bool,
+    /// „What to fix“ (fixes.rs)
+    pub problems: Vec<torrenter_core::fixes::Problem>,
     /// Isto za svaki torrent (grafikon u tabovima Info i Limits)
     pub torrent_hist: HashMap<i32, crate::sidebar::SpeedHistory>,
     /// Izgled bočne trake; menja ga dugme u title bar-u (layout.rs)
@@ -209,6 +212,7 @@ impl AppView {
             single_click_open: cfg.single_click_open,
             speed_hist: Default::default(),
             show_tiles: cfg.show_tiles,
+            problems: Vec::new(),
             torrent_hist: HashMap::new(),
             layout: layout::SidebarLayout::from_config(&cfg.sidebar_layout),
             fitting: None,
@@ -391,6 +395,7 @@ impl AppView {
                 // Preferences ih upisuje samo u config
                 if let Ok(cfg) = AppConfig::load() {
                     self.global_limits = torrenter_core::details::global_limits(&cfg);
+                    self.find_problems(&cfg.hidden_problems);
                 }
                 if snap.alt_speed.is_some() {
                     self.alt = snap.alt_speed;
@@ -509,8 +514,13 @@ impl AppView {
             Some(ix) => (ix as i32 + delta).clamp(0, visible.len() as i32 - 1) as usize,
             None => 0,
         };
-        self.select(visible[next], cx);
-        if let Some(slot) = self.scroll_slot(visible[next], cx) {
+        self.show_in_list(visible[next], cx);
+    }
+
+    /// Izaberi torrent i pomeri listu do njega
+    pub fn show_in_list(&mut self, id: i32, cx: &mut Context<Self>) {
+        self.select(id, cx);
+        if let Some(slot) = self.scroll_slot(id, cx) {
             self.list_scroll.scroll_to_item(slot);
         }
     }
@@ -811,6 +821,7 @@ impl AppView {
     fn render_title_bar(&self, f: &Fluent, sidebar_w: Pixels, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let search_active = !self.search.read(cx).value().is_empty();
         let collapsed = self.split_view.is_collapsed();
+        let title_offset = COLLAPSED_TITLE_OFFSET + if self.problems.is_empty() { 0. } else { fixes::BUTTON_WIDTH };
         // Izgled Tabs: naslov i tabovi su jedna površina, linija bi je prekinula
         let tabs = !collapsed && self.layout == layout::SidebarLayout::Tabs;
         let bar = TitleBar::new().pl_0().bg(f.layer).h(s(HEADER_HEIGHT)).when(tabs, |d| d.border_b_0());
@@ -840,7 +851,7 @@ impl AppView {
                     .h_full()
                     .flex()
                     .items_center()
-                    .child(div().w(px(COLLAPSED_TITLE_OFFSET)).min_w_0())
+                    .child(div().w(px(title_offset)).min_w_0())
                     .child(div().flex_1().flex().justify_center().child(app_title(f))),
             )
         } else {
@@ -866,6 +877,7 @@ impl AppView {
                 .px(s(8.))
                 // Leva ivica u ravni sa kornjačom u statusnoj traci
                 .when(!collapsed, |d| d.pl(s(24.)).child(self.layout_button(f, cx)).child(div().flex_1()))
+                .children(self.render_fix_button(f, cx))
                 .child(title_bar_button(
                     "search",
                     glyph(icon::SEARCH).when(self.search_open || search_active, |g| g.text_color(f.accent)),

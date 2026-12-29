@@ -330,6 +330,7 @@ pub async fn update_torrent_list(
             };
             count_label.borrow().set_text(&count_text);
 
+            crate::ui::fixes::update(&torrents);
             crate::ui::tiles::update_tiles(&torrents, total_download_speed, total_upload_speed);
 
             // Update sidebar widgets

@@ -479,26 +479,34 @@ impl PreferencesView {
             false,
         );
 
-        let overview = group(
-            f,
-            "Overview",
-            None,
-            None,
-            vec![self.switch_row(
-                "show-tiles",
-                "Overview above the list",
-                Some("Speeds, time left and today's transfer of all torrents. Off: speeds are in the sidebar and the status bar"),
-                self.cfg.show_tiles,
-                true,
-                f,
-                cx,
-                |this, on, _, cx| {
-                    this.save(|c| c.show_tiles = on);
-                    let _ = this.app.update(cx, |app, cx| app.set_show_tiles(on, cx));
-                },
-            )],
+        let hidden_row = (!self.cfg.hidden_problems.is_empty()).then(|| {
+            row()
+                .child(row_title(f, "Hidden problems", Some(&torrenter_core::fixes::hidden_text(&self.cfg.hidden_problems))))
+                .child(Button::new("show-problems").min_w(s(96.)).child("Show Again").on_click(cx.listener(|this, _, _, cx| {
+                    this.save(|c| c.hidden_problems.clear());
+                    let _ = this.app.update(cx, |app, cx| {
+                        app.find_problems(&[]);
+                        cx.notify();
+                    });
+                    cx.notify();
+                })))
+                .into_any_element()
+        });
+        let mut overview_rows = vec![self.switch_row(
+            "show-tiles",
+            "Overview above the list",
+            Some("Speeds, time left and today's transfer of all torrents. Off: speeds are in the sidebar and the status bar"),
+            self.cfg.show_tiles,
             true,
-        );
+            f,
+            cx,
+            |this, on, _, cx| {
+                this.save(|c| c.show_tiles = on);
+                let _ = this.app.update(cx, |app, cx| app.set_show_tiles(on, cx));
+            },
+        )];
+        overview_rows.extend(hidden_row);
+        let overview = group(f, "Overview", None, None, overview_rows, true);
 
         let classic = SidebarLayout::from_config(&self.cfg.sidebar_layout) == SidebarLayout::Classic;
         let interaction = group(

@@ -75,6 +75,7 @@ pub fn create_header_bar(
 
     header_bar.pack_end(&search_button);
     register_search_indicator(&search_button);
+    header_bar.pack_end(&crate::ui::fixes::fix_button());
 
     // Create search bar - sadrži SAMO search entry
     let search_bar = gtk::SearchBar::new();
@@ -215,6 +216,7 @@ pub fn create_collapsed_header_bar(
 
     header_bar.pack_end(&search_button);
     register_search_indicator(&search_button);
+    header_bar.pack_end(&crate::ui::fixes::fix_button());
 
     (header_bar, sidebar_button)
 }

@@ -2,6 +2,7 @@ pub mod data_object;
 pub mod dialogs;
 pub mod header;
 pub mod piece_map_panel;
+pub mod fixes;
 pub mod port_status;
 pub mod properties_panel;
 pub mod sidebar;
