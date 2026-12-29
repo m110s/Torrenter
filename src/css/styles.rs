@@ -148,6 +148,12 @@ progressbar.osd progress {
     opacity: 0.8;
 }
 
+/* Choose Files: označeni fajlovi ne staju u izabrani folder */
+.not-enough-space .subtitle {
+    color: @error_color;
+    opacity: 1;
+}
+
 /* Oznaka stanja posle imena torrenta (Error / Verifying / Fetching metadata / Stalled) */
 .status-badge {
     font-size: 0.8em;

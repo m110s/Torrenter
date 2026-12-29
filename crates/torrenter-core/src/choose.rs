@@ -6,14 +6,17 @@
 //!
 //! A magnet link has no file list until peers send it, and Transmission asks them only while
 //! the torrent RUNS (added stopped, or limited to 0 KB/s, it never gets one). So:
-//!   1. the magnet is added running, into a temporary folder (`probe_root`), hidden from the list;
-//!   2. when the list arrives it is removed and the `.torrent` the daemon made of it is added
-//!      stopped, into the real folder. From here on it is like any `.torrent`;
+//!   1. the magnet is added running, into a temporary folder (`probe_root`), hidden from the
+//!      list. At the same time `metadata::fetch` asks the peers itself — usually it is first by
+//!      several seconds, and the daemon covers what it cannot do (https trackers, encryption);
+//!   2. when either has the list, the magnet is removed and its `.torrent` is added stopped,
+//!      into the real folder. From here on it is like any `.torrent`;
 //!   3. Download before that moves the magnet to the real folder: the whole torrent starts when
 //!      somebody answers.
 //!
 //! Data is deleted only in the temporary folder, never in the real one.
 
+use crate::metadata::Network;
 use crate::transmission::{AddSource, TorrentInfo, TransmissionClient};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -27,8 +30,9 @@ const SLOW_AFTER: Duration = Duration::from_secs(60);
 /// What the user chose
 #[derive(Debug, Clone, PartialEq)]
 pub enum Decision {
-    /// Indices of the files not to download (none before the list is there)
-    Download { skipped: Vec<usize> },
+    /// Indices of the files not to download (none before the list is there); the folder, if
+    /// the user chose another one
+    Download { skipped: Vec<usize>, folder: Option<String> },
     /// Also closing the dialog: the torrent is removed as if never added
     Cancel,
 }
@@ -37,6 +41,8 @@ pub enum Decision {
 pub enum Event {
     /// Added: open the dialog
     Added { name: String },
+    /// Where it will be downloaded
+    Folder { dir: String, free: Option<i64> },
     /// Already in the list, nothing was added
     Duplicate { name: String },
     /// Still no file list; `percent` 0–1 of it has arrived
@@ -71,6 +77,28 @@ pub fn download_label(has_files: bool, slow: bool) -> &'static str {
         (false, false) => "Download All",
         (false, true) => "Download Anyway",
     }
+}
+
+/// Text under the folder, and whether the chosen files fit
+pub fn space_text(free: Option<i64>, needed: i64) -> (String, bool) {
+    match free {
+        None => ("Free space unknown".to_string(), true),
+        Some(free) if needed > free => {
+            (format!("{} free, not enough for {}", crate::format_size(free), crate::format_size(needed)), false)
+        }
+        Some(free) => (format!("{} free", crate::format_size(free)), true),
+    }
+}
+
+/// Free space where `dir` is (run on a Tokio runtime)
+pub async fn free_space(url: String, dir: String) -> Option<i64> {
+    let mut client = crate::get_transmission_client(&url).ok()?;
+    client.free_space(&dir).await.ok().filter(|&free| free >= 0)
+}
+
+/// A folder of this computer means nothing to a daemon on another one
+pub fn can_change_folder(url: &str) -> bool {
+    crate::daemon::is_local_url(url)
 }
 
 // ── Temporary folder of magnets that wait for their file list ─────────────────
@@ -182,10 +210,37 @@ async fn run_inner(
     let _ = events.send(Event::Changed);
 
     let mut choice = Choice { client, id: added.id, probe };
+    if let Ok(dir) = choice.client.get_download_dir().await {
+        let free = choice.client.free_space(&dir).await.ok().filter(|&free| free >= 0);
+        let _ = events.send(Event::Folder { dir, free });
+    }
+
+    // Our own search; stops when this function ends
+    let mut search = tokio::task::JoinSet::new();
+    if let AddSource::Link(link) = &source {
+        // Beside a daemon on another computer it would show this computer's address to peers
+        if choice.probe.is_some() {
+            if let Some(network) = Network::of_daemon(&mut choice.client).await {
+                let link = link.clone();
+                search.spawn(async move { crate::metadata::fetch(&link, &network).await });
+            }
+        }
+    }
+
+    // Wait for the file list or for the decision
     let started = Instant::now();
     let mut decided = None;
-    // Wait for the file list or for the decision
+    let mut next_look = tokio::time::Instant::now();
     loop {
+        tokio::select! {
+            Some(Ok(Some(torrent))) = search.join_next(), if !search.is_empty() => {
+                choice.make_ordinary(Some(torrent)).await?;
+                break;
+            }
+            // One more look at the list: it may have arrived just now
+            d = &mut decision => decided = Some(d.unwrap_or(Decision::Cancel)),
+            _ = tokio::time::sleep_until(next_look) => next_look += POLL,
+        }
         match choice.client.get_file_list(choice.id).await {
             Ok(None) => {
                 let _ = events.send(Event::Gone);
@@ -193,16 +248,8 @@ async fn run_inner(
             }
             Ok(Some(t)) if t.files.as_ref().is_some_and(|f| !f.is_empty()) => {
                 // Cancelled in the meantime: no need to add it again
-                if decided != Some(Decision::Cancel) {
-                    if is_magnet {
-                        choice.make_ordinary().await?;
-                    }
-                    if decided.is_none() {
-                        // The magnet has a new id now
-                        let t = if is_magnet { choice.client.get_file_list(choice.id).await?.unwrap_or(t) } else { t };
-                        let _ = events.send(Event::Files(Box::new(t)));
-                        let _ = events.send(Event::Changed);
-                    }
+                if is_magnet && decided != Some(Decision::Cancel) {
+                    choice.make_ordinary(None).await?;
                 }
                 break;
             }
@@ -210,19 +257,27 @@ async fn run_inner(
                 let _ = events.send(Event::Waiting { percent: t.metadata_percent_complete, slow: started.elapsed() >= SLOW_AFTER });
             }
             // The daemon may be restarting: try again
-            Err(e) => eprintln!("⚠️ File list of torrent {}: {}", choice.id, e),
+            Err(e) => {
+                eprintln!("⚠️ File list of torrent {}: {}", choice.id, e);
+                next_look = tokio::time::Instant::now() + POLL;
+            }
         }
         if decided.is_some() {
             break;
         }
-        if let Ok(d) = tokio::time::timeout(POLL, &mut decision).await {
-            // One more look at the list: it may have arrived just now
-            decided = Some(d.unwrap_or(Decision::Cancel));
-        }
     }
+    drop(search);
+
     let decided = match decided {
         Some(d) => d,
-        None => decision.await.unwrap_or(Decision::Cancel),
+        None => {
+            match choice.client.get_file_list(choice.id).await? {
+                Some(t) => events.send(Event::Files(Box::new(t))),
+                None => events.send(Event::Gone),
+            }?;
+            let _ = events.send(Event::Changed);
+            decision.await.unwrap_or(Decision::Cancel)
+        }
     };
     choice.finish(decided).await
 }
@@ -235,9 +290,11 @@ impl Choice {
                 self.client.remove_torrent(self.id, self.probe.is_some()).await?;
                 self.drop_probe_folder();
             }
-            Decision::Download { skipped } => {
+            Decision::Download { skipped, folder } => {
                 if self.probe.is_some() {
-                    self.leave_probe_folder().await?;
+                    self.leave_probe_folder(folder).await?;
+                } else if let Some(dir) = folder {
+                    self.change_folder(&dir).await?;
                 }
                 if !skipped.is_empty() {
                     self.client.set_files_wanted(self.id, skipped, false).await?;
@@ -248,19 +305,38 @@ impl Choice {
         Ok(())
     }
 
-    /// The magnet has its file list: turn it into a stopped torrent in the real folder
-    async fn make_ordinary(&mut self) -> anyhow::Result<()> {
+    /// The magnet has its file list (`torrent`, or the daemon got it): turn it into a stopped
+    /// torrent in the real folder
+    async fn make_ordinary(&mut self, torrent: Option<Vec<u8>>) -> anyhow::Result<()> {
+        use base64::Engine as _;
         if self.probe.is_some() {
-            if let Some(data) = self.torrent_file().await {
+            let data = match torrent {
+                Some(bytes) => Some(base64::prelude::BASE64_STANDARD.encode(bytes)),
+                None => self.torrent_file().await,
+            };
+            if let Some(data) = data {
                 self.client.remove_torrent(self.id, true).await?;
                 self.drop_probe_folder();
                 self.id = self.client.add_paused(&AddSource::Metainfo(data)).await?.id;
                 return Ok(());
             }
             // The daemon's files cannot be read (it runs as another user)
-            self.leave_probe_folder().await?;
+            self.leave_probe_folder(None).await?;
         }
         self.stop().await
+    }
+
+    /// Another folder for a stopped torrent. Added again, so that the daemon looks for files
+    /// that are already there; nothing is moved or deleted.
+    async fn change_folder(&mut self, dir: &str) -> anyhow::Result<()> {
+        if let Some(data) = self.torrent_file().await {
+            self.client.remove_torrent(self.id, false).await?;
+            self.id = self.client.add_torrent(&AddSource::Metainfo(data), true, Some(dir)).await?.id;
+        } else {
+            self.client.set_location(self.id, dir).await?;
+            self.client.set_torrent_action(self.id, "torrent-verify").await?;
+        }
+        Ok(())
     }
 
     /// The `.torrent` that the daemon made of the magnet, base64
@@ -276,8 +352,11 @@ impl Choice {
     }
 
     /// Point the torrent to the real folder (nothing is moved: there is no data yet)
-    async fn leave_probe_folder(&mut self) -> anyhow::Result<()> {
-        let dir = self.client.get_download_dir().await?;
+    async fn leave_probe_folder(&mut self, dir: Option<String>) -> anyhow::Result<()> {
+        let dir = match dir {
+            Some(dir) => dir,
+            None => self.client.get_download_dir().await?,
+        };
         self.client.set_location(self.id, &dir).await?;
         self.drop_probe_folder();
         Ok(())
@@ -336,5 +415,12 @@ mod tests {
         assert_eq!(waiting_text(0.0, true).0, "Nobody Has Answered Yet");
         // Somebody answered after the minute: no longer "nobody"
         assert_eq!(waiting_text(0.4, true).1, "40% received");
+    }
+
+    #[test]
+    fn space_for_the_chosen_files() {
+        assert_eq!(space_text(Some(2048), 1024), ("2.0 KB free".to_string(), true));
+        assert_eq!(space_text(Some(1024), 2048), ("1.0 KB free, not enough for 2.0 KB".to_string(), false));
+        assert!(space_text(None, 5).1);
     }
 }

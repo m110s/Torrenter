@@ -8,7 +8,7 @@
 
 use gtk::prelude::*;
 use libadwaita::prelude::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use torrenter_core::choose::{self, Decision, Event};
@@ -78,7 +78,12 @@ pub fn add_torrent(window: &libadwaita::ApplicationWindow, source: AddSource) {
             match event {
                 Event::Added { name } => {
                     if let Some(tx) = decision_tx.take() {
-                        dialog = Some(ChooseDialog::open(&window, &name, tx));
+                        dialog = Some(ChooseDialog::open(&window, &name, &url, tx));
+                    }
+                }
+                Event::Folder { dir, free } => {
+                    if let Some(d) = &dialog {
+                        d.folder.show(dir, free);
                     }
                 }
                 Event::Duplicate { name } => {
@@ -112,7 +117,107 @@ pub fn add_torrent(window: &libadwaita::ApplicationWindow, source: AddSource) {
     });
 }
 
+/// Red „Download Folder“ iznad spiska: putanja, slobodno mesto i Change…
+struct FolderRow {
+    clamp: libadwaita::Clamp,
+    row: libadwaita::ActionRow,
+    dir: RefCell<String>,
+    free: Cell<Option<i64>>,
+    /// Veličina označenih fajlova (0 dok nema spiska)
+    needed: Cell<i64>,
+    /// Folder koji je korisnik izabrao (None = podrazumevani)
+    chosen: RefCell<Option<String>>,
+}
+
+impl FolderRow {
+    fn new(window: &libadwaita::ApplicationWindow, url: &str) -> Rc<Self> {
+        let row = libadwaita::ActionRow::builder().title("Download Folder").title_lines(1).subtitle_lines(1).build();
+        row.add_prefix(&gtk::Image::from_icon_name("folder-symbolic"));
+        let group = libadwaita::PreferencesGroup::new();
+        group.add(&row);
+        // Iste mere kao AdwPreferencesPage ispod
+        group.set_margin_top(12);
+        group.set_margin_start(12);
+        group.set_margin_end(12);
+        let clamp = libadwaita::Clamp::builder().maximum_size(600).tightening_threshold(400).child(&group).build();
+        let this = Rc::new(Self {
+            clamp,
+            row,
+            dir: RefCell::default(),
+            free: Cell::new(None),
+            needed: Cell::new(0),
+            chosen: RefCell::default(),
+        });
+        if choose::can_change_folder(url) {
+            let change = gtk::Button::with_label("Change…");
+            change.set_valign(gtk::Align::Center);
+            change.set_tooltip_text(Some("Choose another folder for this torrent"));
+            this.row.add_suffix(&change);
+            let weak = Rc::downgrade(&this);
+            let window = window.downgrade();
+            let url = url.to_string();
+            change.connect_clicked(move |_| {
+                if let (Some(this), Some(window)) = (weak.upgrade(), window.upgrade()) {
+                    this.pick(&window, &url);
+                }
+            });
+        }
+        this
+    }
+
+    fn pick(self: &Rc<Self>, window: &libadwaita::ApplicationWindow, url: &str) {
+        let picker = gtk::FileDialog::builder().title("Select Download Folder").modal(true).build();
+        let current = self.dir.borrow().clone();
+        if std::path::Path::new(&current).is_dir() {
+            picker.set_initial_folder(Some(&gtk::gio::File::for_path(&current)));
+        }
+        let weak = Rc::downgrade(self);
+        let url = url.to_string();
+        picker.select_folder(Some(window), gtk::gio::Cancellable::NONE, move |result| {
+            let Some(path) = result.ok().and_then(|f| f.path()) else { return };
+            let Some(this) = weak.upgrade() else { return };
+            let dir = path.to_string_lossy().into_owned();
+            *this.chosen.borrow_mut() = Some(dir.clone());
+            this.show(dir.clone(), None);
+            gtk::glib::spawn_future_local(async move {
+                let free = crate::run_on_tokio(choose::free_space(url, dir.clone())).await.flatten();
+                if *this.dir.borrow() == dir {
+                    this.show(dir, free);
+                }
+            });
+        });
+    }
+
+    fn show(&self, dir: String, free: Option<i64>) {
+        self.row.set_title(&gtk::glib::markup_escape_text(&dir));
+        self.row.set_tooltip_text(Some(&dir));
+        *self.dir.borrow_mut() = dir;
+        self.free.set(free);
+        self.show_space();
+    }
+
+    fn need(&self, bytes: i64) {
+        self.needed.set(bytes);
+        self.show_space();
+    }
+
+    fn show_space(&self) {
+        // Folder još nije stigao od daemona
+        if self.dir.borrow().is_empty() {
+            return;
+        }
+        let (text, fits) = choose::space_text(self.free.get(), self.needed.get());
+        self.row.set_subtitle(&text);
+        if fits {
+            self.row.remove_css_class("not-enough-space");
+        } else {
+            self.row.add_css_class("not-enough-space");
+        }
+    }
+}
+
 struct ChooseDialog {
+    folder: Rc<FolderRow>,
     dialog: libadwaita::Dialog,
     title: libadwaita::WindowTitle,
     stack: gtk::Stack,
@@ -128,10 +233,12 @@ impl ChooseDialog {
     fn open(
         window: &libadwaita::ApplicationWindow,
         name: &str,
+        url: &str,
         decision: tokio::sync::oneshot::Sender<Decision>,
     ) -> Self {
         let decision = Rc::new(RefCell::new(Some(decision)));
         let tree: Rc<RefCell<Option<Rc<FileTreeState>>>> = Rc::default();
+        let folder = FolderRow::new(window, url);
 
         let title = libadwaita::WindowTitle::new("Choose Files", name);
         let header = libadwaita::HeaderBar::new();
@@ -149,7 +256,11 @@ impl ChooseDialog {
 
         let root_toolbar = libadwaita::ToolbarView::new();
         root_toolbar.add_top_bar(&header);
-        root_toolbar.set_content(Some(&stack));
+        stack.set_vexpand(true);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(&folder.clamp);
+        content.append(&stack);
+        root_toolbar.set_content(Some(&content));
         let root_page = libadwaita::NavigationPage::builder()
             .title("Choose Files")
             .child(&root_toolbar)
@@ -197,11 +308,12 @@ impl ChooseDialog {
         download.connect_clicked({
             let decision = decision.clone();
             let tree = tree.clone();
+            let folder = folder.clone();
             let dialog = dialog.downgrade();
             move |_| {
                 if let Some(tx) = decision.borrow_mut().take() {
                     let skipped = tree.borrow().as_ref().map(|s| s.skipped()).unwrap_or_default();
-                    let _ = tx.send(Decision::Download { skipped });
+                    let _ = tx.send(Decision::Download { skipped, folder: folder.chosen.borrow().clone() });
                 }
                 if let Some(dialog) = dialog.upgrade() {
                     dialog.close();
@@ -240,6 +352,7 @@ impl ChooseDialog {
         });
 
         let this = Self {
+            folder,
             dialog,
             title,
             stack,
@@ -275,6 +388,7 @@ impl ChooseDialog {
         self.download.set_tooltip_text(Some("Download the checked files"));
         let title = self.title.downgrade();
         let download = self.download.downgrade();
+        let folder = Rc::downgrade(&self.folder);
         state.register(Box::new(move |state| {
             let (Some(title), Some(download)) = (title.upgrade(), download.upgrade()) else {
                 return false;
@@ -282,6 +396,9 @@ impl ChooseDialog {
             let (wanted, total, size) = state.wanted_summary();
             title.set_subtitle(&format!("{} of {}  •  {}", wanted, files_word(total), format_size(size)));
             download.set_sensitive(wanted > 0);
+            if let Some(folder) = folder.upgrade() {
+                folder.need(size);
+            }
             true
         }));
         // Jedan fajl: vidi se šta je, ali nema šta da se bira

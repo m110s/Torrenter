@@ -708,16 +708,17 @@ impl TransmissionClient {
             .map(str::to_string))
     }
 
+    /// Some of the daemon's settings
+    pub async fn get_session_fields(&mut self, fields: &[&str]) -> anyhow::Result<serde_json::Value> {
+        let response = self.make_request("session-get", serde_json::json!({ "fields": fields })).await?;
+        response.arguments.ok_or_else(|| anyhow::anyhow!("session-get: no answer"))
+    }
+
     /// The daemon's folder for new torrents
     pub async fn get_download_dir(&mut self) -> anyhow::Result<String> {
-        let response = self.make_request("session-get", serde_json::json!({ "fields": ["download-dir"] })).await?;
-        response
-            .arguments
-            .as_ref()
-            .and_then(|a| a.get("download-dir"))
-            .and_then(|d| d.as_str())
-            .map(str::to_string)
-            .ok_or_else(|| anyhow::anyhow!("session-get: no download-dir"))
+        let session = self.get_session_fields(&["download-dir"]).await?;
+        let dir = session.get("download-dir").and_then(|d| d.as_str());
+        dir.map(str::to_string).ok_or_else(|| anyhow::anyhow!("session-get: no download-dir"))
     }
 
     /// Change the folder of a torrent without moving its files

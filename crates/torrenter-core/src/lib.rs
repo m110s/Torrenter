@@ -15,6 +15,7 @@ pub mod formatting;
 pub mod layout;
 pub mod live;
 pub mod magnet;
+pub mod metadata;
 pub mod pending;
 pub mod port;
 pub mod sections;

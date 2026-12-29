@@ -34,6 +34,11 @@ pub struct ChooseFiles {
     percent: f64,
     slow: bool,
     tree: Option<FileTree>,
+    /// Folder za preuzimanje (prazan dok ga daemon ne javi) i slobodno mesto u njemu
+    dir: String,
+    free: Option<i64>,
+    /// Folder koji je korisnik izabrao (None = podrazumevani)
+    chosen: Option<String>,
     /// Otvoreni folderi (putanja u odnosu na koren torrenta)
     expanded: HashSet<String>,
     /// None = odluka je već poslata (ili više nije potrebna)
@@ -54,6 +59,14 @@ pub fn add(source: AddSource, window: &mut Window, cx: &mut Context<AppView>) {
                 Event::Added { name } => {
                     if let Some(tx) = decision_tx.take() {
                         chooser = Some(open(name, tx, window, cx));
+                    }
+                }
+                Event::Folder { dir, free } => {
+                    if let Some(c) = &chooser {
+                        c.update(cx, |c, cx| {
+                            (c.dir, c.free) = (dir, free);
+                            cx.notify();
+                        });
                     }
                 }
                 Event::Duplicate { name } => {
@@ -117,9 +130,66 @@ impl ChooseFiles {
         }
         let skipped: Vec<usize> = self.tree.as_ref().map_or_else(Vec::new, |t| (0..t.file_count()).filter(|&i| !t.wanted[i]).collect());
         if let Some(tx) = self.decision.take() {
-            let _ = tx.send(Decision::Download { skipped });
+            let _ = tx.send(Decision::Download { skipped, folder: self.chosen.clone() });
             window.close_dialog(cx);
         }
+    }
+
+    fn pick_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let start = std::path::PathBuf::from(&self.dir);
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = cx
+                .background_spawn(async move {
+                    let mut dialog = rfd::FileDialog::new().set_title("Select Download Folder");
+                    if start.is_dir() {
+                        dialog = dialog.set_directory(start);
+                    }
+                    dialog.pick_folder()
+                })
+                .await;
+            let Some(path) = picked else { return };
+            let dir = path.to_string_lossy().into_owned();
+            let _ = this.update(cx, |this, cx| {
+                (this.dir, this.free, this.chosen) = (dir.clone(), None, Some(dir.clone()));
+                cx.notify();
+            });
+            let free = crate::rpc::run(choose::free_space(torrenter_core::config::transmission_url(), dir.clone())).await.flatten();
+            let _ = this.update(cx, |this, cx| {
+                if this.dir == dir {
+                    this.free = free;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Kartica sa folderom, slobodnim mestom i Change…
+    fn render_folder(&self, needed: i64, f: &Fluent, cx: &mut Context<Self>) -> Div {
+        let (space, fits) = choose::space_text(self.free, needed);
+        crate::widgets::card(f)
+            .min_h(s(60.))
+            .px(s(12.))
+            .py(s(8.))
+            .flex()
+            .items_center()
+            .gap(s(12.))
+            .child(glyph(icon::FOLDER).text_color(f.accent))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().child(if self.dir.is_empty() { "Download Folder".to_string() } else { self.dir.clone() }))
+                    .when(!self.dir.is_empty(), |d| d.child(div().text_xs().text_color(if fits { f.text2 } else { f.critical }).child(space))),
+            )
+            .when(choose::can_change_folder(&torrenter_core::config::transmission_url()), |d| {
+                d.child(
+                    Button::new("choose-folder")
+                        .label("Change…")
+                        .min_w(px(96.))
+                        .on_click(cx.listener(|this, _, window, cx| this.pick_folder(window, cx))),
+                )
+            })
     }
 
     /// Ukloni torrent koji je dodat samo zbog izbora
@@ -228,6 +298,7 @@ impl Render for ChooseFiles {
                 .gap(s(16.))
                 .pt(s(8.))
                 .child(header)
+                .child(self.render_folder(0, &f, cx))
                 .child(
                     crate::widgets::card(&f)
                         .h(s(160.))
@@ -251,6 +322,7 @@ impl Render for ChooseFiles {
             .gap(s(12.))
             .pt(s(8.))
             .child(header)
+            .child(self.render_folder(total.wanted_size, &f, cx))
             .child(
                 div()
                     .flex()
@@ -307,7 +379,7 @@ fn collect_folders(node: &FolderNode, all: bool, top: bool, out: &mut HashSet<St
 
 /// Dijalog za torrent koji je upravo dodat
 fn open(name: String, decision: oneshot::Sender<Decision>, window: &mut Window, cx: &mut App) -> Entity<ChooseFiles> {
-    let chooser = cx.new(|_| ChooseFiles { name, percent: 0., slow: false, tree: None, expanded: HashSet::new(), decision: Some(decision) });
+    let chooser = cx.new(|_| ChooseFiles { name, percent: 0., slow: false, tree: None, dir: String::new(), free: None, chosen: None, expanded: HashSet::new(), decision: Some(decision) });
     let shown = chooser.clone();
     window.open_dialog(cx, move |dialog, _, cx| {
         let f = fluent(cx).clone();

@@ -167,7 +167,7 @@ impl Render for AddForm {
             .child(
                 Checkbox::new("add-choose-files")
                     .label("Choose files before downloading")
-                    .tooltip("See what is in the torrent and pick its files first; Cancel removes it.\nA magnet link needs a few seconds to get its file list.")
+                    .tooltip("See what is in the torrent and pick its files and folder first; Cancel removes it.")
                     .checked(self.choose)
                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                         this.choose = *checked;

@@ -16,7 +16,7 @@ and shows your torrents grouped by what they are doing: downloading, waiting and
 - **Torrent list** grouped into *Downloading*, *Pending* and *Seeding* (sections can be collapsed),
   with search, filters and sorting; progress, speeds, peers and ETA at a glance; a small label marks
   errors, verifying, fetching metadata and stalled torrents.
-- **Choose files before downloading** — see what is in a new torrent and pick its files in a folder tree. Works for magnet links too: Torrenter asks peers for the file list first, usually a few seconds.
+- **Choose files before downloading** — see what is in a new torrent, pick its files in a folder tree and choose the folder. Works for magnet links too: Torrenter gets the file list from peers first, usually in about a second.
 - **Two sidebar layouts**, switched live with a button in the header: **Classic** — session speeds and totals and a summary
   of the selected torrent, with its properties in a dialog; **Tabs** — the properties of the selected torrent always at hand
   in the sidebar (Info, Peers with trackers, Files, Limits), next to the list, with the session below them.
