@@ -11,6 +11,7 @@
 //!      stopped, into the real folder. From here on it is like any `.torrent`;
 //!   3. Download before that moves the magnet to the real folder: the whole torrent starts when
 //!      somebody answers.
+//!
 //! Data is deleted only in the temporary folder, never in the real one.
 
 use crate::transmission::{AddSource, TorrentInfo, TransmissionClient};
