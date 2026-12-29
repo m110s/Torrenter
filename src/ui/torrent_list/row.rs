@@ -2,7 +2,7 @@
 //! (`TorrentRow::new`, iz factory `setup`), a `update` ih puni podacima torrenta koji red
 //! trenutno prikazuje — ListView isti red koristi za razne torrente pri skrolovanju.
 //! Izgled je isti kao ranije: kartica `.torrent-container`, naslov, podnaslov,
-//! dugmad (limit / ⏸▶ / brisanje) i tanka traka napretka.
+//! limit brzine, boksić sa dugmadima na hover (⏸▶ / Download Later / brisanje) i tanka traka napretka.
 
 use gtk::prelude::*;
 use libadwaita::prelude::*;
@@ -29,13 +29,17 @@ pub struct TorrentRow {
     header_label: gtk::Label,
     header_count: gtk::Label,
     header_rank: Rc<Cell<u8>>,
+    /// Kartica i boksić sa dugmadima preko nje
+    frame: gtk::Overlay,
     group: gtk::Box,
     title_label: gtk::Label,
     badge: gtk::Label,
     subtitle_label: gtk::Label,
     progress_bar: gtk::ProgressBar,
     action_button: gtk::Button,
-    limit_icon: gtk::Button,
+    later_button: gtk::Button,
+    /// Limit brzine u redu i isto dugme u boksiću (koji ga prekrije)
+    limit_buttons: [gtk::Button; 2],
     current: Current,
 }
 
@@ -94,9 +98,14 @@ impl TorrentRow {
 
         let group = gtk::Box::new(gtk::Orientation::Vertical, 0);
         group.add_css_class("torrent-container");
-        root.append(&group);
+        // Kartica + boksić sa dugmadima preko nje. Boksić nije u kartici jer je kartica
+        // stopiranog torrenta providna (`.torrent-stopped`).
+        let frame = gtk::Overlay::new();
+        frame.add_css_class("torrent-frame");
+        frame.set_child(Some(&group));
+        root.append(&frame);
 
-        // Glavni horizontalni red: tekst, dugmad
+        // Glavni horizontalni red: tekst, ikonica limita
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         row.set_margin_top(2);
         row.set_margin_bottom(1);
@@ -154,32 +163,43 @@ impl TorrentRow {
         text_box.append(&subtitle_label);
         row.append(&text_box);
 
-        // Dugmad zbijena, da ostane više mesta za ime
-        let button_box = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        // Limit brzine se vidi uvek (to je podatak); ostala dugmad su u boksiću iznad reda
+        let limit_icon = limit_button(&current);
+        limit_icon.set_margin_end(2);
+        row.append(&limit_icon);
 
-        // Dugme limita brzine (vidljivo samo kad torrent ima sopstveni limit; klik → Properties › Limits)
-        let limit_icon = small_round_button(LIMIT_ICON_NAME, "limit-indicator");
-        let current_limit = current.clone();
-        limit_icon.connect_clicked(move |b| {
-            let Some(id) = current_limit.borrow().as_ref().map(|t| t.id) else { return };
-            if let Some(window) = b.root().and_downcast::<libadwaita::ApplicationWindow>() {
-                sidebar_layout::open_limits(&window, id);
-            }
-        });
-        button_box.append(&limit_icon);
+        // Boksić sa dugmadima: pojavi se preko desnog kraja teksta dok je miš na redu, pa ime
+        // inače ima celu širinu
+        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        actions.add_css_class("row-actions");
+        actions.set_halign(gtk::Align::End);
+        actions.set_valign(gtk::Align::Center);
+        // Nevidljiva dugmad ne smeju da prime klik (dodir nema hover) ni fokus
+        actions.set_can_target(false);
+        actions.set_can_focus(false);
 
-        // Start / Stop (dok se preuzimaju bar dva: meni Stop / Download Later)
+        let limit_action = limit_button(&current);
+        actions.append(&limit_action);
+
+        // Start / Stop
         let action_button = small_round_button("media-playback-pause-symbolic", "action-button");
         let current_action = current.clone();
         action_button.connect_clicked(move |button| {
             let Some(torrent) = current_action.borrow().clone() else { return };
-            if can_download_later(&torrent) {
-                super::context_menu::show_stop_menu(button, torrent.id);
-            } else {
-                on_start_stop_clicked(button, &torrent);
+            on_start_stop_clicked(button, &torrent);
+        });
+        actions.append(&action_button);
+
+        // Download Later: stoji dok se neki drugi ne preuzme (samo dok se preuzimaju bar dva)
+        let later_button = small_round_button("torrenter-later-symbolic", "action-button");
+        later_button.set_tooltip_text(Some("Download later\nStarts by itself when another download finishes"));
+        let current_later = current.clone();
+        later_button.connect_clicked(move |_| {
+            if let Some(id) = current_later.borrow().as_ref().map(|t| t.id) {
+                download_later(id);
             }
         });
-        button_box.append(&action_button);
+        actions.append(&later_button);
 
         let delete_button = small_round_button("user-trash-symbolic", "delete-button");
         delete_button.set_tooltip_text(Some("Remove torrent"));
@@ -193,11 +213,22 @@ impl TorrentRow {
                 show_remove_dialog(&window, id, &name, false);
             }
         });
-        button_box.append(&delete_button);
+        actions.append(&delete_button);
+        frame.add_overlay(&actions);
 
-        button_box.set_valign(gtk::Align::Center);
-        button_box.set_margin_end(2);
-        row.append(&button_box);
+        let hover = gtk::EventControllerMotion::new();
+        let actions_weak = actions.downgrade();
+        hover.connect_contains_pointer_notify(move |controller| {
+            let Some(actions) = actions_weak.upgrade() else { return };
+            let shown = controller.contains_pointer();
+            actions.set_can_target(shown);
+            if shown {
+                actions.add_css_class("shown");
+            } else {
+                actions.remove_css_class("shown");
+            }
+        });
+        frame.add_controller(hover);
 
         // Desni klik bilo gde u redu, i na dugmad → context meni
         let context_gesture = gtk::GestureClick::new();
@@ -216,7 +247,7 @@ impl TorrentRow {
                 y,
             );
         });
-        row.add_controller(context_gesture);
+        frame.add_controller(context_gesture);
 
         // Levi klik bira red (to radi sam ListView). Opcija "Open properties with single
         // click": klik na VEĆ izabran red otvara Properties. Ovaj gesture je na detetu
@@ -263,13 +294,15 @@ impl TorrentRow {
             header_label,
             header_count,
             header_rank,
+            frame,
             group,
             title_label,
             badge,
             subtitle_label,
             progress_bar,
             action_button,
-            limit_icon,
+            later_button,
+            limit_buttons: [limit_icon, limit_action],
             current,
         })
     }
@@ -293,11 +326,11 @@ impl TorrentRow {
                 // Sklopljena sekcija: bez razmaka za karticu ispod zaglavlja
                 self.header.set_margin_bottom(if h.collapsed { 0 } else { 12 });
                 self.header.set_visible(true);
-                self.group.set_visible(!h.collapsed);
+                self.frame.set_visible(!h.collapsed);
             }
             None => {
                 self.header.set_visible(false);
-                self.group.set_visible(true);
+                self.frame.set_visible(true);
             }
         }
     }
@@ -365,7 +398,6 @@ impl TorrentRow {
         let (icon, tooltip) = match torrent.status {
             0 if is_pending => ("media-playback-start-symbolic", "Start now"),
             0 => ("media-playback-start-symbolic", "Start torrent"),
-            _ if can_download_later(torrent) => ("media-playback-pause-symbolic", "Stop or download later"),
             _ => ("media-playback-pause-symbolic", "Stop torrent"),
         };
         self.action_button.set_icon_name(icon);
@@ -373,11 +405,15 @@ impl TorrentRow {
             self.action_button.set_tooltip_text(Some(tooltip));
         }
 
+        self.later_button.set_visible(can_download_later(torrent));
+
         // Ikonica limita brzine
         let limited = has_speed_limit(torrent);
-        self.limit_icon.set_visible(limited);
-        if limited {
-            self.limit_icon.set_tooltip_text(Some(&speed_limit_tooltip(torrent)));
+        for button in &self.limit_buttons {
+            button.set_visible(limited);
+            if limited {
+                button.set_tooltip_text(Some(&speed_limit_tooltip(torrent)));
+            }
         }
 
         // Stopiran torrent je bleđi (ali ne pending)
@@ -389,6 +425,19 @@ impl TorrentRow {
 
         *self.current.borrow_mut() = Some(torrent.clone());
     }
+}
+
+/// Dugme limita brzine (vidljivo samo kad torrent ima sopstveni limit; klik → Properties › Limits)
+fn limit_button(current: &Current) -> gtk::Button {
+    let button = small_round_button(LIMIT_ICON_NAME, "limit-indicator");
+    let current = current.clone();
+    button.connect_clicked(move |b| {
+        let Some(id) = current.borrow().as_ref().map(|t| t.id) else { return };
+        if let Some(window) = b.root().and_downcast::<libadwaita::ApplicationWindow>() {
+            sidebar_layout::open_limits(&window, id);
+        }
+    });
+    button
 }
 
 /// Okruglo flat dugme 30×30 (`.row-button`) sa ikonicom 16 px (pause / start / delete / limit)

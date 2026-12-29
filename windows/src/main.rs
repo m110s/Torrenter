@@ -139,8 +139,6 @@ pub struct AppView {
     pub collapsed: HashSet<u8>,
     /// Meni desnog klika je otvoren (bez tooltip-a reda preko njega)
     pub menu_open: bool,
-    /// Torrent kome je otvoren meni ispod ⏸ (Stop / Download Later)
-    pub stop_menu: Option<i32>,
     /// Meni desnog klika: sopstveni umesto `context_menu`, da bi imao senku (list.rs)
     pub ctx_menu: Option<list::CtxMenu>,
     /// Piece map je otvoren dok postoji kanal (njegova petlja osvežavanja)
@@ -229,7 +227,6 @@ impl AppView {
             split_view: Default::default(),
             collapsed: cfg.collapsed_sections.iter().copied().collect(),
             menu_open: false,
-            stop_menu: None,
             ctx_menu: None,
             pieces_tx: None,
             pieces: None,

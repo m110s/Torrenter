@@ -185,7 +185,7 @@ progressbar.osd progress {
 }
 
 /* Hover efekat - blago podigne box */
-.torrent-container:hover {
+.torrent-frame:hover > .torrent-container {
     box-shadow:
         0 2px 6px alpha(black, 0.12),
         0 2px 4px alpha(black, 0.08);
@@ -286,6 +286,23 @@ menubutton.header-indicator-active > button {
 }
 
 /* Action button ikone u accent boju */
+/* Boksić sa dugmadima preko desnog kraja reda, vidi se samo na hover (row.rs) */
+.row-actions {
+    margin-right: 34px;
+    margin-bottom: 6px;
+    padding: 3px;
+    border-radius: 12px;
+    background-color: @popover_bg_color;
+    border: 1px solid alpha(currentColor, 0.15);
+    box-shadow: 0 1px 4px alpha(black, 0.18);
+    opacity: 0;
+    transition: opacity 0.12s ease;
+}
+
+.row-actions.shown {
+    opacity: 1;
+}
+
 /* Dugmad u redu torrenta (Adwaita: 34 px) */
 .row-button {
     min-width: 30px;
@@ -452,11 +469,6 @@ stackswitcher button image {
 .check-menu > contents {
     padding: 6px;
     min-width: 180px;
-}
-
-/* Stop / Download Later ispod ⏸ */
-.stop-menu > contents {
-    min-width: 150px;
 }
 
 .check-menu button.check-row {
