@@ -224,6 +224,7 @@ fn main() -> anyhow::Result<()> {
     app.connect_shutdown(|_| {
         println!("🛑 Application shutting down...");
         // SIGTERM samo našem daemonu, bez čekanja — daemon sam završava snimanje
+        torrenter_core::history::save();
         stop_daemon_if_started_by_us();
         // Force exit to avoid hanging
         std::process::exit(0);

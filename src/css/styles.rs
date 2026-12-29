@@ -574,6 +574,21 @@ row.problem-warning .subtitle {
     padding: 0 8px;
 }
 
+/* Pločice iznad liste (ui/tiles.rs): iste margine kao kartice u listi */
+.overview-tiles {
+    margin: 4px 26px 4px 26px;
+}
+
+.overview-tile {
+    padding: 8px 10px;
+    border: 1px solid alpha(currentColor, 0.15);
+}
+
+.tile-value {
+    font-size: 1.25em;
+    font-weight: 700;
+}
+
 /* Lista trackera u Peers tabu */
 list.tracker-list > row {
     border-bottom: 1px solid var(--card-shade-color);

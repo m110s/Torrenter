@@ -465,6 +465,10 @@ fn create_main_content(
     let clipboard_revealer = crate::clipboard_monitor::setup_clipboard_monitoring(window);
     main_box.append(&clipboard_revealer);
 
+    // Brzine, kad je sve gotovo i danas — za sve torrente, uvek iznad liste
+    let tiles = super::tiles::create_tiles(&sidebar_widgets.borrow().speed_chart, config.borrow().show_tiles);
+    main_box.append(&tiles);
+
     // Lista torrenta (GtkListView, vidi torrent_list/list_view.rs).
     // Placeholder: "loading" dok se daemon pokreće / prvi fetch ne stigne,
     // "empty" tek kad znamo da stvarno nema torrenta, "error" ako daemon ne može da se pokrene.

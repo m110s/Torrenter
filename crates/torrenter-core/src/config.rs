@@ -42,6 +42,10 @@ pub struct AppConfig {
     #[serde(default = "default_sidebar_layout")]
     pub sidebar_layout: String,
 
+    /// Pločice iznad liste: brzine, kad je sve gotovo, danas (umesto Session Speed u traci)
+    #[serde(default = "default_true")]
+    pub show_tiles: bool,
+
     /// Zatvaranje prozora: false = izlaz, true = aplikacija ostaje u tray-u
     pub close_to_tray: bool,
 
@@ -122,6 +126,7 @@ impl Default for AppConfig {
             sort_direction: "asc".to_string(),
             single_click_open: false, // Default: properties na dupli klik
             sidebar_layout: default_sidebar_layout(),
+            show_tiles: true,
             close_to_tray: false,
             collapsed_sections: Vec::new(),
             choose_files_on_add: true,

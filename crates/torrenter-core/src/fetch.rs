@@ -103,6 +103,9 @@ pub async fn fetch_snapshot(url: &str, selected: Option<i32>) -> Result<Snapshot
     }
 
     let stats = client.get_session_stats().await.ok();
+    if let Some(all_time) = stats.as_ref().and_then(|s| s.cumulative_stats.as_ref()) {
+        crate::history::record(url, all_time.downloaded_bytes, all_time.uploaded_bytes);
+    }
     let alt_speed = client.get_alt_speed().await.ok();
 
     if let Some(session_id) = &client.session_id {

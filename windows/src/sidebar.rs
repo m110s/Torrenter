@@ -45,8 +45,7 @@ impl AppView {
             .px(s(12.))
             .pt(s(20.))
             .pb(s(24.))
-            .child(section(f, "Session Speed"))
-            .child(self.speed_card(f, down, up, None))
+            .when(!self.show_tiles, |d| d.child(section(f, "Session Speed")).child(self.speed_card(f, down, up, None)))
             .child(section(f, "Session Totals"))
             .child(pairs(
                 f,
@@ -109,8 +108,11 @@ impl AppView {
             .pt(s(d.top))
             .pb(s(d.bottom))
             .line_height(relative(LINE_HEIGHT))
-            .child(div().h(s(TITLE)).flex_none().font_weight(FontWeight::BOLD).child("Session Speed"))
-            .child(self.speed_card(f, down, up, Some(d.row())))
+            .when(!self.show_tiles, |session| {
+                session
+                    .child(div().h(s(TITLE)).flex_none().font_weight(FontWeight::BOLD).child("Session Speed"))
+                    .child(self.speed_card(f, down, up, Some(d.row())))
+            })
             .child(self.totals_card(f));
         let properties = match &self.panel {
             Some(panel) => panel.clone().into_any_element(),

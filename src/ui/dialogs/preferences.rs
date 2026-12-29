@@ -197,6 +197,23 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     appearance_group.add(&theme_group);
     general_page.add(&appearance_group);
 
+    // Pločice iznad liste (ui/tiles.rs)
+    let tiles_row = libadwaita::SwitchRow::builder()
+        .title("Overview above the list")
+        .subtitle("Speeds, time left and today's transfer of all torrents. Off: speeds are in the sidebar and the status bar")
+        .active(config.borrow().show_tiles)
+        .build();
+    tiles_row.connect_active_notify({
+        let config = config.clone();
+        move |row| {
+            config.borrow_mut().show_tiles = row.is_active();
+            crate::ui::tiles::set_shown(row.is_active());
+        }
+    });
+    let overview_group = libadwaita::PreferencesGroup::new();
+    overview_group.add(&tiles_row);
+    general_page.add(&overview_group);
+
     // Interaction Group — single vs double click za otvaranje properties
     let interaction_group = libadwaita::PreferencesGroup::new();
     interaction_group.set_title("Interaction");

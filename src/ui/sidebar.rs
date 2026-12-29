@@ -366,6 +366,7 @@ pub fn create_session_speed_section(
     speeds_main_row.set_child(Some(&column));
     speed_group.add(&speeds_main_row);
 
+    super::tiles::register_replaced(&speed_group);
     (speed_group, download_speed_row, upload_speed_row)
 }
 
@@ -385,7 +386,7 @@ impl SpeedChart {
     }
 
     /// Par grafikona (Download, Upload) nad istom istorijom
-    fn create_areas(&self) -> (gtk::DrawingArea, gtk::DrawingArea) {
+    pub fn create_areas(&self) -> (gtk::DrawingArea, gtk::DrawingArea) {
         let make = |upload: bool| {
             let area = gtk::DrawingArea::new();
             area.set_content_height(28);

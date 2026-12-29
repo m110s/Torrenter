@@ -578,8 +578,10 @@ impl AppView {
             .gap(s(24.))
             .text_color(f.text3)
             .child(self.render_turtle(f, cx))
-            .child(div().child(format!("↓ {}", speed(down))))
-            .child(div().child(format!("↑ {}", speed(up))))
+            // Pločice iznad liste već prikazuju brzine
+            .when(!self.show_tiles, |d| {
+                d.child(div().child(format!("↓ {}", speed(down)))).child(div().child(format!("↑ {}", speed(up))))
+            })
             .child(div().flex_1())
             .child(div().min_w_0().truncate().child(if count == 1 { "1 torrent".to_string() } else { format!("{} torrents", count) }))
             .child(div().flex().items_center().gap(s(6.)).child(glyph_sized(conn_icon, 14.)).when(!conn_text.is_empty(), |d| d.child(conn_text)))

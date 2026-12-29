@@ -8,6 +8,7 @@ pub mod sidebar;
 pub mod sidebar_tabs;
 pub mod sidebar_layout;
 pub mod status_bar;
+pub mod tiles;
 pub mod torrent_list;
 pub mod speed_menu;
 pub mod seed_goal;

@@ -27,6 +27,7 @@ mod rpc;
 mod shell;
 mod shortcuts;
 mod single_instance;
+mod tiles;
 mod tray;
 mod sidebar;
 mod speed_menu;
@@ -110,6 +111,8 @@ pub struct AppView {
     pub single_click_open: bool,
     /// Brzine cele sesije (↓, ↑) za grafikon u bočnoj traci, najstarija prva
     pub speed_hist: crate::sidebar::SpeedHistory,
+    /// Pločice iznad liste (tiles.rs)
+    pub show_tiles: bool,
     /// Isto za svaki torrent (grafikon u tabovima Info i Limits)
     pub torrent_hist: HashMap<i32, crate::sidebar::SpeedHistory>,
     /// Izgled bočne trake; menja ga dugme u title bar-u (layout.rs)
@@ -205,6 +208,7 @@ impl AppView {
             app_start,
             single_click_open: cfg.single_click_open,
             speed_hist: Default::default(),
+            show_tiles: cfg.show_tiles,
             torrent_hist: HashMap::new(),
             layout: layout::SidebarLayout::from_config(&cfg.sidebar_layout),
             fitting: None,
@@ -236,6 +240,7 @@ impl AppView {
         if cfg.close_to_tray && tray::is_available() {
             this.start_tray(window, cx);
         }
+        this.set_show_tiles(cfg.show_tiles, cx);
         // Zatvaranje prozora: sa tray-om samo sakrij, inače izlaz (gasi naš daemon)
         let view = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
@@ -245,6 +250,7 @@ impl AppView {
                 tray::hide_window(window);
                 return false;
             }
+            torrenter_core::history::save();
             torrenter_core::daemon::stop_daemon_if_started_by_us();
             true
         });
@@ -1025,6 +1031,7 @@ impl Render for AppView {
                             }))
                             .child(self.conn_reveal.render("conn-reveal", || self.render_banner(&f, cx)))
                             .child(self.clip_reveal.render("clip-reveal", || self.render_clipboard_banner(cx)))
+                            .children(self.render_tiles(&f))
                             .child(div().flex_1().min_h_0().child(self.render_list(&f, window, cx)))
                             .child(self.render_status_bar(&f, cx)),
                     ),
@@ -1135,6 +1142,7 @@ fn wants_dark(system: WindowAppearance) -> bool {
 /// Izlaz: veličina prozora, pa gašenje našeg daemona (session-close, ne čeka)
 fn quit(window: &mut Window, cx: &mut App) {
     window_state::save(window.window_bounds());
+    torrenter_core::history::save();
     torrenter_core::daemon::stop_daemon_if_started_by_us();
     cx.quit();
 }

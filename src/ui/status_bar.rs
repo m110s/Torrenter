@@ -148,6 +148,7 @@ pub fn create_status_bar(
     let dl_label = dl_speed_label.borrow();
     dl_label.add_css_class("dim-label");
     dl_label.add_css_class("status-bar-text");
+    crate::ui::tiles::register_replaced(&*dl_label);
     status_box.append(&*dl_label);
     drop(dl_label);
     
@@ -155,6 +156,7 @@ pub fn create_status_bar(
     let ul_label = ul_speed_label.borrow();
     ul_label.add_css_class("dim-label");
     ul_label.add_css_class("status-bar-text");
+    crate::ui::tiles::register_replaced(&*ul_label);
     status_box.append(&*ul_label);
     drop(ul_label);
     

@@ -479,6 +479,27 @@ impl PreferencesView {
             false,
         );
 
+        let overview = group(
+            f,
+            "Overview",
+            None,
+            None,
+            vec![self.switch_row(
+                "show-tiles",
+                "Overview above the list",
+                Some("Speeds, time left and today's transfer of all torrents. Off: speeds are in the sidebar and the status bar"),
+                self.cfg.show_tiles,
+                true,
+                f,
+                cx,
+                |this, on, _, cx| {
+                    this.save(|c| c.show_tiles = on);
+                    let _ = this.app.update(cx, |app, cx| app.set_show_tiles(on, cx));
+                },
+            )],
+            true,
+        );
+
         let classic = SidebarLayout::from_config(&self.cfg.sidebar_layout) == SidebarLayout::Classic;
         let interaction = group(
             f,
@@ -623,6 +644,7 @@ impl PreferencesView {
 
         vec![
             appearance.into_any_element(),
+            overview.into_any_element(),
             interaction.into_any_element(),
             background.into_any_element(),
             connection.into_any_element(),
