@@ -155,7 +155,8 @@ impl TorrentRow {
         text_box.append(&subtitle_label);
         row.append(&text_box);
 
-        let button_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        // Dugmad zbijena: tri zauzimaju skoro isto koliko ranije dva, da ostane mesta za ime
+        let button_box = gtk::Box::new(gtk::Orientation::Horizontal, 2);
 
         // Dugme limita brzine (vidljivo samo kad torrent ima sopstveni limit; klik → Properties › Limits)
         let limit_icon = small_round_button(LIMIT_ICON_NAME, "limit-indicator");
@@ -204,7 +205,7 @@ impl TorrentRow {
         button_box.append(&delete_button);
 
         button_box.set_valign(gtk::Align::Center);
-        button_box.set_margin_end(8);
+        button_box.set_margin_end(2);
         row.append(&button_box);
 
         // Desni klik bilo gde u redu, i na dugmad → context meni
@@ -401,14 +402,13 @@ impl TorrentRow {
     }
 }
 
-/// Okruglo flat dugme 32×32 sa ikonicom 16 px (pause / start / delete / limit)
+/// Okruglo flat dugme 30×30 (`.row-button`) sa ikonicom 16 px (pause / start / delete / limit)
 fn small_round_button(icon: &str, class: &str) -> gtk::Button {
     let button = gtk::Button::builder()
         .icon_name(icon)
         .valign(gtk::Align::Center)
-        .width_request(32)
-        .height_request(32)
         .build();
+    button.add_css_class("row-button");
     button.add_css_class("flat");
     button.add_css_class("circular");
     button.add_css_class(class);

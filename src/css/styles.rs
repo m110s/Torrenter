@@ -286,6 +286,13 @@ menubutton.header-indicator-active > button {
 }
 
 /* Action button ikone u accent boju */
+/* Dugmad u redu torrenta (Adwaita: 34 px) */
+.row-button {
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+}
+
 .action-button {
     color: @accent_color;
     transition: all 0.2s ease;
