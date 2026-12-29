@@ -289,7 +289,7 @@ menubutton.header-indicator-active > button {
 /* Boksić sa dugmadima preko desnog kraja reda, vidi se samo na hover (row.rs) */
 .row-actions {
     margin-right: 34px;
-    margin-bottom: 6px;
+    margin-bottom: 14px;  /* na sredini između gornje ivice kartice i trake napretka */
     padding: 3px;
     border-radius: 12px;
     background-color: @popover_bg_color;

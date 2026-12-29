@@ -18,5 +18,6 @@ pub use updates::{
     mark_daemon_result, mark_daemon_starting, register_connection_banner, register_list_placeholder,
 };
 pub use types::set_filter_state;
-pub use list_view::{create_torrent_list, move_selection, select_torrent};
+pub use list_view::{create_torrent_list, move_selection, open_selected_menu, select_torrent};
+pub use row::{download_later, toggle_start_stop};
 

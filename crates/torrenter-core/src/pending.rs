@@ -6,6 +6,7 @@ use crate::client::{get_transmission_client, update_client_session_id};
 use crate::transmission::TorrentInfo;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI32, Ordering};
+use std::time::{Duration, Instant};
 
 // Pending label format: "pending:target:queue_position"
 // Example: "pending:1:0" = target 1, queue position 0 (first in queue)
@@ -259,6 +260,29 @@ pub async fn start_stop(url: &str, torrent_id: i32, start: bool, has_pending: bo
     result
 }
 
+/// Space stops and starts the selected torrent, so a key that is held down must count once
+/// (the system repeats it, at first after up to a second).
+#[derive(Default)]
+pub struct KeyGuard(Option<Instant>);
+
+impl KeyGuard {
+    /// False while the key is held
+    pub fn press(&mut self) -> bool {
+        self.press_at(Instant::now())
+    }
+
+    pub fn release(&mut self) {
+        self.0 = None;
+    }
+
+    /// The release can be lost (a dialog opened meanwhile): the key is free after a pause too
+    fn press_at(&mut self, now: Instant) -> bool {
+        let held = self.0.is_some_and(|last| now.duration_since(last) < Duration::from_millis(1100));
+        self.0 = Some(now);
+        !held
+    }
+}
+
 /// Shown when [`download_later`] is blocked
 pub const LATER_BLOCKED: &str = "Download Later needs at least two downloading torrents";
 
@@ -320,6 +344,20 @@ mod tests {
         assert_eq!(waiting.text(3), "Waiting for 2 downloads to finish");
         assert!(waiting.can_download_later(&torrents[0]));
         assert!(!waiting.can_download_later(&torrents[3]));
+    }
+
+    #[test]
+    fn a_held_key_counts_once() {
+        let mut guard = KeyGuard::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        assert!(guard.press_at(at(0)));
+        assert!(!guard.press_at(at(1000)));
+        assert!(!guard.press_at(at(1030)));
+        guard.release();
+        assert!(guard.press_at(at(1100)));
+        // The release was lost
+        assert!(guard.press_at(at(3000)));
     }
 
     #[test]

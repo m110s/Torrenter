@@ -62,7 +62,7 @@ For testing: `TT_THEME=dark|light` overrides the theme.
       (Download Later, Open Folder, Show Piece Map, Copy Magnet Link, Update Tracker, priority,
       Properties, Remove)
 - [x] Search (Ctrl+F), filter (several statuses at once), sort (saved)
-- [x] Keyboard: ↑ / ↓, Enter, Delete, Shift+Delete, Ctrl+O, Ctrl+U, Ctrl+M, Ctrl+,, Ctrl+?, Ctrl+Q
+- [x] Keyboard: ↑ / ↓, Enter, Space, Shift+Space, Shift+F10, Delete, Shift+Delete, Ctrl+O, Ctrl+U, Ctrl+M, Ctrl+,, Ctrl+?, Ctrl+Q
 - [x] Status bar: alternative speed limits (turtle), speeds, connection
 - [x] Add Torrent (link, magnet, `.torrent` file — Browse or drag and drop), Remove Torrent, Keyboard Shortcuts, About
 - [x] Two sidebar layouts switched from the title bar: Classic, and Tabs with the properties of the

@@ -7,7 +7,7 @@
 use gtk::prelude::*;
 use libadwaita::prelude::*;
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use crate::transmission::TorrentInfo;
 use crate::ui::dialogs::remove_torrent::show_remove_dialog;
@@ -40,7 +40,18 @@ pub struct TorrentRow {
     later_button: gtk::Button,
     /// Limit brzine u redu i isto dugme u boksiću (koji ga prekrije)
     limit_buttons: [gtk::Button; 2],
+    selected: Cell<bool>,
     current: Current,
+}
+
+thread_local! {
+    /// Red izabranog torrenta (meni sa tastature se otvara na njemu)
+    static SELECTED_ROW: RefCell<Weak<TorrentRow>> = const { RefCell::new(Weak::new()) };
+}
+
+/// Red izabranog torrenta, ako ga lista trenutno prikazuje
+pub fn selected_row() -> Option<Rc<TorrentRow>> {
+    SELECTED_ROW.with_borrow(|row| row.upgrade())
 }
 
 const PROGRESS_CLASSES: [&str; 4] = ["downloading", "seeding", "queued", "paused"];
@@ -186,13 +197,12 @@ impl TorrentRow {
         let current_action = current.clone();
         action_button.connect_clicked(move |button| {
             let Some(torrent) = current_action.borrow().clone() else { return };
-            on_start_stop_clicked(button, &torrent);
+            toggle_start_stop(button, &torrent);
         });
         actions.append(&action_button);
 
         // Download Later: stoji dok se neki drugi ne preuzme (samo dok se preuzimaju bar dva)
         let later_button = small_round_button("torrenter-later-symbolic", "action-button");
-        later_button.set_tooltip_text(Some("Download later\nStarts by itself when another download finishes"));
         let current_later = current.clone();
         later_button.connect_clicked(move |_| {
             if let Some(id) = current_later.borrow().as_ref().map(|t| t.id) {
@@ -303,6 +313,7 @@ impl TorrentRow {
             action_button,
             later_button,
             limit_buttons: [limit_icon, limit_action],
+            selected: Cell::new(false),
             current,
         })
     }
@@ -336,7 +347,18 @@ impl TorrentRow {
     }
 
     /// Prikaz izabranog reda: okvir i podloga u akcentnoj boji (CSS `.torrent-container.selected`)
-    pub fn set_selected(&self, selected: bool) {
+    pub fn set_selected(self: &Rc<Self>, selected: bool) {
+        self.selected.set(selected);
+        SELECTED_ROW.with_borrow_mut(|row| {
+            if selected {
+                *row = Rc::downgrade(self);
+            } else if row.upgrade().is_some_and(|r| Rc::ptr_eq(&r, self)) {
+                *row = Weak::new();
+            }
+        });
+        if let Some(torrent) = self.current.borrow().as_ref() {
+            self.set_button_tooltips(torrent);
+        }
         if selected {
             self.group.add_css_class("selected");
             self.group.add_css_class("accent");
@@ -395,14 +417,13 @@ impl TorrentRow {
         set_one_class(&self.progress_bar, &PROGRESS_CLASSES, progress_class);
 
         // Start / Stop
-        let (icon, tooltip) = match torrent.status {
-            0 if is_pending => ("media-playback-start-symbolic", "Start now"),
-            0 => ("media-playback-start-symbolic", "Start torrent"),
-            _ => ("media-playback-pause-symbolic", "Stop torrent"),
-        };
-        self.action_button.set_icon_name(icon);
+        self.action_button.set_icon_name(if torrent.status == 0 {
+            "media-playback-start-symbolic"
+        } else {
+            "media-playback-pause-symbolic"
+        });
         if !menu_open {
-            self.action_button.set_tooltip_text(Some(tooltip));
+            self.set_button_tooltips(torrent);
         }
 
         self.later_button.set_visible(can_download_later(torrent));
@@ -424,6 +445,37 @@ impl TorrentRow {
         }
 
         *self.current.borrow_mut() = Some(torrent.clone());
+    }
+}
+
+impl TorrentRow {
+    /// Opisi dugmadi; prečica piše samo kod izabranog torrenta, jer tasteri rade na njemu
+    fn set_button_tooltips(&self, torrent: &TorrentInfo) {
+        let key = |key: &str| if self.selected.get() { format!(" ({key})") } else { String::new() };
+        let action = match torrent.status {
+            0 if has_pending_label(&torrent.labels) => "Start now",
+            0 => "Start torrent",
+            _ => "Stop torrent",
+        };
+        self.action_button.set_tooltip_text(Some(&format!("{action}{}", key("Space"))));
+        self.later_button.set_tooltip_text(Some(&format!(
+            "Download later{}\nStarts by itself when another download finishes",
+            key("Shift+Space")
+        )));
+    }
+
+    /// Meni desnog klika otvoren sa tastature: ispod imena, da se vidi čiji je
+    pub fn open_menu(&self) {
+        let Some(torrent) = self.current.borrow().clone() else { return };
+        super::context_menu::show_torrent_context_menu(
+            self.frame.upcast_ref(),
+            torrent.id,
+            torrent.status,
+            &torrent.name,
+            &torrent,
+            130.0,
+            f64::from(self.frame.height()) - 10.0,
+        );
     }
 }
 
@@ -493,8 +545,8 @@ fn progress_tooltip(torrent: &TorrentInfo) -> String {
     }
 }
 
-/// Levi klik na ⏸ / ▶
-fn on_start_stop_clicked(button: &gtk::Button, torrent: &TorrentInfo) {
+/// ⏸ / ▶ u redu, ili Space
+pub fn toggle_start_stop(widget: &impl IsA<gtk::Widget>, torrent: &TorrentInfo) {
     let action = if torrent.status == 0 { "torrent-start" } else { "torrent-stop" };
 
     // Torrent sa greškom se ne pokreće — prikaži grešku
@@ -504,7 +556,7 @@ fn on_start_stop_clicked(button: &gtk::Button, torrent: &TorrentInfo) {
         } else {
             torrent.error_string.clone()
         };
-        if let Some(window) = button.root().and_downcast::<gtk::Window>() {
+        if let Some(window) = widget.root().and_downcast::<gtk::Window>() {
             let dialog = libadwaita::AlertDialog::builder()
                 .heading("Cannot Start Torrent")
                 .body(&error_msg)

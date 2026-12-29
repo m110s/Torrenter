@@ -141,7 +141,7 @@ impl AppView {
             .flex()
             .flex_col()
             .children(rows)
-            .on_mouse_down(MouseButton::Right, cx.listener(|this, e: &MouseDownEvent, window, cx| this.open_torrent_menu(e.position, window, cx)))
+            .on_mouse_down(MouseButton::Right, cx.listener(|this, e: &MouseDownEvent, window, cx| this.open_torrent_menu(e.position, false, window, cx)))
             .into_any_element()
     }
 
@@ -323,6 +323,8 @@ impl AppView {
         let limited = t.download_limit_enabled || t.upload_limit_enabled;
         let running = t.status != 0;
         let torrent = t.clone();
+        // Prečica piše samo kod izabranog torrenta, jer tasteri rade na njemu
+        let key = |key: &str| if self.selected == Some(id) { format!(" ({key})") } else { String::new() };
         let play_tip = if running {
             "Stop torrent"
         } else if has_pending_label(&t.labels) {
@@ -345,18 +347,25 @@ impl AppView {
             .child(
                 Button::new(("play", id as u64))
                     .ghost()
-                    .tooltip(play_tip)
+                    .tooltip(format!("{play_tip}{}", key("Space")))
                     .child(glyph(if running { icon::PAUSE } else { icon::PLAY }).text_color(f.accent))
-                    .on_click(cx.listener(move |this, _, window, cx| this.start_stop(&torrent, window, cx))),
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        // Fokus ne sme da ostane na dugmetu koje nestane čim se miš skloni
+                        this.list_focus.focus(window, cx);
+                        this.start_stop(&torrent, window, cx);
+                    })),
             )
             // Stoji dok se neki drugi ne preuzme (samo dok se preuzimaju bar dva)
             .when(self.waiting.can_download_later(t), |d| {
                 d.child(
                     Button::new(("later", id as u64))
                         .ghost()
-                        .tooltip("Download later\nStarts by itself when another download finishes")
+                        .tooltip(format!("Download later{}\nStarts by itself when another download finishes", key("Shift+Space")))
                         .child(glyph(icon::CLOCK).text_color(f.accent))
-                        .on_click(cx.listener(move |this, _, window, cx| this.download_later(id, window, cx))),
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.list_focus.focus(window, cx);
+                            this.download_later(id, window, cx);
+                        })),
                 )
             })
             .child(
@@ -364,12 +373,17 @@ impl AppView {
                     .ghost()
                     .tooltip("Remove torrent")
                     .child(glyph(icon::DELETE).text_color(f.critical))
-                    .on_click(cx.listener(move |this, _, window, cx| this.ask_remove(id, false, window, cx))),
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.list_focus.focus(window, cx);
+                        this.ask_remove(id, false, window, cx);
+                    })),
             );
         div()
             .absolute()
+            // Na sredini između gornje ivice kartice i trake napretka (4 px, 10 od dna)
             .top_0()
-            .bottom(s(6.))
+            .bottom(s(10.))
+            .pb(px(4.))
             .right(s(12.))
             .flex()
             .items_center()
@@ -378,21 +392,47 @@ impl AppView {
             .child(actions)
     }
 
+    /// Shift+F10 / taster Menu: isti meni ispod imena izabranog torrenta. Red se prvo
+    /// doskroluje u prikaz, pa se njegovo mesto čita posle crtanja.
+    pub fn open_selected_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(slot) = self.selected.and_then(|id| self.scroll_slot(id, cx)) else { return };
+        self.list_scroll.scroll_to_item(slot);
+        cx.notify();
+        cx.on_next_frame(window, |_, window, cx| {
+            cx.notify();
+            cx.on_next_frame(window, |this, window, cx| {
+                let slots = this.list_slots(cx);
+                let row = slots.iter().position(|s| matches!(s, Slot::Row(t) if this.selected == Some(t.id)));
+                if let Some(bounds) = row.and_then(|ix| this.list_scroll.bounds_for_item(ix)) {
+                    let corner = bounds.bottom_left() + this.list_scroll.offset();
+                    let rem = window.rem_size();
+                    this.open_torrent_menu(corner + point(s(56.).to_pixels(rem), -s(14.).to_pixels(rem)), true, window, cx);
+                }
+            });
+        });
+    }
+
     /// Desni klik: meni za izabrani torrent (red ga je već izabrao) na mestu klika
-    pub fn open_torrent_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    /// (`keyboard`: bez reda ikonica, jer se strelicama biraju samo redovi)
+    pub fn open_torrent_menu(&mut self, position: Point<Pixels>, keyboard: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(t) = self.selected_torrent().cloned() else { return };
         let can_wait = self.waiting.can_download_later(&t);
         let view = cx.weak_entity();
-        let menu = PopupMenu::build(window, cx, move |menu, _, _| Self::torrent_menu(view, t, can_wait, menu));
+        let menu = PopupMenu::build(window, cx, move |menu, _, _| Self::torrent_menu(view, t, can_wait, keyboard, menu));
         // Posle ovog klika GPUI fokusira listu (track_focus), pa fokus ide u meni
         // tek posle obrade događaja — inače Esc i strelice ne stižu do menija
         let focus = menu.focus_handle(cx);
         window.defer(cx, move |window, cx| focus.focus(window, cx));
-        let sub = cx.subscribe(&menu, |this, menu, _: &DismissEvent, cx| {
+        let sub = cx.subscribe_in(&menu, window, |this, menu, _: &DismissEvent, window, cx| {
             // Desni klik dok je meni otvoren: stari se zatvara posle otvaranja novog
-            if this.ctx_menu.as_ref().is_some_and(|m| m.menu == menu) {
+            if this.ctx_menu.as_ref().is_some_and(|m| m.menu == *menu) {
                 this.ctx_menu = None;
                 this.menu_open = false;
+                // Tastatura nazad u listu, osim ako je stavka već otvorila dijalog
+                let moved = window.focused(cx).is_some() && !menu.focus_handle(cx).contains_focused(window, cx);
+                if !moved {
+                    this.list_focus.focus(window, cx);
+                }
                 cx.notify();
             }
         });
@@ -424,7 +464,7 @@ impl AppView {
     }
 
     /// Desni klik na torrent (Linux: context_menu.rs)
-    fn torrent_menu(view: WeakEntity<AppView>, t: TorrentInfo, can_wait: bool, menu: PopupMenu) -> PopupMenu {
+    fn torrent_menu(view: WeakEntity<AppView>, t: TorrentInfo, can_wait: bool, keyboard: bool, menu: PopupMenu) -> PopupMenu {
         let t_for_quick = t.clone();
         let qview = view.clone();
         let running = t.status != 0;
@@ -449,7 +489,7 @@ impl AppView {
         let quick_row = menu_quick_row(vec![
             (
                 if running { icon::PAUSE } else { icon::PLAY },
-                if running { "Stop" } else { "Start" },
+                if running { "Stop (Space)" } else { "Start (Space)" },
                 quick(|this, t, w, cx| this.start_stop(t, w, cx)),
             ),
             (icon::FOLDER_OPEN, "Open Folder", quick(|this, t, _, _| this.open_folder(t))),
@@ -458,10 +498,19 @@ impl AppView {
         ]);
         let check = |on: bool| on.then_some(icon::CHECK_MARK);
         menu.min_w(px(260.))
-            .item(quick_row)
-            .separator()
+            .map(|m| {
+                if !keyboard {
+                    return m.item(quick_row).separator();
+                }
+                let (icon, label) = if running { (icon::PAUSE, "Stop") } else { (icon::PLAY, "Start") };
+                m.item(menu_row(Some(icon), label, Some("Space")).on_click(act(|this, t, w, cx| this.start_stop(t, w, cx))))
+                    .item(menu_row(Some(icon::FOLDER_OPEN), "Open Folder", None).on_click(act(|this, t, _, _| this.open_folder(t))))
+                    .item(menu_row(Some(icon::LINK), "Copy Magnet Link", None).on_click(act(|this, t, w, cx| this.copy_magnet(t.id, w, cx))))
+                    .item(menu_row(Some(icon::DELETE), "Remove…", Some("Del")).on_click(act(|this, t, w, cx| this.ask_remove(t.id, false, w, cx))))
+                    .separator()
+            })
             .when(can_wait, |m| {
-                m.item(menu_row(Some(icon::CLOCK), "Download Later", None).on_click(act(|this, t, w, cx| this.download_later(t.id, w, cx))))
+                m.item(menu_row(Some(icon::CLOCK), "Download Later", Some("Shift+Space")).on_click(act(|this, t, w, cx| this.download_later(t.id, w, cx))))
             })
             .item(menu_row(Some(icon::VIEW_ALL), "Show Piece Map", Some("Ctrl+M")).on_click(act(|this, t, w, cx| {
                 this.select(t.id, cx);

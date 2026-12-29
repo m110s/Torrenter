@@ -519,6 +519,23 @@ fn setup_torrent_list_key_navigation(window: &libadwaita::ApplicationWindow) {
     key_ctrl.set_propagation_phase(gtk::PropagationPhase::Capture);
     let window_nav = window.clone();
 
+    // Space je i taster dugmeta koje ima fokus. Dugme ga dobija samo ako je korisnik do njega
+    // došao Tab-om; posle klika mišem fokus ostane na dugmetu, a Space treba da radi na listi.
+    let tab_used = std::rc::Rc::new(std::cell::Cell::new(false));
+    let any_click = gtk::GestureClick::new();
+    any_click.set_button(0);
+    any_click.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let tab_used_click = tab_used.clone();
+    any_click.connect_pressed(move |_, _, _, _| tab_used_click.set(false));
+    window.add_controller(any_click);
+    let key_guard = std::rc::Rc::new(std::cell::RefCell::new(torrenter_core::pending::KeyGuard::default()));
+    let key_guard_release = key_guard.clone();
+    key_ctrl.connect_key_released(move |_, keyval, _, _| {
+        if matches!(keyval, gtk::gdk::Key::space | gtk::gdk::Key::nobreakspace) {
+            key_guard_release.borrow_mut().release();
+        }
+    });
+
     key_ctrl.connect_key_pressed(move |_, keyval, _, modifiers| {
         // Dok je otvoren dijalog (Remove, Properties, Preferences…) tastatura pripada njemu —
         // npr. Enter u Remove dijalogu potvrđuje brisanje, ne otvara Properties
@@ -559,6 +576,7 @@ fn setup_torrent_list_key_navigation(window: &libadwaita::ApplicationWindow) {
         match keyval {
             gtk::gdk::Key::Down | gtk::gdk::Key::KP_Down
             | gtk::gdk::Key::Up | gtk::gdk::Key::KP_Up => {
+                tab_used.set(false);
                 let down = matches!(keyval, gtk::gdk::Key::Down | gtk::gdk::Key::KP_Down);
                 if super::torrent_list::move_selection(down) {
                     gtk::glib::Propagation::Stop
@@ -596,6 +614,48 @@ fn setup_torrent_list_key_navigation(window: &libadwaita::ApplicationWindow) {
                         );
                     }
                 }
+                gtk::glib::Propagation::Stop
+            }
+
+            gtk::gdk::Key::Tab | gtk::gdk::Key::ISO_Left_Tab | gtk::gdk::Key::KP_Tab => {
+                tab_used.set(true);
+                gtk::glib::Propagation::Proceed
+            }
+
+            // Space = Stop / Start, Shift+Space = Download Later
+            gtk::gdk::Key::space | gtk::gdk::Key::nobreakspace => {
+                let other = gtk::gdk::ModifierType::CONTROL_MASK
+                    | gtk::gdk::ModifierType::ALT_MASK
+                    | gtk::gdk::ModifierType::SUPER_MASK;
+                let in_properties = tabs && crate::ui::properties_panel::properties_have_focus();
+                if modifiers.intersects(other) || tab_used.get() || in_properties {
+                    return gtk::glib::Propagation::Proceed;
+                }
+                if !key_guard.borrow_mut().press() {
+                    return gtk::glib::Propagation::Stop;
+                }
+                let torrent = get_selected_torrent_id()
+                    .and_then(crate::ui::torrent_list::types::get_cached_torrent_info);
+                if let Some(torrent) = torrent {
+                    if modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK) {
+                        // Samo torrent koji se preuzima; sam ne može da čeka (piše zašto)
+                        if torrent.status == 4 {
+                            crate::ui::torrent_list::download_later(torrent.id);
+                        }
+                    } else {
+                        crate::ui::torrent_list::toggle_start_stop(&window_nav, &torrent);
+                    }
+                }
+                gtk::glib::Propagation::Stop
+            }
+
+            // Shift+F10 / Menu = desni klik na izabrani torrent (F10 je glavni meni)
+            gtk::gdk::Key::F10 if modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK) => {
+                super::torrent_list::open_selected_menu();
+                gtk::glib::Propagation::Stop
+            }
+            gtk::gdk::Key::Menu => {
+                super::torrent_list::open_selected_menu();
                 gtk::glib::Propagation::Stop
             }
 

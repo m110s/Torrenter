@@ -526,6 +526,28 @@ pub fn move_selection(down: bool) -> bool {
     true
 }
 
+/// Shift+F10 / taster Menu: meni izabranog torrenta. Red se prvo doskroluje u prikaz, a meni
+/// otvara posle layout-a.
+pub fn open_selected_menu() {
+    let Some(view) = view() else { return };
+    let selected = view.selection.selected();
+    if selected == gtk::INVALID_LIST_POSITION || is_header_only(&view, selected) {
+        return;
+    }
+    scroll_to_position(&view, selected);
+    let frames = Cell::new(0u8);
+    view.list_view.add_tick_callback(move |_, _| {
+        frames.set(frames.get() + 1);
+        if frames.get() < 3 {
+            return gtk::glib::ControlFlow::Continue;
+        }
+        if let Some(row) = super::row::selected_row() {
+            row.open_menu();
+        }
+        gtk::glib::ControlFlow::Break
+    });
+}
+
 /// Izaberi torrent po ID-u (npr. context meni › Show Piece Map)
 pub fn select_torrent(id: i32) {
     let Some(view) = view() else { return };

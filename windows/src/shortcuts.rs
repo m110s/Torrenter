@@ -33,6 +33,9 @@ const SECTIONS: &[(&str, &[(&str, Keys)])] = &[
         &[
             ("Navigate Up / Down", Keys::Label("↑ ↓")),
             ("Properties", Keys::Strokes(&["enter"])),
+            ("Stop / Start", Keys::Strokes(&["space"])),
+            ("Download Later", Keys::Strokes(&["shift-space"])),
+            ("Torrent Menu", Keys::Strokes(&["shift-f10"])),
             ("Remove Torrent", Keys::Strokes(&["delete"])),
             ("Remove Torrent and Data", Keys::Strokes(&["shift-delete"])),
         ],

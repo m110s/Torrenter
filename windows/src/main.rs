@@ -56,7 +56,7 @@ use widgets::{Tip as _, menu_item};
 
 actions!(
     torrenter,
-    [AddFile, AddMagnet, Reconnect, Preferences, TogglePieceMap, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData, OpenProperties, HideSidebar, NextPanelTab, PrevPanelTab]
+    [AddFile, AddMagnet, Reconnect, Preferences, TogglePieceMap, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData, StartStopSelected, DownloadSelectedLater, OpenSelectedMenu, OpenProperties, HideSidebar, NextPanelTab, PrevPanelTab]
 );
 
 /// Adwaita HeaderBar
@@ -68,6 +68,8 @@ const REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 const LIST_CONTEXT: &str = "TorrentList";
 /// Bočna traka je prikazana preko liste
 const SIDEBAR_CONTEXT: &str = "SidebarOverlay";
+/// Polje za pretragu (Esc ga zatvara i vraća tastaturu u listu)
+const SEARCH_CONTEXT: &str = "TorrentSearch";
 
 /// Stanje veze sa daemonom (Linux: DAEMON_STATE + banner)
 #[derive(Clone, PartialEq)]
@@ -120,6 +122,8 @@ pub struct AppView {
     pub torrent_hist: HashMap<i32, crate::sidebar::SpeedHistory>,
     /// Download Later: ko čeka i koliko se torrenta preuzima
     pub waiting: torrenter_core::pending::Waiting,
+    /// Držan Space je jedan pritisak
+    key_guard: torrenter_core::pending::KeyGuard,
     /// Izgled bočne trake; menja ga dugme u title bar-u (layout.rs)
     pub layout: layout::SidebarLayout,
     /// Prebacivanje izgleda čeka novu širinu prozora
@@ -217,6 +221,7 @@ impl AppView {
             problems: Vec::new(),
             torrent_hist: HashMap::new(),
             waiting: Default::default(),
+            key_guard: Default::default(),
             layout: layout::SidebarLayout::from_config(&cfg.sidebar_layout),
             fitting: None,
             panel: None,
@@ -1026,8 +1031,39 @@ impl Render for AppView {
                             .flex_col()
                             .key_context(LIST_CONTEXT)
                             .track_focus(&self.list_focus)
-                            .on_action(cx.listener(|this, _: &SelectPrev, _, cx| this.move_selection(-1, cx)))
-                            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.move_selection(1, cx)))
+                            .on_action(cx.listener(|this, _: &SelectPrev, window, cx| {
+                                this.list_focus.focus(window, cx);
+                                this.move_selection(-1, cx);
+                            }))
+                            .on_action(cx.listener(|this, _: &SelectNext, window, cx| {
+                                this.list_focus.focus(window, cx);
+                                this.move_selection(1, cx);
+                            }))
+                            // Space = Stop / Start, Shift+Space = Download Later. U pretrazi je
+                            // razmak, a na dugmetu koje ima fokus klik — zato samo fokus liste.
+                            .on_action(cx.listener(|this, _: &StartStopSelected, window, cx| {
+                                if !this.list_focus.is_focused(window) {
+                                    return cx.propagate();
+                                }
+                                if let Some(t) = this.selected_torrent().cloned().filter(|_| this.key_guard.press()) {
+                                    this.start_stop(&t, window, cx);
+                                }
+                            }))
+                            .on_action(cx.listener(|this, _: &DownloadSelectedLater, window, cx| {
+                                if !this.list_focus.is_focused(window) {
+                                    return cx.propagate();
+                                }
+                                // Samo torrent koji se preuzima; sam ne može da čeka (piše zašto)
+                                if let Some(t) = this.selected_torrent().cloned().filter(|t| this.key_guard.press() && t.status == 4) {
+                                    this.download_later(t.id, window, cx);
+                                }
+                            }))
+                            .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, _| {
+                                if e.keystroke.key == "space" {
+                                    this.key_guard.release();
+                                }
+                            }))
+                            .on_action(cx.listener(|this, _: &OpenSelectedMenu, window, cx| this.open_selected_menu(window, cx)))
                             .on_action(cx.listener(|this, _: &RemoveSelected, window, cx| {
                                 if let Some(id) = this.selected {
                                     this.ask_remove(id, false, window, cx);
@@ -1074,6 +1110,7 @@ impl AppView {
 
     fn render_search_bar(&self, f: &Fluent, window: &Window, cx: &App) -> impl IntoElement {
         div()
+            .key_context(SEARCH_CONTEXT)
             .flex()
             .justify_center()
             .py(s(8.))
@@ -1195,12 +1232,18 @@ fn main() {
             // U dijalogu Properties važe njegove (properties::bind_keys)
             KeyBinding::new("ctrl-pagedown", NextPanelTab, None),
             KeyBinding::new("ctrl-pageup", PrevPanelTab, None),
+            // Vezano za samo polje, da pobedi njegov Escape
+            KeyBinding::new("escape", ToggleSearch, Some(&format!("{SEARCH_CONTEXT} > Input"))),
             KeyBinding::new("escape", HideSidebar, Some(SIDEBAR_CONTEXT)),
             KeyBinding::new("up", SelectPrev, Some(LIST_CONTEXT)),
             KeyBinding::new("down", SelectNext, Some(LIST_CONTEXT)),
             KeyBinding::new("delete", RemoveSelected, Some(LIST_CONTEXT)),
             KeyBinding::new("shift-delete", RemoveSelectedWithData, Some(LIST_CONTEXT)),
             KeyBinding::new("enter", OpenProperties, Some(LIST_CONTEXT)),
+            KeyBinding::new("space", StartStopSelected, Some(LIST_CONTEXT)),
+            KeyBinding::new("shift-space", DownloadSelectedLater, Some(LIST_CONTEXT)),
+            KeyBinding::new("shift-f10", OpenSelectedMenu, Some(LIST_CONTEXT)),
+            KeyBinding::new("menu", OpenSelectedMenu, Some(LIST_CONTEXT)),
         ]);
         properties::bind_keys(cx);
         let dark = wants_dark(cx.window_appearance());
