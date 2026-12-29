@@ -1,8 +1,8 @@
 //! Red torrenta u glavnoj listi (GtkListView). Widgeti se prave jednom po redu
 //! (`TorrentRow::new`, iz factory `setup`), a `update` ih puni podacima torrenta koji red
 //! trenutno prikazuje — ListView isti red koristi za razne torrente pri skrolovanju.
-//! Izgled je isti kao ranije: kartica `.torrent-container`, ikonica statusa, naslov,
-//! podnaslov, dugmad (limit / ⏸▶ / brisanje) i tanka traka napretka.
+//! Izgled je isti kao ranije: kartica `.torrent-container`, naslov, podnaslov,
+//! dugmad (limit / ⏸▶ / Download Later / brisanje) i tanka traka napretka.
 
 use gtk::prelude::*;
 use libadwaita::prelude::*;
@@ -30,17 +30,16 @@ pub struct TorrentRow {
     header_count: gtk::Label,
     header_rank: Rc<Cell<u8>>,
     group: gtk::Box,
-    status_icon: gtk::Image,
     title_label: gtk::Label,
     badge: gtk::Label,
     subtitle_label: gtk::Label,
     progress_bar: gtk::ProgressBar,
     action_button: gtk::Button,
+    later_button: gtk::Button,
     limit_icon: gtk::Button,
     current: Current,
 }
 
-const STATUS_ICON_CLASSES: [&str; 3] = ["status-icon", "status-icon-download", "status-icon-upload"];
 const PROGRESS_CLASSES: [&str; 4] = ["downloading", "seeding", "queued", "paused"];
 const BADGE_CLASSES: [&str; 3] = ["badge-error", "badge-accent", "badge-dim"];
 
@@ -98,7 +97,7 @@ impl TorrentRow {
         group.add_css_class("torrent-container");
         root.append(&group);
 
-        // Glavni horizontalni red: ikonica statusa, tekst, dugmad
+        // Glavni horizontalni red: tekst, dugmad
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         row.set_margin_top(2);
         row.set_margin_bottom(1);
@@ -119,15 +118,6 @@ impl TorrentRow {
             }
         });
         group.add_controller(motion);
-
-        let status_icon = gtk::Image::builder()
-            .pixel_size(32)
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .margin_start(8)
-            .margin_end(8)
-            .build();
-        row.append(&status_icon);
 
         // Naslov (ime torrenta) + podnaslov (status, veličina, brzine…)
         let text_box = gtk::Box::new(gtk::Orientation::Vertical, 3);
@@ -178,29 +168,26 @@ impl TorrentRow {
         });
         button_box.append(&limit_icon);
 
-        // Start / Stop (desni klik na Stop dok se preuzima = Send to Pending)
+        // Start / Stop
         let action_button = small_round_button("media-playback-pause-symbolic", "action-button");
         let current_action = current.clone();
         action_button.connect_clicked(move |button| {
             let Some(torrent) = current_action.borrow().clone() else { return };
             on_start_stop_clicked(button, &torrent);
         });
-        let current_pending = current.clone();
-        let right_click = gtk::GestureClick::new();
-        right_click.set_button(3);
-        right_click.connect_pressed(move |gesture, _, _, _| {
-            let Some(torrent) = current_pending.borrow().clone() else { return };
-            // Samo za torrente koji se preuzimaju (status 4)
-            if torrent.status != 4 {
-                return;
-            }
-            // Ne otvaraj context menu reda
-            gesture.set_state(gtk::EventSequenceState::Claimed);
-            eprintln!("🔄 RIGHT-CLICK DETECTED on pause button: sending torrent {} to pending", torrent.id);
-            send_to_pending(torrent.id);
-        });
-        action_button.add_controller(right_click);
         button_box.append(&action_button);
+
+        // Download Later: stoji dok se neki drugi ne preuzme (samo dok se preuzimaju bar dva)
+        let later_button = small_round_button("preferences-system-time-symbolic", "action-button");
+        later_button.set_tooltip_text(Some("Download later\nStarts by itself when another download finishes"));
+        later_button.set_visible(false);
+        let current_later = current.clone();
+        later_button.connect_clicked(move |_| {
+            if let Some(id) = current_later.borrow().as_ref().map(|t| t.id) {
+                download_later(id);
+            }
+        });
+        button_box.append(&later_button);
 
         let delete_button = small_round_button("user-trash-symbolic", "delete-button");
         delete_button.set_tooltip_text(Some("Remove torrent"));
@@ -220,15 +207,12 @@ impl TorrentRow {
         button_box.set_margin_end(8);
         row.append(&button_box);
 
-        // Desni klik na prazan deo reda → context meni
+        // Desni klik bilo gde u redu, i na dugmad → context meni
         let context_gesture = gtk::GestureClick::new();
         context_gesture.set_button(3);
         let current_menu = current.clone();
         context_gesture.connect_pressed(move |gesture, _, x, y| {
             let Some(widget) = gesture.widget() else { return };
-            if clicked_on_button(&widget, x, y) {
-                return;
-            }
             let Some(torrent) = current_menu.borrow().clone() else { return };
             super::context_menu::show_torrent_context_menu(
                 &widget,
@@ -288,12 +272,12 @@ impl TorrentRow {
             header_count,
             header_rank,
             group,
-            status_icon,
             title_label,
             badge,
             subtitle_label,
             progress_bar,
             action_button,
+            later_button,
             limit_icon,
             current,
         })
@@ -343,23 +327,6 @@ impl TorrentRow {
         let menu_open = CONTEXT_MENU_OPEN.lock().map(|m| *m).unwrap_or(false);
         let is_pending = has_pending_label(&torrent.labels);
 
-        // Ikonica statusa (preuzimanje i seed: ista ikonica, različita rotacija)
-        let icon_name = match torrent.status {
-            0 if is_pending => "content-loading-symbolic",
-            0 => "network-offline-symbolic",
-            1 | 2 => "view-refresh-symbolic",
-            3 | 5 => "content-loading-symbolic",
-            4 | 6 => "network-transmit-symbolic",
-            _ => "dialog-question-symbolic",
-        };
-        self.status_icon.set_icon_name(Some(icon_name));
-        let icon_class = match torrent.status {
-            4 => "status-icon-download",
-            6 => "status-icon-upload",
-            _ => "status-icon",
-        };
-        set_one_class(&self.status_icon, &STATUS_ICON_CLASSES, Some(icon_class));
-
         if self.title_label.label() != torrent.name {
             self.title_label.set_label(&torrent.name);
         }
@@ -405,14 +372,16 @@ impl TorrentRow {
 
         // Start / Stop
         let (icon, tooltip) = match torrent.status {
+            0 if is_pending => ("media-playback-start-symbolic", "Start now"),
             0 => ("media-playback-start-symbolic", "Start torrent"),
-            4 => ("media-playback-pause-symbolic", "Left-click to stop\nRight-click to pending"),
             _ => ("media-playback-pause-symbolic", "Stop torrent"),
         };
         self.action_button.set_icon_name(icon);
         if !menu_open {
             self.action_button.set_tooltip_text(Some(tooltip));
         }
+
+        self.later_button.set_visible(can_download_later(torrent));
 
         // Ikonica limita brzine
         let limited = has_speed_limit(torrent);
@@ -509,28 +478,33 @@ fn on_start_stop_clicked(button: &gtk::Button, torrent: &TorrentInfo) {
         return;
     }
 
-    println!("🔘 Button clicked: action={} torrent_id={}", action, torrent.id);
-    run_start_stop(torrent.id, action, has_pending_label(&torrent.labels));
+    run_start_stop(torrent.id, action == "torrent-start", has_pending_label(&torrent.labels));
 }
 
-fn run_start_stop(torrent_id: i32, action: &'static str, has_auto_resume_label: bool) {
+pub fn run_start_stop(torrent_id: i32, start: bool, has_pending: bool) {
     let url = crate::config::transmission_url();
     crate::TOKIO_RUNTIME.spawn(async move {
-        let start = action == "torrent-start";
-        if let Err(e) = torrenter_core::pending::start_stop(&url, torrent_id, start, has_auto_resume_label).await {
-            eprintln!("Failed to {} torrent {}: {}", action, torrent_id, e);
+        if let Err(e) = torrenter_core::pending::start_stop(&url, torrent_id, start, has_pending).await {
+            eprintln!("Failed to {} torrent {}: {}", if start { "start" } else { "stop" }, torrent_id, e);
         }
         gtk::glib::idle_add_once(super::trigger_immediate_refresh);
     });
 }
 
-/// Desni klik na ⏸ torrenta koji se preuzima: stopiraj ga i stavi u pending red
-fn send_to_pending(torrent_id: i32) {
+/// Stopiraj torrent koji se preuzima; krenuće sam kad se neki drugi završi
+pub fn download_later(torrent_id: i32) {
     let url = crate::config::transmission_url();
     crate::TOKIO_RUNTIME.spawn(async move {
-        if let Err(e) = torrenter_core::pending::send_to_pending(&url, torrent_id).await {
-            eprintln!("Failed to send torrent {} to pending: {}", torrent_id, e);
-        }
-        gtk::glib::idle_add_once(super::trigger_immediate_refresh);
+        let error = match torrenter_core::pending::download_later(&url, torrent_id).await {
+            Ok(true) => None,
+            Ok(false) => Some(torrenter_core::pending::LATER_BLOCKED.to_string()),
+            Err(e) => Some(format!("Download Later: {}", e)),
+        };
+        gtk::glib::idle_add_once(move || {
+            if let Some(error) = error {
+                crate::ui::window::show_app_toast(&error);
+            }
+            super::trigger_immediate_refresh();
+        });
     });
 }

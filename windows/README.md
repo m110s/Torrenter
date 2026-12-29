@@ -3,7 +3,7 @@
 The same app as the GTK/libadwaita version, with a [GPUI Kit](https://gpui-kit.com) UI.
 All logic that is not UI comes from `../crates/torrenter-core`, which the Linux version
 also uses: the Transmission RPC client, settings, starting and stopping the daemon, the
-periodic refresh, list sections, sorting and filtering, the pending queue.
+periodic refresh, list sections, sorting and filtering, Download Later.
 
 ## Install
 
@@ -57,9 +57,9 @@ For testing: `TT_THEME=dark|light` overrides the theme.
 
 - [x] Sidebar: session speed and totals, the selected torrent (size, progress, transfer,
       speed limits, timeline)
-- [x] Torrent list by sections (Downloading, Pending, Queued, Stopped, Seeding), progress,
+- [x] Torrent list by sections (Downloading, Waiting, Queued, Stopped, Seeding), progress,
       seeders / leechers, speed limit indicator, Start / Stop, Remove; right-click menu
-      (Send to Pending, Open Folder, Show Piece Map, Copy Magnet Link, Update Tracker, priority,
+      (Download Later, Open Folder, Show Piece Map, Copy Magnet Link, Update Tracker, priority,
       Properties, Remove)
 - [x] Search (Ctrl+F), filter (several statuses at once), sort (saved)
 - [x] Keyboard: ↑ / ↓, Enter, Delete, Shift+Delete, Ctrl+O, Ctrl+U, Ctrl+M, Ctrl+,, Ctrl+?, Ctrl+Q

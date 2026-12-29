@@ -108,7 +108,7 @@ pub fn create_combined_tooltip(torrent: &TorrentInfo) -> String {
 
     // ===== STATUS =====
     let status_text = if torrent.status == 0 && super::types::has_pending_label(&torrent.labels) {
-        "Pending"
+        "Waiting"
     } else {
         match torrent.status {
             0 => "Stopped",
@@ -158,7 +158,7 @@ pub fn create_combined_tooltip(torrent: &TorrentInfo) -> String {
     tooltip_parts.join("\n")
 }
 
-/// Podnaslov reda (Pango markup): napredak, veličina, brzine, peer-ovi, ETA, prioritet, pending
+/// Podnaslov reda (Pango markup): napredak, veličina, brzine, peer-ovi, ETA, prioritet, šta čeka
 pub fn subtitle_markup(torrent: &TorrentInfo) -> String {
     let wanted_stats = calculate_wanted_files_stats(torrent);
     let show_wanted = should_show_wanted_size(torrent);
@@ -194,60 +194,52 @@ pub fn subtitle_markup(torrent: &TorrentInfo) -> String {
         _ => "N",
     };
 
-    // Auto-resume indicator - pending queue icon (accent color)
-    let auto_resume_indicator = if super::types::has_pending_label(&torrent.labels) {
-        let accent = theme_color("accent");
-        format!("  •  <span foreground=\"{}\" size=\"large\" weight=\"bold\">⟳</span>", accent)
-    } else {
-        String::new()
-    };
-
     let subtitle = if torrent.status == 4 && (torrent.rate_download > 0 || torrent.rate_upload > 0)
     {
         let peer_info = get_detailed_peer_info(torrent);
         let eta_info = get_eta_info_with_wanted_support(torrent);
         format!(
-            "{} {}% of {}  •  ↓ {}  •  ↑ {}  •  {}  •  {}  •  {}{}",
-            circle, progress, size_text, dl_speed, ul_speed, peer_info, eta_info, priority_label, auto_resume_indicator
+            "{} {}% of {}  •  ↓ {}  •  ↑ {}  •  {}  •  {}  •  {}",
+            circle, progress, size_text, dl_speed, ul_speed, peer_info, eta_info, priority_label
         )
     } else if torrent.status == 6 && torrent.rate_upload > 0 {
         let peer_info = get_detailed_peer_info(torrent);
         format!(
-            "{} {}% of {}  •  ↑ {}  •  {}  •  {}{}",
-            circle, progress, size_text, ul_speed, peer_info, priority_label, auto_resume_indicator
+            "{} {}% of {}  •  ↑ {}  •  {}  •  {}",
+            circle, progress, size_text, ul_speed, peer_info, priority_label
         )
     } else if torrent.status == 0 {
         // Stopped - check if pending
         if super::types::has_pending_label(&torrent.labels) {
-            // Pending: show like queued torrent
             format!(
-                "{} {}% of {}  •  Waiting to resume  •  {}{}",
-                circle, progress, size_text, priority_label, auto_resume_indicator
+                "{} {}% of {}  •  <span foreground=\"{}\" weight=\"bold\">{}</span>  •  {}",
+                circle, progress, size_text, theme_color("accent"), super::types::waiting_text(torrent.id), priority_label
             )
         } else {
             // Regular stopped
-            format!("{} {}% of {}  •  Stopped  •  {}{}",circle, progress, size_text, priority_label, auto_resume_indicator)
+            format!("{} {}% of {}  •  Stopped  •  {}", circle, progress, size_text, priority_label)
         }
     } else {
         let status_text = match torrent.status {
             1 => "Check queued".to_string(),
             2 => "Checking".to_string(),
             3 => "Download queued".to_string(),
+            4 => "Downloading".to_string(),
             5 => "Seed queued".to_string(),
             // Seed bez saobraćaja: preuzimanje je gotovo
             6 => format!(
-                "<span foreground=\"{}\" weight=\"bold\">{}</span>",
+                "<span foreground=\"{}\" weight=\"bold\">{}</span>  •  {}",
                 theme_color("success"),
-                crate::ui::FINISHED
+                crate::ui::FINISHED,
+                torrenter_core::details::last_upload(torrent)
             ),
             _ => "Unknown".to_string(),
         };
         format!(
-            "{} {}% of {}  •  {}  •  {}{}",
-            circle, progress, size_text, status_text, priority_label, auto_resume_indicator
+            "{} {}% of {}  •  {}  •  {}",
+            circle, progress, size_text, status_text, priority_label
         )
     };
-
 
     subtitle
 }

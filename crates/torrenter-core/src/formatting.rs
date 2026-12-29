@@ -90,7 +90,19 @@ pub fn format_time_ago(timestamp: i64) -> String {
         } else {
             format!("{} days ago", days)
         }
+    } else if diff < 31536000 { // 365 days
+        let months = diff / 2592000;
+        if months == 1 {
+            "1 month ago".to_string()
+        } else {
+            format!("{} months ago", months)
+        }
     } else {
-        "Long time ago".to_string()
+        let years = diff / 31536000;
+        if years == 1 {
+            "1 year ago".to_string()
+        } else {
+            format!("{} years ago", years)
+        }
     }
 }

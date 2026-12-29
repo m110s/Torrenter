@@ -18,7 +18,7 @@ use gpui_kit::*;
 use std::rc::Rc;
 use torrenter_core::live::StatusBadge;
 use torrenter_core::filter::{FILTER_DOWNLOADING, FILTER_QUEUED, FILTER_SEEDING, FILTER_STOPPED, matches_filter, matches_search};
-use torrenter_core::pending::has_pending_label;
+use torrenter_core::pending::{Waiting, has_pending_label};
 use torrenter_core::sections::{SortCriteria, SortDirection, compare_in_list, section_rank, section_title};
 use torrenter_core::transmission::TorrentInfo;
 use torrenter_core::wanted::*;
@@ -212,7 +212,6 @@ impl AppView {
         let pending = has_pending_label(&t.labels);
         let stopped = t.status == 0 && !pending;
         let progress = get_effective_progress(t).clamp(0., 1.) as f32;
-        let (status_icon, status_color) = status_glyph(t, f);
         let accent = f.accent;
 
         let card = card(f)
@@ -252,7 +251,6 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap(s(16.))
-                    .child(div().w(s(28.)).flex().justify_center().child(glyph_sized(status_icon, 22.).text_color(status_color)))
                     .child(
                         div()
                             .flex_1()
@@ -275,7 +273,7 @@ impl AppView {
                                     )
                                     .when_some(StatusBadge::of(t), |d, badge| d.child(render_badge(id, badge, tips, f))),
                             )
-                            .child(subtitle(t, f)),
+                            .child(subtitle(t, &self.waiting, f)),
                     )
                     .child(self.row_buttons(t, tips, f, cx)),
             )
@@ -296,10 +294,11 @@ impl AppView {
         let id = t.id;
         let limited = t.download_limit_enabled || t.upload_limit_enabled;
         let running = t.status != 0;
-        let downloading = t.status == 4;
         let torrent = t.clone();
         let play_tip = if running {
-            if downloading { "Left-click to stop\nRight-click to pending" } else { "Stop torrent" }
+            "Stop torrent"
+        } else if has_pending_label(&t.labels) {
+            "Start now"
         } else {
             "Start torrent"
         };
@@ -331,15 +330,6 @@ impl AppView {
             .child(
                 div()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            if downloading {
-                                this.send_to_pending(id, window, cx);
-                            }
-                        }),
-                    )
                     .child(
                         Button::new(("play", id as u64))
                             .ghost()
@@ -348,6 +338,18 @@ impl AppView {
                             .on_click(cx.listener(move |this, _, window, cx| this.start_stop(&torrent, window, cx))),
                     ),
             )
+            // Stoji dok se neki drugi ne preuzme (samo dok se preuzimaju bar dva)
+            .when(self.waiting.can_download_later(t), |d| {
+                d.child(
+                    div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
+                        Button::new(("later", id as u64))
+                            .ghost()
+                            .tooltip("Download later\nStarts by itself when another download finishes")
+                            .child(glyph(icon::CLOCK).text_color(f.accent))
+                            .on_click(cx.listener(move |this, _, window, cx| this.download_later(id, window, cx))),
+                    ),
+                )
+            })
             .child(
                 div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
                     Button::new(("delete", id as u64))
@@ -362,8 +364,9 @@ impl AppView {
     /// Desni klik: meni za izabrani torrent (red ga je već izabrao) na mestu klika
     pub fn open_torrent_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(t) = self.selected_torrent().cloned() else { return };
+        let can_wait = self.waiting.can_download_later(&t);
         let view = cx.weak_entity();
-        let menu = PopupMenu::build(window, cx, move |menu, _, _| Self::torrent_menu(view, t, menu));
+        let menu = PopupMenu::build(window, cx, move |menu, _, _| Self::torrent_menu(view, t, can_wait, menu));
         // Posle ovog klika GPUI fokusira listu (track_focus), pa fokus ide u meni
         // tek posle obrade događaja — inače Esc i strelice ne stižu do menija
         let focus = menu.focus_handle(cx);
@@ -404,12 +407,11 @@ impl AppView {
     }
 
     /// Desni klik na torrent (Linux: context_menu.rs)
-    fn torrent_menu(view: WeakEntity<AppView>, t: TorrentInfo, menu: PopupMenu) -> PopupMenu {
+    fn torrent_menu(view: WeakEntity<AppView>, t: TorrentInfo, can_wait: bool, menu: PopupMenu) -> PopupMenu {
         let t_for_quick = t.clone();
         let qview = view.clone();
         let running = t.status != 0;
         let priority = t.bandwidth_priority;
-        let downloading = t.status == 4;
         let act = move |f: fn(&mut AppView, &TorrentInfo, &mut Window, &mut Context<AppView>)| {
             let view = view.clone();
             let t = t.clone();
@@ -441,8 +443,8 @@ impl AppView {
         menu.min_w(px(260.))
             .item(quick_row)
             .separator()
-            .when(downloading, |m| {
-                m.item(menu_row(Some(icon::CLOCK), "Send to Pending", None).on_click(act(|this, t, w, cx| this.send_to_pending(t.id, w, cx))))
+            .when(can_wait, |m| {
+                m.item(menu_row(Some(icon::CLOCK), "Download Later", None).on_click(act(|this, t, w, cx| this.download_later(t.id, w, cx))))
             })
             .item(menu_row(Some(icon::VIEW_ALL), "Show Piece Map", Some("Ctrl+M")).on_click(act(|this, t, w, cx| {
                 this.select(t.id, cx);
@@ -603,23 +605,6 @@ fn speed(bytes: i64) -> String {
     if bytes == 0 { "0".into() } else { format_speed(bytes) }
 }
 
-/// Ikonica stanja levo u redu (Linux: status ikonice u row.rs)
-fn status_glyph(t: &TorrentInfo, f: &Fluent) -> (char, Hsla) {
-    let pending = has_pending_label(&t.labels);
-    if t.error > 0 && t.error != 1 {
-        return (icon::ERROR, f.critical);
-    }
-    match t.status {
-        0 if pending => (icon::SYNC, f.accent),
-        0 => (icon::PAUSE, f.text3),
-        1 | 2 => (icon::REFRESH, f.text2),
-        3 | 5 => (icon::CLOCK, f.text2),
-        4 => (icon::DOWNLOAD, f.accent),
-        6 => (icon::UPLOAD, f.accent),
-        _ => (icon::INFO, f.text2),
-    }
-}
-
 /// Oznaka stanja pored imena (kao „Suspended“ u Argus-u) — samo za stanja koja
 /// zahtevaju pažnju, a ne vide se iz sekcije: greška, provera, metadata, zastoj
 fn render_badge(id: i32, badge: StatusBadge, tips: bool, f: &Fluent) -> impl IntoElement {
@@ -644,8 +629,8 @@ fn render_badge(id: i32, badge: StatusBadge, tips: bool, f: &Fluent) -> impl Int
 }
 
 /// Podnaslov reda (Linux: row_text::subtitle_markup): napredak, veličina, brzine,
-/// seeders / leechers, ETA, prioritet, ⟳ za pending
-fn subtitle(t: &TorrentInfo, f: &Fluent) -> Div {
+/// seeders / leechers, ETA, prioritet, šta čeka
+fn subtitle(t: &TorrentInfo, waiting: &Waiting, f: &Fluent) -> Div {
     let pending = has_pending_label(&t.labels);
     let progress = (get_effective_progress(t) * 100.0) as u32;
     let size = if should_show_wanted_size(t) {
@@ -693,10 +678,11 @@ fn subtitle(t: &TorrentInfo, f: &Fluent) -> Div {
         d = peers(d);
     } else if t.status == 6 {
         // Seed bez saobraćaja: preuzimanje je gotovo
-        d = d.child(dot()).child(div().text_color(f.success).font_weight(FontWeight::BOLD).child(FINISHED));
+        d = d.child(dot()).child(div().text_color(f.success).font_weight(FontWeight::BOLD).child(FINISHED)).child(dot()).child(torrenter_core::details::last_upload(t));
+    } else if t.status == 0 && pending {
+        d = d.child(dot()).child(div().text_color(f.accent).font_weight(FontWeight::BOLD).child(waiting.text(t.id)));
     } else {
         let status = match t.status {
-            0 if pending => "Waiting to resume",
             0 => "Stopped",
             1 => "Check queued",
             2 => "Checking",
@@ -707,11 +693,7 @@ fn subtitle(t: &TorrentInfo, f: &Fluent) -> Div {
         };
         d = d.child(dot()).child(status);
     }
-    d = d.child(dot()).child(priority);
-    if pending {
-        d = d.child(dot()).child(div().text_color(f.accent).font_weight(FontWeight::BOLD).child("⟳"));
-    }
-    d
+    d.child(dot()).child(priority)
 }
 
 fn progress_bar(progress: f32, color: Hsla, f: &Fluent) -> Div {

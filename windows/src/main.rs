@@ -2,7 +2,7 @@
 //!
 //! Raspored prati Linux verziju (libadwaita): levo sidebar sa svojom header trakom
 //! („Torrenter“, + i glavni meni) i statistikom sesije / izabranog torrenta, desno lista
-//! torrenta po sekcijama (Downloading → Pending → Queued → Stopped → Seeding) sa
+//! torrenta po sekcijama (Downloading → Waiting → Queued → Stopped → Seeding) sa
 //! pretragom, filterom i sortiranjem, dole statusna traka (kornjača, brzine, veza).
 //! Instalacija nosi svoj transmission-daemon.exe (bin\), sa svojim folderom i portom 9092.
 
@@ -118,6 +118,8 @@ pub struct AppView {
     pub problems: Vec<torrenter_core::fixes::Problem>,
     /// Isto za svaki torrent (grafikon u tabovima Info i Limits)
     pub torrent_hist: HashMap<i32, crate::sidebar::SpeedHistory>,
+    /// Download Later: ko čeka i koliko se torrenta preuzima
+    pub waiting: torrenter_core::pending::Waiting,
     /// Izgled bočne trake; menja ga dugme u title bar-u (layout.rs)
     pub layout: layout::SidebarLayout,
     /// Prebacivanje izgleda čeka novu širinu prozora
@@ -214,6 +216,7 @@ impl AppView {
             show_tiles: cfg.show_tiles,
             problems: Vec::new(),
             torrent_hist: HashMap::new(),
+            waiting: Default::default(),
             layout: layout::SidebarLayout::from_config(&cfg.sidebar_layout),
             fitting: None,
             panel: None,
@@ -385,6 +388,7 @@ impl AppView {
                     self.baseline.entry(t.id).or_insert((t.downloaded_ever, t.uploaded_ever));
                 }
                 self.torrents = snap.torrents;
+                self.waiting = torrenter_core::pending::Waiting::of(&self.torrents);
                 self.stats = snap.stats;
                 let (down, up) = self.session_speeds();
                 self.speed_hist.push(down, up);
@@ -571,22 +575,23 @@ impl AppView {
         );
     }
 
-    pub fn send_to_pending(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
+    /// Stopiraj torrent koji se preuzima; krenuće sam kad se neki drugi završi
+    pub fn download_later(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
         let url = config::transmission_url();
         cx.spawn_in(window, async move |this, cx| {
-            let result = rpc::run(async move { torrenter_core::pending::send_to_pending(&url, id).await.map_err(|e| e.to_string()) })
+            let result = rpc::run(async move { torrenter_core::pending::download_later(&url, id).await.map_err(|e| e.to_string()) })
                 .await
                 .unwrap_or_else(|| Err("The request was cancelled".into()));
             let _ = this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(true) => {}
                     Ok(false) => crate::widgets::notify(
-                        Notification::info("Pending needs at least two downloading torrents"),
+                        Notification::info(torrenter_core::pending::LATER_BLOCKED),
                         false,
                         window,
                         cx,
                     ),
-                    Err(e) => crate::widgets::notify(Notification::error(format!("Send to Pending: {}", e)), true, window, cx),
+                    Err(e) => crate::widgets::notify(Notification::error(format!("Download Later: {}", e)), true, window, cx),
                 }
                 this.refresh();
             });

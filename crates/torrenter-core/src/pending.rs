@@ -1,8 +1,10 @@
-//! Pending queue: a stopped torrent with the label "pending:<target>:<queue position>"
-//! starts by itself when the number of downloading torrents drops to its target.
+//! Download Later: a stopped torrent with the label "pending:<target>:<queue position>" waits
+//! (section "Waiting") and starts by itself when the number of downloading torrents drops to
+//! its target. The label is stored in Transmission, so its name stays as it was.
 
 use crate::client::{get_transmission_client, update_client_session_id};
 use crate::transmission::TorrentInfo;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 // Pending label format: "pending:target:queue_position"
@@ -50,6 +52,57 @@ pub fn create_pending_label(target: i32, queue_position: i32) -> String {
     format!("pending:{}:{}", target, queue_position)
 }
 
+/// Downloading now, not counting the torrents that wait
+fn downloading_count(torrents: &[TorrentInfo]) -> i32 {
+    torrents.iter().filter(|t| t.status == 4 && !has_pending_label(&t.labels)).count() as i32
+}
+
+/// Torrents that wait, in the order in which they will start
+fn waiting_in_order(torrents: &[TorrentInfo]) -> Vec<&TorrentInfo> {
+    let mut waiting: Vec<&TorrentInfo> = torrents.iter().filter(|t| t.status == 0 && has_pending_label(&t.labels)).collect();
+    waiting.sort_by_key(|t| extract_pending_queue_position(&t.labels).unwrap_or(999));
+    waiting
+}
+
+/// What the list shows about Download Later (computed once per refresh)
+#[derive(Debug, Clone, Default)]
+pub struct Waiting {
+    downloading: i32,
+    /// Torrent → how many downloads have to finish before it starts
+    turns: HashMap<i32, i32>,
+}
+
+impl Waiting {
+    pub fn of(torrents: &[TorrentInfo]) -> Self {
+        let downloading = downloading_count(torrents);
+        let mut active = downloading;
+        let mut finished = 0;
+        let mut turns = HashMap::new();
+        for t in waiting_in_order(torrents) {
+            let target = extract_pending_target(&t.labels).unwrap_or(active - 1);
+            finished += (active - target).max(0);
+            turns.insert(t.id, finished);
+            // It starts when `target` are left, and then it is one of them
+            active = active.min(target) + 1;
+        }
+        Self { downloading, turns }
+    }
+
+    /// Waiting makes sense only while something else is downloading too
+    pub fn can_download_later(&self, t: &TorrentInfo) -> bool {
+        t.status == 4 && self.downloading >= 2
+    }
+
+    /// Text of a row in the section "Waiting"
+    pub fn text(&self, id: i32) -> String {
+        match self.turns.get(&id).copied().unwrap_or(0) {
+            0 => "About to start".to_string(),
+            1 => "Waiting for 1 download to finish".to_string(),
+            n => format!("Waiting for {n} downloads to finish"),
+        }
+    }
+}
+
 // Track previous active and pending counts to detect new torrents being added
 static PREVIOUS_ACTIVE_COUNT: AtomicI32 = AtomicI32::new(0);
 static PREVIOUS_PENDING_COUNT: AtomicI32 = AtomicI32::new(0);
@@ -59,19 +112,10 @@ static PREVIOUS_PENDING_COUNT: AtomicI32 = AtomicI32::new(0);
 /// Only the first torrent in queue (queue_position=0) checks its target
 pub async fn check_and_start_auto_resume(url: &str, torrents: &[TorrentInfo]) {
     // Count CURRENTLY active DOWNLOADING torrents (status 4, NOT pending)
-    let current_active = torrents
-        .iter()
-        .filter(|t| {
-            // Count only downloading torrents (not pending)
-            t.status == 4 && !has_pending_label(&t.labels)
-        })
-        .count() as i32;
+    let current_active = downloading_count(torrents);
 
     // Find all pending torrents
-    let mut pending_torrents: Vec<&TorrentInfo> = torrents
-        .iter()
-        .filter(|t| t.status == 0 && has_pending_label(&t.labels))
-        .collect();
+    let pending_torrents = waiting_in_order(torrents);
 
     if pending_torrents.is_empty() {
         // Reset previous counts ako nema pending torrenta
@@ -130,60 +174,49 @@ pub async fn check_and_start_auto_resume(url: &str, torrents: &[TorrentInfo]) {
     PREVIOUS_ACTIVE_COUNT.store(current_active, Ordering::SeqCst);
     PREVIOUS_PENDING_COUNT.store(current_pending, Ordering::SeqCst);
 
-    // Sort by queue_position (first in queue = queue_position 0)
-    pending_torrents.sort_by_key(|t| {
-        extract_pending_queue_position(&t.labels).unwrap_or(999)
-    });
-
-    // Get FIRST torrent in queue (queue_position = 0)
+    // The first in order starts, whatever its position says: when the torrent before it was
+    // removed, nobody has position 0 any more
     if let Some(first_pending) = pending_torrents.first() {
-        let queue_pos = extract_pending_queue_position(&first_pending.labels).unwrap_or(-1);
+        let target = extract_pending_target(&first_pending.labels).unwrap_or(-1);
 
-        // Only check if it's truly first in queue
-        if queue_pos == 0 {
-            let target = extract_pending_target(&first_pending.labels).unwrap_or(-1);
+        // Check if it's time to activate this torrent
+        if current_active <= target {
+            println!("✅ Activating first pending torrent: {} (ID: {}) - target met ({} <= {})",
+                     first_pending.name, first_pending.id, current_active, target);
 
+            // Activate the torrent
+            if let Ok(mut client) = get_transmission_client(url) {
+                // Remove pending label
+                if let Err(e) = client.set_torrent_labels(first_pending.id, vec![]).await {
+                    eprintln!("Failed to remove pending label from torrent {}: {}", first_pending.id, e);
+                    return;
+                }
 
+                // Start torrent
+                if let Err(e) = client.set_torrent_action(first_pending.id, "torrent-start").await {
+                    eprintln!("Failed to start pending torrent {}: {}", first_pending.id, e);
+                    return;
+                }
 
-            // Check if it's time to activate this torrent
-            if current_active <= target {
-                println!("✅ Activating first pending torrent: {} (ID: {}) - target met ({} <= {})",
-                         first_pending.name, first_pending.id, current_active, target);
+                // Decrement queue_position for ALL OTHER pending torrents
+                for other_pending in pending_torrents.iter().skip(1) {
+                    if let Some(old_target) = extract_pending_target(&other_pending.labels) {
+                        if let Some(old_queue_pos) = extract_pending_queue_position(&other_pending.labels) {
+                            let new_queue_pos = old_queue_pos - 1;
+                            let new_label = create_pending_label(old_target, new_queue_pos);
 
-                // Activate the torrent
-                if let Ok(mut client) = get_transmission_client(url) {
-                    // Remove pending label
-                    if let Err(e) = client.set_torrent_labels(first_pending.id, vec![]).await {
-                        eprintln!("Failed to remove pending label from torrent {}: {}", first_pending.id, e);
-                        return;
-                    }
-
-                    // Start torrent
-                    if let Err(e) = client.set_torrent_action(first_pending.id, "torrent-start").await {
-                        eprintln!("Failed to start pending torrent {}: {}", first_pending.id, e);
-                        return;
-                    }
-
-                    // Decrement queue_position for ALL OTHER pending torrents
-                    for other_pending in pending_torrents.iter().skip(1) {
-                        if let Some(old_target) = extract_pending_target(&other_pending.labels) {
-                            if let Some(old_queue_pos) = extract_pending_queue_position(&other_pending.labels) {
-                                let new_queue_pos = old_queue_pos - 1;
-                                let new_label = create_pending_label(old_target, new_queue_pos);
-
-                                if let Err(e) = client.set_torrent_labels(other_pending.id, vec![new_label]).await {
-                                    eprintln!("Failed to update queue position for torrent {}: {}", other_pending.id, e);
-                                }
+                            if let Err(e) = client.set_torrent_labels(other_pending.id, vec![new_label]).await {
+                                eprintln!("Failed to update queue position for torrent {}: {}", other_pending.id, e);
                             }
                         }
                     }
+                }
 
-                    println!("✅ Pending torrent activated: {} (ID: {})", first_pending.name, first_pending.id);
+                println!("✅ Pending torrent activated: {} (ID: {})", first_pending.name, first_pending.id);
 
-                    // Update session ID if changed
-                    if let Some(session_id) = &client.session_id {
-                        update_client_session_id(url, session_id.clone());
-                    }
+                // Update session ID if changed
+                if let Some(session_id) = &client.session_id {
+                    update_client_session_id(url, session_id.clone());
                 }
             }
         }
@@ -226,19 +259,23 @@ pub async fn start_stop(url: &str, torrent_id: i32, start: bool, has_pending: bo
     result
 }
 
-/// Right click on ⏸ of a downloading torrent: stop it and put it at the end of the pending
-/// queue. Needs at least 2 downloading torrents — returns Ok(false) when blocked.
-pub async fn send_to_pending(url: &str, torrent_id: i32) -> anyhow::Result<bool> {
+/// Shown when [`download_later`] is blocked
+pub const LATER_BLOCKED: &str = "Download Later needs at least two downloading torrents";
+
+/// Download Later: stop a downloading torrent and put it at the end of the ones that wait.
+/// Needs at least 2 downloading torrents — returns Ok(false) when blocked.
+pub async fn download_later(url: &str, torrent_id: i32) -> anyhow::Result<bool> {
     let mut client = get_transmission_client(url)?;
     let all = client.get_torrents_light().await?;
-    let total_active = all.iter().filter(|t| t.status == 4 && !has_pending_label(&t.labels)).count() as i32;
+    let total_active = downloading_count(&all);
     if total_active < 2 {
         eprintln!("⚠️ Pending blocked: needs at least 2 downloading (now {})", total_active);
         return Ok(false);
     }
 
     let existing: Vec<&TorrentInfo> = all.iter().filter(|t| has_pending_label(&t.labels)).collect();
-    let queue_position = existing.len() as i32;
+    // Behind the last one; positions can have gaps (a waiting torrent was removed)
+    let queue_position = existing.iter().filter_map(|t| extract_pending_queue_position(&t.labels)).max().map_or(0, |last| last + 1);
     // One more waits → every existing pending torrent waits for one less active
     for p in &existing {
         if let (Some(target), Some(pos)) =
@@ -260,4 +297,37 @@ pub async fn send_to_pending(url: &str, torrent_id: i32) -> anyhow::Result<bool>
         update_client_session_id(url, session_id.clone());
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn torrent(id: i32, status: i32, label: Option<&str>) -> TorrentInfo {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "name": "Test", "status": status, "percentDone": 0.5, "totalSize": 100,
+            "rateDownload": 0, "rateUpload": 0, "downloadedEver": 0, "uploadedEver": 0, "hashString": "", "labels": label.into_iter().collect::<Vec<_>>(),
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn how_many_downloads_have_to_finish() {
+        // Two are downloading, two wait: each needs one more to finish
+        let torrents = [torrent(1, 4, None), torrent(2, 4, None), torrent(3, 0, Some("pending:1:1")), torrent(4, 0, Some("pending:1:0"))];
+        let waiting = Waiting::of(&torrents);
+        assert_eq!(waiting.text(4), "Waiting for 1 download to finish");
+        assert_eq!(waiting.text(3), "Waiting for 2 downloads to finish");
+        assert!(waiting.can_download_later(&torrents[0]));
+        assert!(!waiting.can_download_later(&torrents[3]));
+    }
+
+    #[test]
+    fn a_gap_in_positions_and_the_last_download() {
+        let torrents = [torrent(1, 4, None), torrent(3, 0, Some("pending:1:2")), torrent(5, 6, None)];
+        assert_eq!(waiting_in_order(&torrents)[0].id, 3);
+        let waiting = Waiting::of(&torrents);
+        assert_eq!(waiting.text(3), "About to start");
+        assert!(!waiting.can_download_later(&torrents[0]));
+    }
 }

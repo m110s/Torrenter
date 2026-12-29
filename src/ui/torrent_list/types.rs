@@ -125,3 +125,23 @@ pub fn speed_limit_tooltip(torrent: &crate::transmission::TorrentInfo) -> String
 // Sort, wanted stats and the pending queue live in torrenter-core (shared with Windows)
 pub use torrenter_core::pending::*;
 pub use torrenter_core::sections::{SortCriteria, SortDirection};
+
+thread_local! {
+    /// Download Later: ko čeka i koliko se torrenta preuzima (samo GTK thread)
+    static WAITING: std::cell::RefCell<Waiting> = std::cell::RefCell::default();
+}
+
+/// Pre upisivanja liste (list_view.rs `update_torrents`): redovi čitaju odavde
+pub fn update_waiting(torrents: &[crate::transmission::TorrentInfo]) {
+    WAITING.set(Waiting::of(torrents));
+}
+
+/// Da li red ima dugme Download Later
+pub fn can_download_later(torrent: &crate::transmission::TorrentInfo) -> bool {
+    WAITING.with_borrow(|w| w.can_download_later(torrent))
+}
+
+/// "Waiting for 1 download to finish"
+pub fn waiting_text(torrent_id: i32) -> String {
+    WAITING.with_borrow(|w| w.text(torrent_id))
+}

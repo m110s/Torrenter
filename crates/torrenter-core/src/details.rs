@@ -19,6 +19,18 @@ pub fn status_text(status: i32) -> &'static str {
     }
 }
 
+/// Row of a seed that sends nothing now: when somebody last took data from it. Until it sent
+/// something after it finished, the last activity in Transmission is its own download.
+pub fn last_upload(t: &TorrentInfo) -> String {
+    let active = t.activity_date.unwrap_or(0);
+    // The last piece and the end of the download are not written in the same second
+    if active <= t.done_date.unwrap_or(0) + 60 {
+        return if t.uploaded_ever > 0 { "no uploads since it finished" } else { "no uploads yet" }.to_string();
+    }
+    let ago = crate::formatting::format_time_ago(active);
+    format!("last upload {}", if ago == "Just now" { "just now" } else { &ago })
+}
+
 /// One peer for the Peers list
 #[derive(Clone, Debug)]
 pub struct Peer {
@@ -218,6 +230,26 @@ pub fn encryption_text(mode: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn when_somebody_last_took_data() {
+        let now = crate::clock::now();
+        let text = |active: i64, done: i64, uploaded: i64| {
+            last_upload(
+                &serde_json::from_value(serde_json::json!({
+                    "id": 1, "name": "Test", "status": 6, "percentDone": 1.0, "totalSize": 100,
+                    "rateDownload": 0, "rateUpload": 0, "downloadedEver": 0, "hashString": "", "activityDate": active, "doneDate": done, "uploadedEver": uploaded,
+                }))
+                .unwrap(),
+            )
+        };
+        assert_eq!(text(now - 3 * 86400, now - 9 * 86400, 50), "last upload 3 days ago");
+        assert_eq!(text(now - 5, now - 9 * 86400, 50), "last upload just now");
+        assert_eq!(text(now - 95 * 86400, 0, 50), "last upload 3 months ago");
+        // The activity is its own download
+        assert_eq!(text(now - 9 * 86400 + 2, now - 9 * 86400, 50), "no uploads since it finished");
+        assert_eq!(text(0, 0, 0), "no uploads yet");
+    }
 
     #[test]
     fn domain() {

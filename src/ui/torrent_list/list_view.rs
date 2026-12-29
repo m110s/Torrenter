@@ -259,6 +259,7 @@ fn row_factory() -> gtk::SignalListItemFactory {
 /// pa ponovo primeni filter i sortiranje (status / napredak su se možda promenili).
 pub fn update_torrents(torrents: &[TorrentInfo]) {
     let Some(view) = view() else { return };
+    super::types::update_waiting(torrents);
 
     // Skrol ostaje na istom mestu kad se redosled promeni (ListView inače prati "anchor" red —
     // npr. izabrani torrent koji pređe u drugu sekciju odvuče prikaz za sobom)

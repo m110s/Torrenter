@@ -24,20 +24,18 @@ pub fn show_torrent_context_menu(
     // Kreiraj menu model
     let menu = gtk::gio::Menu::new();
 
-    // === GRUPA 1: Play/Pause/Pending ===
+    // === GRUPA 1: Start / Stop / Download Later ===
     let group1 = gtk::gio::Menu::new();
 
     if torrent_status == 0 {
         // Stopped - show only Start
         group1.append(Some("Start"), Some("torrent.start"));
     } else {
-        // Active - show Stop and Send to Pending
         group1.append(Some("Stop"), Some("torrent.pause"));
-        group1.append(Some("Send to Pending"), Some("torrent.pending"));
+        if torrent_status == 4 {
+            group1.append(Some("Download Later"), Some("torrent.later"));
+        }
     }
-
-    // Disable "Send to Pending" for non-downloading torrents (only available for status 4)
-    let is_downloading = torrent_status == 4;
 
     menu.append_section(None, &group1);
 
@@ -125,240 +123,35 @@ pub fn show_torrent_context_menu(
     // Setup actions
     let action_group = gtk::gio::SimpleActionGroup::new();
 
-    // Check if torrent has pending label
-    let has_auto_resume_label = super::types::has_pending_label(&torrent_info.labels);
-
-    // Start action
+    // Start / Stop / Download Later: isto što i dugmad u redu (row.rs, torrenter_core::pending)
+    let has_pending = super::types::has_pending_label(&torrent_info.labels);
     let start_action = gtk::gio::SimpleAction::new("start", None);
     start_action.connect_activate(move |_, _| {
         if let Ok(mut menu_open) = CONTEXT_MENU_OPEN.lock() {
             *menu_open = false;
         }
-
-        let transmission_url = crate::config::transmission_url();
-
-        crate::TOKIO_RUNTIME.spawn(async move {
-            match get_transmission_client(&transmission_url) {
-                Ok(mut client) => {
-                    // If starting a torrent with pending label, handle it properly
-                    if has_auto_resume_label {
-                        // 1. Dobij sve torrente
-                        let all_torrents = match client.get_torrents_light().await {
-                            Ok(t) => t,
-                            Err(e) => {
-                                eprintln!("Failed to get torrents: {}", e);
-                                return;
-                            }
-                        };
-
-                        // 2. Prvo dobij queue_position torrenta koji se startuje (PRE nego što mu ukloniš label!)
-                        let started_torrent_queue_pos = all_torrents.iter()
-                            .find(|t| t.id == torrent_id)
-                            .and_then(|t| super::types::extract_pending_queue_position(&t.labels));
-
-                        // 3. Ukloni pending label sa ovog torrenta
-                        if let Err(e) = client.set_torrent_labels(torrent_id, vec![]).await {
-                            eprintln!("Failed to remove pending label from torrent {}: {}", torrent_id, e);
-                        }
-
-                        // 4. Ažuriraj ostale pending torrente
-                        for other_torrent in all_torrents.iter() {
-                            if other_torrent.id == torrent_id {
-                                continue;
-                            }
-
-                            if super::types::has_pending_label(&other_torrent.labels) {
-                                if let Some(old_target) = super::types::extract_pending_target(&other_torrent.labels) {
-                                    if let Some(old_queue_pos) = super::types::extract_pending_queue_position(&other_torrent.labels) {
-                                        // Povećaj target za +1 (više torrenta je aktivno) - UVEK
-                                        let new_target = old_target + 1;
-
-                                        // Smanji queue_position za -1 SAMO ako je ovaj torrent IZA torrenta koji se startuje
-                                        let new_queue_pos = if let Some(started_pos) = started_torrent_queue_pos {
-                                            if old_queue_pos > started_pos {
-                                                old_queue_pos - 1
-                                            } else {
-                                                old_queue_pos
-                                            }
-                                        } else {
-                                            old_queue_pos
-                                        };
-
-                                        let new_label = super::types::create_pending_label(new_target, new_queue_pos);
-
-                                        if let Err(e) = client.set_torrent_labels(other_torrent.id, vec![new_label]).await {
-                                            eprintln!("❌ Failed to update pending torrent {}: {}", other_torrent.id, e);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Start torrent
-                    if let Err(e) = client.set_torrent_action(torrent_id, "torrent-start").await {
-                        eprintln!("Failed to start torrent {}: {}", torrent_id, e);
-                    }
-                    if let Some(session_id) = &client.session_id {
-                        update_client_session_id(&transmission_url, session_id.clone());
-                    }
-                }
-                Err(e) => eprintln!("Failed to create client: {}", e),
-            }
-
-            // Trigger UI refresh
-            gtk::glib::idle_add_once(|| {
-                crate::ui::torrent_list::trigger_immediate_refresh();
-            });
-        });
+        super::row::run_start_stop(torrent_id, true, has_pending);
     });
     action_group.add_action(&start_action);
 
-    // Pause action
     let pause_action = gtk::gio::SimpleAction::new("pause", None);
     pause_action.connect_activate(move |_, _| {
         if let Ok(mut menu_open) = CONTEXT_MENU_OPEN.lock() {
             *menu_open = false;
         }
-
-        let transmission_url = crate::config::transmission_url();
-
-        gtk::glib::spawn_future_local(async move {
-            // RPC na TOKIO_RUNTIME (reqwest traži Tokio reactor), refresh na GTK threadu
-            crate::run_on_tokio(async move {
-                match get_transmission_client(&transmission_url) {
-                    Ok(mut client) => {
-                        if let Err(e) = client.set_torrent_action(torrent_id, "torrent-stop").await {
-                            eprintln!("Failed to stop torrent {}: {}", torrent_id, e);
-                        }
-                        if let Some(session_id) = &client.session_id {
-                            update_client_session_id(&transmission_url, session_id.clone());
-                        }
-                    }
-                    Err(e) => eprintln!("Failed to create client: {}", e),
-                }
-            })
-            .await;
-
-            crate::ui::torrent_list::trigger_immediate_refresh();
-        });
+        super::row::run_start_stop(torrent_id, false, has_pending);
     });
     action_group.add_action(&pause_action);
 
-    // Auto-resume action - send torrent to pending queue
-    let auto_resume_action = gtk::gio::SimpleAction::new("pending", None);
-    auto_resume_action.connect_activate(move |_, _| {
+    let later_action = gtk::gio::SimpleAction::new("later", None);
+    later_action.connect_activate(move |_, _| {
         if let Ok(mut menu_open) = CONTEXT_MENU_OPEN.lock() {
             *menu_open = false;
         }
-
-        let transmission_url = crate::config::transmission_url();
-
-        // Use TOKIO_RUNTIME instead of glib spawn
-        crate::TOKIO_RUNTIME.spawn(async move {
-            // PROVERA: Direktno dobij fresh state od Transmission daemon-a
-            let mut client = match get_transmission_client(&transmission_url) {
-                Ok(c) => c,
-                Err(e) => {
-                    eprintln!("Failed to create client: {}", e);
-                    return;
-                }
-            };
-
-            // Dobij trenutnu listu torrenta
-            let torrents = match client.get_torrents_light().await {
-                Ok(t) => t,
-                Err(e) => {
-                    eprintln!("Failed to get torrents: {}", e);
-                    return;
-                }
-            };
-
-            // Broji UKUPNO DOWNLOADING torrente (status 4, bez pending)
-            let total_active = torrents.iter()
-                .filter(|t| t.status == 4 && !super::types::has_pending_label(&t.labels))
-                .count() as i32;
-
-            eprintln!("🔍 Pending check: total_active={}", total_active);
-
-            // PROVERA: Mora biti bar 2 aktiva
-            if total_active < 2 {
-                eprintln!("⚠️ BLOCKED: need at least 2 active (current: {})", total_active);
-                return;
-            }
-
-            eprintln!("✅ ALLOWED: sending to pending (current active: {})", total_active);
-
-            // === NOVI QUEUE SISTEM ===
-            match get_transmission_client(&transmission_url) {
-                Ok(mut client) => {
-                    // 1. Dobij sve torrente da bi brojali pending i ažurirali targetove
-                    let all_torrents = match client.get_torrents_light().await {
-                        Ok(t) => t,
-                        Err(e) => {
-                            eprintln!("Failed to get torrents: {}", e);
-                            return;
-                        }
-                    };
-
-                    // 2. Brojimo postojeće pending torrente
-                    let existing_pending: Vec<&crate::transmission::TorrentInfo> = all_torrents.iter()
-                        .filter(|t| super::types::has_pending_label(&t.labels))
-                        .collect();
-
-                    let queue_position = existing_pending.len() as i32;
-
-                    // 3. SMANJI target SVIM postojećim pending torrentima za -1
-                    for pending_torrent in &existing_pending {
-                        if let Some(old_target) = super::types::extract_pending_target(&pending_torrent.labels) {
-                            if let Some(old_queue_pos) = super::types::extract_pending_queue_position(&pending_torrent.labels) {
-                                let new_target = old_target - 1;
-                                let new_label = super::types::create_pending_label(new_target, old_queue_pos);
-
-                                if let Err(e) = client.set_torrent_labels(pending_torrent.id, vec![new_label]).await {
-                                    eprintln!("Failed to update pending label for torrent {}: {}", pending_torrent.id, e);
-                                }
-                            }
-                        }
-                    }
-
-                    // 4. Stop ovaj torrent
-                    if let Err(e) = client.set_torrent_action(torrent_id, "torrent-stop").await {
-                        eprintln!("Failed to stop torrent {}: {}", torrent_id, e);
-                        return;
-                    }
-
-                    // 5. Novi target za ovaj pending torrent = total_active - 2
-                    // (-1 jer ovaj ide u pending, -1 jer treba da čeka dok ne ostane još manje)
-                    let new_target = total_active - 2;
-
-                    // 6. Kreiraj pending label za ovaj torrent: "pending:target:queue_position"
-                    let pending_label = super::types::create_pending_label(new_target, queue_position);
-
-                    if let Err(e) = client.set_torrent_labels(torrent_id, vec![pending_label.clone()]).await {
-                        eprintln!("Failed to set pending label on torrent {}: {}", torrent_id, e);
-                        return;
-                    }
-
-                    println!("✅ Torrent {} sent to pending queue (target={}, queue_position={})",
-                             torrent_id, new_target, queue_position);
-
-                    if let Some(session_id) = &client.session_id {
-                        update_client_session_id(&transmission_url, session_id.clone());
-                    }
-                }
-                Err(e) => eprintln!("Failed to create client: {}", e),
-            }
-
-            // Trigger immediate UI refresh - use glib::idle_add for GTK thread safety
-            gtk::glib::idle_add_once(|| {
-                crate::ui::torrent_list::trigger_immediate_refresh();
-            });
-        });
+        super::row::download_later(torrent_id);
     });
-    // Only enable "Send to Pending" for downloading torrents (status 4)
-    auto_resume_action.set_enabled(is_downloading);
-    action_group.add_action(&auto_resume_action);
+    later_action.set_enabled(super::types::can_download_later(torrent_info));
+    action_group.add_action(&later_action);
 
     // ISPRAVKA: Priority actions - koristi pravu Transmission RPC metodu
     let priority_high_action = gtk::gio::SimpleAction::new("priority-high", None);

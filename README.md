@@ -13,7 +13,7 @@ and shows your torrents grouped by what they are doing: downloading, waiting and
 
 ## Features
 
-- **Torrent list** grouped into *Downloading*, *Pending* and *Seeding* (sections can be collapsed),
+- **Torrent list** grouped into *Downloading*, *Waiting* and *Seeding* (sections can be collapsed),
   with search, filters and sorting; progress, speeds, peers and ETA at a glance; a small label marks
   errors, verifying, fetching metadata and stalled torrents.
 - **Choose files before downloading** — see what is in a new torrent, pick its files in a folder tree and choose the folder. Works for magnet links too: Torrenter gets the file list from peers first, usually in about a second.
@@ -30,7 +30,7 @@ and shows your torrents grouped by what they are doing: downloading, waiting and
 - **Speed limits** — global, per torrent (marked in the list with a gauge icon) and alternative
   limits (*turtle mode*), all set from the status bar.
 - **Seeding goal** — stop at a share ratio, for all torrents or for one.
-- **Pending queue** — torrents that start by themselves when a download slot is free.
+- **Download Later** — a torrent steps aside and starts by itself when another download finishes.
 - **Magnet links** from the clipboard, `.torrent` files and magnet links opened from other apps.
 - **Tray icon** (optional) — closing the window keeps the torrents running; needs a system tray
   (on GNOME, the AppIndicator extension).
