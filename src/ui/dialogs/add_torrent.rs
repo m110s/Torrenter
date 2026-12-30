@@ -106,7 +106,8 @@ fn build_add_dialog(
 
     let browse_button = gtk::Button::with_label("Browse files");
     browse_button.add_css_class("suggested-action");
-    browse_button.set_size_request(120, 36);
+    browse_button.set_size_request(180, 36);
+    browse_button.set_halign(gtk::Align::Center);
 
     // Status label for selected file
     let file_status_label = gtk::Label::new(Some("No file selected"));
@@ -229,6 +230,8 @@ fn build_add_dialog(
     });
 
     dialog.set_extra_child(Some(&content_box));
+    // Cancel / Add u ravni sa isprekidanim okvirom (CSS)
+    dialog.add_css_class("add-torrent-dialog");
     dialog.add_response("cancel", "Cancel");
     dialog.add_response("add", "Add");
     dialog.set_response_appearance("add", libadwaita::ResponseAppearance::Suggested);

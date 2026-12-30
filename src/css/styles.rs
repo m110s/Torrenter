@@ -389,6 +389,12 @@ menubutton.header-indicator-active > button {
     transform: scale(1.02);
 }
 
+/* Cancel / Add iste širine kao isprekidani okvir (margina content_box-a u add_torrent.rs) */
+.add-torrent-dialog .response-area {
+    margin-left: 32px;
+    margin-right: 32px;
+}
+
 .drop-icon {
     font-size: 32px;
     opacity: 0.7;
