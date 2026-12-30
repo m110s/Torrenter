@@ -19,6 +19,15 @@ pub fn format_size(bytes: i64) -> String {
     }
 }
 
+/// For narrow places: a decimal only below 10 ("1.2 GB", "34 GB")
+pub fn format_size_short(bytes: i64) -> String {
+    let text = format_size(bytes);
+    match text.split_once(' ').map(|(value, unit)| (value.parse::<f64>(), unit)) {
+        Some((Ok(value), unit)) if value >= 9.95 => format!("{value:.0} {unit}"),
+        _ => text,
+    }
+}
+
 pub fn format_speed(bytes_per_second: i64) -> String {
     if bytes_per_second == 0 {
         return "0".to_string();

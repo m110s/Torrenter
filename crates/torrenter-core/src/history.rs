@@ -37,6 +37,17 @@ pub struct Day {
 }
 
 impl Day {
+    /// Both directions together
+    pub fn total(&self) -> i64 {
+        self.downloaded + self.uploaded
+    }
+
+    /// Height of the day's bar, 0–1 of the busiest day in the week
+    pub fn share(&self, week: &[Day; 7]) -> f64 {
+        let most = week.iter().map(Day::total).max().unwrap_or(0).max(1);
+        self.total() as f64 / most as f64
+    }
+
     /// "Today", "Yesterday", "Mon"
     pub fn name(&self, today: i64) -> &'static str {
         match today - self.number {
@@ -154,6 +165,15 @@ mod tests {
         h.record("b", 10, 0, 50);
         h.record("b", 30, 0, 50);
         assert_eq!(h.week(50)[6].downloaded, 20);
+    }
+
+    #[test]
+    fn bars_add_up_both_directions() {
+        let mut week = [Day::default(); 7];
+        assert_eq!(week[6].share(&week), 0.);
+        week[2] = Day { number: 2, downloaded: 10, uploaded: 90 };
+        week[6] = Day { number: 6, downloaded: 40, uploaded: 10 };
+        assert_eq!((week[2].share(&week), week[6].share(&week)), (1., 0.5));
     }
 
     #[test]

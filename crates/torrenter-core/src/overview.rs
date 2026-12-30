@@ -3,7 +3,7 @@
 use crate::history::Day;
 use crate::transmission::TorrentInfo;
 use crate::wanted::format_eta;
-use crate::{clock, format_size, format_speed};
+use crate::{clock, format_size, format_size_short, format_speed};
 
 /// A tile's big value, the small line under it and the tooltip
 #[derive(Clone, Debug, PartialEq)]
@@ -49,17 +49,23 @@ fn at(seconds: i64) -> String {
     if seconds < 24 * 3600 { format!("at {end}") } else { format!("on {end}") }
 }
 
-/// Downloaded today; the tooltip lists the whole week
-pub fn today(week: &[Day; 7]) -> Tile {
+/// Downloaded and uploaded today, side by side; the tooltip lists the whole week
+pub struct Today {
+    pub downloaded: String,
+    pub uploaded: String,
+    pub tooltip: String,
+}
+
+pub fn today(week: &[Day; 7]) -> Today {
     let today = week[6];
     let lines: Vec<String> = week
         .iter()
         .rev()
         .map(|d| format!("{}: ↓ {}  ↑ {}", d.name(today.number), format_size(d.downloaded), format_size(d.uploaded)))
         .collect();
-    Tile {
-        value: format_size(today.downloaded),
-        detail: format!("↑ {}", format_size(today.uploaded)),
+    Today {
+        downloaded: format!("↓ {}", format_size_short(today.downloaded)),
+        uploaded: format!("↑ {}", format_size_short(today.uploaded)),
         tooltip: lines.join("\n"),
     }
 }
@@ -82,6 +88,15 @@ mod tests {
         let tile = all_done(&list);
         assert_eq!(tile.value, "20m");
         assert_eq!(tile.detail, "1.1 MB left");
+    }
+
+    #[test]
+    fn today_is_short_and_the_tooltip_exact() {
+        let mut week = [Day::default(); 7];
+        week[6] = Day { number: 9, downloaded: 35 << 30, uploaded: 1_288_490_189 };
+        let tile = today(&week);
+        assert_eq!((tile.downloaded.as_str(), tile.uploaded.as_str()), ("↓ 35 GB", "↑ 1.2 GB"));
+        assert!(tile.tooltip.starts_with("Today: ↓ 35.0 GB  ↑ 1.2 GB\n"));
     }
 
     #[test]

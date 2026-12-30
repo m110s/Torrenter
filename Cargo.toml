@@ -23,6 +23,7 @@ base64 = "0.22"
 # Tray ikonica (StatusNotifierItem — AppIndicator ekstenzija na GNOME-u, KDE, …)
 ksni = "0.3"
 libc = "0.2"
+pangocairo = "0.22"
 
 [build-dependencies]
 glib-build-tools = "0.21"

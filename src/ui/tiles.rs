@@ -1,5 +1,5 @@
 //! Pločice iznad liste, za sve torrente zajedno: Download i Upload sa grafikonom, kad je sve
-//! gotovo i koliko je preuzeto danas. Dok su prikazane, bočna traka nema Session Speed, a
+//! gotovo i koliko je danas preuzeto i poslato. Dok su prikazane, bočna traka nema Session Speed, a
 //! statusna traka brzine — inače bi isti brojevi pisali na tri mesta.
 
 use std::cell::{Cell, RefCell};
@@ -12,6 +12,8 @@ use super::sidebar::SpeedChart;
 use crate::transmission::TorrentInfo;
 
 const CHART_HEIGHT: i32 = 20;
+/// Najmanji razmak između dva broja u Today
+const NUMBERS_GAP: f64 = 8.0;
 
 struct Tiles {
     root: gtk::Box,
@@ -21,7 +23,9 @@ struct Tiles {
     done_value: gtk::Label,
     done_detail: gtk::Label,
     today: gtk::Box,
+    /// Providan tekst: drži visinu reda i čita ga čitač ekrana
     today_value: gtk::Label,
+    today_numbers: gtk::DrawingArea,
     today_chart: gtk::DrawingArea,
 }
 
@@ -100,6 +104,7 @@ pub fn create_tiles(speed_chart: &SpeedChart, shown: bool) -> gtk::Box {
         WEEK.with(|week| draw_week(area, cr, width as f64, height as f64, &week.borrow()));
     });
     let (today, today_value) = tile("Today", "x-office-calendar-symbolic", &today_chart);
+    let numbers = today_numbers(&today, &today_value);
 
     for tile in [&download_tile, &upload_tile, &done, &today] {
         root.append(tile);
@@ -114,6 +119,7 @@ pub fn create_tiles(speed_chart: &SpeedChart, shown: bool) -> gtk::Box {
             done_detail,
             today,
             today_value,
+            today_numbers: numbers,
             today_chart,
         })
     });
@@ -147,24 +153,55 @@ pub fn update_tiles(torrents: &[TorrentInfo], down: i64, up: i64) {
         tiles.done.set_tooltip_text(Some(&tooltip));
 
         let today = today(&week);
-        tiles.today_value.set_label(&today.value);
+        tiles.today_value.set_label(&format!("{}  {}", today.downloaded, today.uploaded));
         tiles.today.set_tooltip_text(Some(&today.tooltip));
         if WEEK.with(|w| w.replace(week)) != week {
             tiles.today_chart.queue_draw();
+            tiles.today_numbers.queue_draw();
         }
     });
 }
 
-/// Preuzeto po danima; današnji stubić je pune boje
+/// Dva broja u istom redu, preuzeto levo i poslato desno. Crtaju se: u uskoj pločici slova se
+/// smanje taman koliko treba, umesto da se broj skrati.
+fn today_numbers(tile: &gtk::Box, value: &gtk::Label) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    area.add_css_class("tile-value-pair");
+    area.add_css_class("numeric");
+    area.set_draw_func(|area, cr, width, height| {
+        let numbers = WEEK.with(|week| today(&week.borrow()));
+        let layouts = [&numbers.downloaded, &numbers.uploaded].map(|text| area.create_pango_layout(Some(text)));
+        let needed: i32 = layouts.iter().map(|l| l.pixel_size().0).sum();
+        let scale = ((width as f64 - NUMBERS_GAP) / needed.max(1) as f64).min(1.0);
+        let color = area.color();
+        cr.set_source_rgba(color.red() as f64, color.green() as f64, color.blue() as f64, color.alpha() as f64);
+        for (i, layout) in layouts.iter().enumerate() {
+            let attributes = gtk::pango::AttrList::new();
+            attributes.insert(gtk::pango::AttrFloat::new_scale(scale));
+            layout.set_attributes(Some(&attributes));
+            let (w, h) = layout.pixel_size();
+            cr.move_to(if i == 0 { 0.0 } else { (width - w) as f64 }, ((height - h) as f64 / 2.0).round());
+            pangocairo::functions::show_layout(cr, layout);
+        }
+    });
+    let overlay = gtk::Overlay::new();
+    tile.insert_child_after(&overlay, Some(value));
+    tile.remove(value);
+    value.set_opacity(0.0);
+    overlay.set_child(Some(value));
+    overlay.add_overlay(&area);
+    area
+}
+
+/// Preuzeto i poslato zajedno, po danima; današnji stubić je pune boje
 fn draw_week(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, width: f64, height: f64, week: &[Day; 7]) {
     let color = area.color();
     let (r, g, b) = (color.red() as f64, color.green() as f64, color.blue() as f64);
-    let most = week.iter().map(|d| d.downloaded).max().unwrap_or(0).max(1) as f64;
     let gap = 4.0;
     let bar = ((width - 6.0 * gap) / 7.0).max(2.0);
     for (i, day) in week.iter().enumerate() {
-        // Dan bez preuzimanja je tanka linija
-        let h = ((height * day.downloaded as f64 / most).round()).max(if day.downloaded > 0 { 3.0 } else { 1.0 });
+        // Dan bez saobraćaja je tanka linija
+        let h = (height * day.share(week)).round().max(if day.total() > 0 { 3.0 } else { 1.0 });
         cr.set_source_rgba(r, g, b, if i == 6 { 0.9 } else { 0.35 });
         cr.rectangle(i as f64 * (bar + gap), height - h, bar, h);
         let _ = cr.fill();

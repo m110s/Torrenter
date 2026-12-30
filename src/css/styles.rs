@@ -575,6 +575,10 @@ button.port-status {
     padding: 12px;
 }
 
+.totals-card {
+    padding: 14px 12px;
+}
+
 /* Info › ime torrenta: opis problema umesto foldera */
 row.problem-error .subtitle {
     color: @error_color;
@@ -619,6 +623,12 @@ row.problem-warning .subtitle {
 
 .tile-value {
     font-size: 1.25em;
+    font-weight: 700;
+}
+
+/* Today: dva broja u jednoj pločici */
+.tile-value-pair {
+    font-size: 1.05em;
     font-weight: 700;
 }
 

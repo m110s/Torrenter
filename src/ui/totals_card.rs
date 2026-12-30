@@ -26,7 +26,7 @@ impl Column {
         header.append(&title);
         header.append(&ratio);
 
-        let root = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
         root.set_tooltip_text(Some(tooltip));
         root.append(&header);
         let line = |icon_name: &str, tooltip: &str| {
@@ -69,7 +69,7 @@ impl TotalsCard {
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 20);
         root.set_homogeneous(true);
         root.add_css_class("card");
-        root.add_css_class("fact-card");
+        root.add_css_class("totals-card");
         root.append(&session.root);
         root.append(&total.root);
         let card = Self { root, session, total };

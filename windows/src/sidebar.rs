@@ -3,7 +3,7 @@
 //! Classic; u izgledu Tabs gore su Properties u tabovima (`properties/panel.rs`), dole sesija.
 
 use crate::AppView;
-use crate::density::{Density, LINE_HEIGHT, TITLE, TOTALS_CAPTION, TOTALS_VALUE};
+use crate::density::{Density, LINE_HEIGHT, TITLE, TOTALS_CAPTION, TOTALS_GAP, TOTALS_PADDING, TOTALS_VALUE};
 use crate::fluent::{Fluent, glyph, glyph_sized, icon, s};
 use crate::layout::SidebarLayout;
 use crate::properties::panel::{TABS, chart_card};
@@ -164,7 +164,7 @@ impl AppView {
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(s(4.))
+                .gap(s(TOTALS_GAP))
                 .child(
                     div()
                         .h(s(TOTALS_CAPTION))
@@ -179,7 +179,8 @@ impl AppView {
                 .child(value(icon::CHEVRON_UP, up))
         };
         card(f)
-            .p(s(12.))
+            .px(s(12.))
+            .py(s(TOTALS_PADDING))
             .line_height(relative(LINE_HEIGHT))
             .flex()
             .gap(s(20.))
