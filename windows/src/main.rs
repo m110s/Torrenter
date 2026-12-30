@@ -21,10 +21,11 @@ mod layout;
 mod list;
 mod piece_map;
 mod port;
-mod preferences;
 mod properties;
 mod remove;
 mod rpc;
+mod settings;
+mod settings_ui;
 mod shell;
 mod shortcuts;
 mod single_instance;
@@ -57,7 +58,7 @@ use widgets::{Tip as _, menu_item};
 
 actions!(
     torrenter,
-    [AddFile, AddMagnet, VerifyAll, Reconnect, Preferences, TogglePieceMap, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData, StartStopSelected, DownloadSelectedLater, OpenSelectedMenu, OpenProperties, HideSidebar, NextPanelTab, PrevPanelTab]
+    [AddFile, AddMagnet, VerifyAll, Reconnect, Settings, CloseSettings, TogglePieceMap, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData, StartStopSelected, DownloadSelectedLater, OpenSelectedMenu, OpenProperties, HideSidebar, NextPanelTab, PrevPanelTab]
 );
 
 /// Adwaita HeaderBar
@@ -134,6 +135,8 @@ pub struct AppView {
     /// Izgled Tabs: Properties izabranog torrenta (`None` = nijedan nije izabran)
     pub panel: Option<Entity<properties::PropertiesView>>,
     pub panel_tab: usize,
+    /// Settings preko cele površine prozora (settings.rs)
+    pub settings: Option<Entity<settings::SettingsView>>,
     /// Port dostupan spolja (tab Peers, Preferences › Network)
     pub port: port::Port,
     /// Limiti za sve torrente iz podešavanja (KB/s, `None` = bez limita)
@@ -230,6 +233,7 @@ impl AppView {
             fitting: None,
             panel: None,
             panel_tab: 0,
+            settings: None,
             port: Default::default(),
             global_limits: torrenter_core::details::global_limits(&cfg),
             speed_menu: None,
@@ -863,13 +867,6 @@ impl AppView {
         );
     }
 
-    fn open_preferences(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if window.has_active_dialog(cx) {
-            return;
-        }
-        preferences::open(cx.entity().downgrade(), window, cx);
-    }
-
     pub fn ask_remove(&mut self, id: i32, with_data: bool, window: &mut Window, cx: &mut Context<Self>) {
         if window.has_active_dialog(cx) {
             return;
@@ -1014,6 +1011,9 @@ impl AppView {
     }
 
     fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(settings) = self.settings.clone() {
+            return settings.update(cx, |s, cx| s.focus_search(window, cx));
+        }
         self.search_open = !self.search_open;
         if self.search_open {
             let search = self.search.clone();
@@ -1039,7 +1039,7 @@ impl AppView {
                     .item(menu_item("Verify All…").action(Box::new(VerifyAll)))
                     .item(menu_item("Reconnect").action(Box::new(Reconnect)))
                     .separator()
-                    .item(menu_item("Preferences").action(Box::new(Preferences)))
+                    .item(menu_item("Settings").action(Box::new(Settings)))
                     .item(menu_item("Keyboard Shortcuts").action(Box::new(ShowShortcuts)))
                     .item(menu_item("About Torrenter").action(Box::new(About)))
                     .separator()
@@ -1054,8 +1054,23 @@ impl Render for AppView {
         let sidebar_w = self.sidebar_width(window);
         self.sync_reveals();
         self.sync_split_view(window);
-        let collapsed = self.split_view.is_collapsed();
-        let sidebar_overlay = self.render_sidebar_overlay(&f, sidebar_w, window, cx);
+        let sidebar_overlay = if self.settings.is_some() { None } else { self.render_sidebar_overlay(&f, sidebar_w, window, cx) };
+        let settings = self.settings.clone();
+        let window_content = match settings {
+            Some(settings) => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .key_context(settings::CONTEXT)
+                .on_action(cx.listener(|this, _: &CloseSettings, window, cx| this.leave_settings(window, cx)))
+                .on_mouse_down(
+                    MouseButton::Navigate(NavigationDirection::Back),
+                    cx.listener(|this, _, window, cx| this.close_settings(window, cx)),
+                )
+                .child(self.render_settings_title_bar(cx))
+                .child(div().flex_1().min_h_0().child(settings)),
+            None => self.render_main(&f, sidebar_w, window, cx),
+        };
         div()
             .size_full()
             .flex()
@@ -1065,10 +1080,10 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &AddMagnet, window, cx| this.open_add(false, window, cx)))
             .on_action(cx.listener(|this, _: &VerifyAll, window, cx| this.ask_verify_all(window, cx)))
             .on_action(cx.listener(|this, _: &Reconnect, window, cx| this.reconnect(window, cx)))
-            .on_action(cx.listener(|this, _: &Preferences, window, cx| this.open_preferences(window, cx)))
+            .on_action(cx.listener(|this, _: &Settings, window, cx| this.open_settings(None, window, cx)))
             .on_action(cx.listener(|this, _: &TogglePieceMap, window, cx| this.toggle_piece_map(window, cx)))
-            .on_action(cx.listener(|_, _: &ShowShortcuts, window, cx| shortcuts::open(window, cx)))
-            .on_action(cx.listener(|_, _: &About, window, cx| about::open(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.open_settings(Some(settings::Page::Shortcuts), window, cx)))
+            .on_action(cx.listener(|this, _: &About, window, cx| this.open_settings(Some(settings::Page::About), window, cx)))
             .on_action(cx.listener(|_, _: &Quit, window, cx| quit(window, cx)))
             // Esc zatvara traku preko liste; inače ga niko ovde ne hvata
             .when(self.split_view.is_shown(), |d| {
@@ -1082,14 +1097,28 @@ impl Render for AppView {
             .bg(f.layer)
             .font_family(fluent::ui_font())
             .text_color(f.text1)
-            .when_some(self.render_ctx_menu(&f, cx), |d, menu| d.child(menu))
-            .child(self.render_title_bar(&f, sidebar_w, window, cx))
+            .child(window_content)
+            .children(sidebar_overlay)
+            .child(self.render_piece_map(&f, cx))
+    }
+}
+
+impl AppView {
+    /// Title bar, bočna traka i lista
+    fn render_main(&self, f: &Fluent, sidebar_w: Pixels, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let collapsed = self.split_view.is_collapsed();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .when_some(self.render_ctx_menu(f, cx), |d, menu| d.child(menu))
+            .child(self.render_title_bar(f, sidebar_w, window, cx))
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .when(!collapsed, |d| d.child(self.render_sidebar(&f, sidebar_w, window, cx)))
+                    .when(!collapsed, |d| d.child(self.render_sidebar(f, sidebar_w, window, cx)))
                     .child(
                         div()
                             .flex_1()
@@ -1148,17 +1177,29 @@ impl Render for AppView {
                                 }
                             }))
                             .child(self.search_reveal.render("search-reveal", || {
-                                self.render_search_bar(&f, window, cx).into_any_element()
+                                self.render_search_bar(f, window, cx).into_any_element()
                             }))
-                            .child(self.conn_reveal.render("conn-reveal", || self.render_banner(&f, cx)))
+                            .child(self.conn_reveal.render("conn-reveal", || self.render_banner(f, cx)))
                             .child(self.clip_reveal.render("clip-reveal", || self.render_clipboard_banner(cx)))
-                            .children(self.render_tiles(&f, cx))
-                            .child(div().flex_1().min_h_0().child(self.render_list(&f, window, cx)))
-                            .child(self.render_status_bar(&f, cx)),
+                            .children(self.render_tiles(f, cx))
+                            .child(div().flex_1().min_h_0().child(self.render_list(f, window, cx)))
+                            .child(self.render_status_bar(f, cx)),
                     ),
             )
-            .children(sidebar_overlay)
-            .child(self.render_piece_map(&f, cx))
+    }
+
+    /// ← i „Settings“; ostalo iz title bar-a se odnosi na listu
+    fn render_settings_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        TitleBar::new().pl_0().bg(transparent_black()).border_b_0().h(s(HEADER_HEIGHT)).child(
+            div()
+                .h_full()
+                .flex()
+                .items_center()
+                .gap(s(6.))
+                .pl(s(8.))
+                .child(title_bar_button("close-settings", glyph(icon::BACK), "Back (Esc)", cx.listener(|this, _, window, cx| this.close_settings(window, cx))))
+                .child(div().text_base().font_weight(FontWeight::BOLD).child("Settings")),
+        )
     }
 }
 
@@ -1292,7 +1333,7 @@ fn main() {
         cx.bind_keys([
             KeyBinding::new("ctrl-o", AddFile, None),
             KeyBinding::new("ctrl-u", AddMagnet, None),
-            KeyBinding::new("ctrl-,", Preferences, None),
+            KeyBinding::new("ctrl-,", Settings, None),
             KeyBinding::new("ctrl-m", TogglePieceMap, None),
             KeyBinding::new("ctrl-?", ShowShortcuts, None),
             KeyBinding::new("ctrl-q", Quit, None),
@@ -1302,6 +1343,8 @@ fn main() {
             KeyBinding::new("ctrl-pageup", PrevPanelTab, None),
             // Vezano za samo polje, da pobedi njegov Escape
             KeyBinding::new("escape", ToggleSearch, Some(&format!("{SEARCH_CONTEXT} > Input"))),
+            KeyBinding::new("escape", CloseSettings, Some(settings::CONTEXT)),
+            KeyBinding::new("escape", CloseSettings, Some(&format!("{} > Input", settings::CONTEXT))),
             KeyBinding::new("escape", HideSidebar, Some(SIDEBAR_CONTEXT)),
             KeyBinding::new("up", SelectPrev, Some(LIST_CONTEXT)),
             KeyBinding::new("down", SelectNext, Some(LIST_CONTEXT)),

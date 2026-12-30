@@ -1290,7 +1290,7 @@ impl PropertiesView {
             group(
                 f,
                 "Global Speed Limits",
-                Some("Current limits from Preferences apply to all torrents"),
+                Some("Current limits from Settings apply to all torrents"),
                 None,
                 vec![
                     row()

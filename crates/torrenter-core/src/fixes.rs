@@ -19,7 +19,11 @@ const ONE_BY_ONE: usize = 3;
 /// Folders whose free space differs less than this are on the same disk
 const SAME_DISK: i64 = 100 << 20;
 
-const HIDE_TIP: &str = "Do not report this again\nPreferences › General can show it again";
+const HIDE_TIP: &str = if cfg!(windows) {
+    "Do not report this again\nSettings › General can show it again"
+} else {
+    "Do not report this again\nPreferences › General can show it again"
+};
 const PORT_KEY: &str = "port";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

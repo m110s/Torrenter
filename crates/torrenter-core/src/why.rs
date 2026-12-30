@@ -359,7 +359,7 @@ impl SeedGoal {
 
     pub fn tooltip(self) -> String {
         match self {
-            SeedGoal::Default => "As set in Preferences › Downloading".to_string(),
+            SeedGoal::Default => if cfg!(windows) { "As set in Settings › Downloads" } else { "As set in Preferences › Downloading" }.to_string(),
             SeedGoal::Ratio(ratio) => format!("Stop when {ratio}× of the torrent's size is uploaded"),
             SeedGoal::Forever => "Seed until you stop it".to_string(),
         }

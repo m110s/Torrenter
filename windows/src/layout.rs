@@ -72,7 +72,15 @@ impl AppView {
 
     /// Prebaci na drugi izgled; važi odmah i pamti se
     fn switch_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.layout = self.layout.other();
+        self.set_layout(self.layout.other(), window, cx);
+    }
+
+    /// Dugme u title bar-u, ili Settings › Appearance
+    pub fn set_layout(&mut self, layout: SidebarLayout, window: &mut Window, cx: &mut Context<Self>) {
+        if self.layout == layout {
+            return;
+        }
+        self.layout = layout;
         if let Ok(mut cfg) = AppConfig::load() {
             cfg.sidebar_layout = self.layout.key().to_string();
             if let Err(e) = cfg.save() {
@@ -140,6 +148,9 @@ impl AppView {
 
     /// Ctrl+PageDown / Ctrl+PageUp dok fokus nije u dijalogu
     pub fn step_panel_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(settings) = self.settings.clone() {
+            return settings.update(cx, |s, cx| s.step_page(forward, window, cx));
+        }
         if self.layout != SidebarLayout::Tabs {
             return;
         }

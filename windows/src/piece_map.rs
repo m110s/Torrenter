@@ -43,6 +43,9 @@ impl Pieces {
 
 impl AppView {
     pub fn toggle_piece_map(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.is_some() {
+            return;
+        }
         if self.pieces_tx.is_some() {
             self.close_piece_map(cx);
         } else {
