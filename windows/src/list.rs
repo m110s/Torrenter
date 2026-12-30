@@ -343,6 +343,20 @@ impl AppView {
             .bg(f.layer_solid)
             .shadow(vec![BoxShadow::new(px(0.), px(1.), hsla(0., 0., 0., if f.dark { 0.4 } else { 0.18 })).blur_radius(px(4.))])
             .when(limited, |d| d.child(self.limit_button("limit-action", t, tips, cx)))
+            // Film koji se preuzima redom i može već da se gleda
+            .when_some(torrenter_core::play::in_list(t).map(|p| p.tooltip()), |d, tip| {
+                let torrent = t.clone();
+                d.child(
+                    Button::new(("watch", id as u64))
+                        .ghost()
+                        .tooltip(tip)
+                        .child(img(icons::image(Svg::Watch, f.accent)).size(s(16.)))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.list_focus.focus(window, cx);
+                            crate::play::play_torrent(&torrent, window, cx);
+                        })),
+                )
+            })
             .child(
                 Button::new(("play", id as u64))
                     .ghost()
@@ -468,6 +482,7 @@ impl AppView {
         let qview = view.clone();
         let running = t.status != 0;
         let priority = t.bandwidth_priority;
+        let playable = torrenter_core::play::in_list(&t).is_some();
         let act = move |f: fn(&mut AppView, &TorrentInfo, &mut Window, &mut Context<AppView>)| {
             let view = view.clone();
             let t = t.clone();
@@ -507,6 +522,9 @@ impl AppView {
                     .item(menu_row(Some(icon::LINK), "Copy Magnet Link", None).on_click(act(|this, t, w, cx| this.copy_magnet(t.id, w, cx))))
                     .item(menu_row(Some(icon::DELETE), "Remove…", Some("Del")).on_click(act(|this, t, w, cx| this.ask_remove(t.id, false, w, cx))))
                     .separator()
+            })
+            .when(playable, |m| {
+                m.item(crate::widgets::menu_svg_row(Svg::Watch, "Play").on_click(act(|_, t, w, cx| crate::play::play_torrent(t, w, cx))))
             })
             .when(can_wait, |m| {
                 m.item(menu_row(Some(icon::CLOCK), "Download Later", Some("Shift+Space")).on_click(act(|this, t, w, cx| this.download_later(t.id, w, cx))))

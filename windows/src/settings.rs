@@ -26,6 +26,7 @@ use torrenter_core::config::{self, AppConfig};
 use torrenter_core::format_size;
 use torrenter_core::health::Dot;
 use torrenter_core::layout::SidebarLayout;
+use torrenter_core::play;
 use torrenter_core::transmission::SessionSettings;
 use torrenter_core::why::SeedGoal;
 
@@ -660,6 +661,10 @@ impl SettingsView {
             Daemon::Loaded(s) => (s.download_queue_enabled, SeedGoal::from_session(s.seed_ratio_limited, s.seed_ratio_limit)),
             _ => (false, SeedGoal::Forever),
         };
+        let in_order = match &self.daemon {
+            Daemon::Loaded(s) => s.sequential_download,
+            _ => None,
+        };
         vec![
             Section::new(
                 "New torrents",
@@ -673,6 +678,14 @@ impl SettingsView {
                         .keywords("add magnet select")
                         .control(self.switch("choose-files", self.cfg.choose_files_on_add, true, f, cx, |this, on, _, _| {
                             this.save(|c| c.choose_files_on_add = on);
+                        })),
+                    Card::new(glyph(icon::SORT), play::ORDER_TITLE)
+                        .about(play::ORDER_ALL_ABOUT)
+                        .keywords("sequential stream watch listen play video film music")
+                        .enabled(in_order.is_some())
+                        .control(self.switch("in-order", in_order.unwrap_or(false), in_order.is_some(), f, cx, |this, on, window, cx| {
+                            this.with_daemon(|s| s.sequential_download = Some(on));
+                            this.session_set(play::ORDER_TITLE, serde_json::json!({ "sequential_download": on }), window, cx);
                         })),
                 ],
             ),

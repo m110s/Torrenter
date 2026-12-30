@@ -67,6 +67,19 @@ pub fn menu_item(label: impl Into<SharedString>) -> PopupMenuItem {
 /// desno sivim slovima. `icon` = `None` ostavlja prazno mesto da se natpisi poravnaju.
 /// Prečica je samo natpis — tasteri rade preko akcija prozora.
 pub fn menu_row(icon: Option<char>, label: impl Into<SharedString>, shortcut: Option<&'static str>) -> PopupMenuItem {
+    menu_row_with(move |f| icon.map(|i| crate::fluent::glyph(i).text_color(f.text1).into_any_element()), label, shortcut)
+}
+
+/// Isto, sa našom ikonicom
+pub fn menu_svg_row(icon: crate::icons::Svg, label: impl Into<SharedString>) -> PopupMenuItem {
+    menu_row_with(move |f| Some(img(crate::icons::image(icon, f.text1)).size(s(16.)).into_any_element()), label, None)
+}
+
+fn menu_row_with(
+    icon: impl Fn(&Fluent) -> Option<AnyElement> + 'static,
+    label: impl Into<SharedString>,
+    shortcut: Option<&'static str>,
+) -> PopupMenuItem {
     let label: SharedString = label.into();
     let text = label.clone();
     PopupMenuItem::element(move |_, cx| {
@@ -79,7 +92,7 @@ pub fn menu_row(icon: Option<char>, label: impl Into<SharedString>, shortcut: Op
             .py(s(4.))
             .text_size(s(14.))
             .whitespace_nowrap()
-            .child(div().w(s(16.)).flex().justify_center().children(icon.map(|i| crate::fluent::glyph(i).text_color(f.text1))))
+            .child(div().w(s(16.)).flex().justify_center().children(icon(f)))
             .child(div().flex_1().child(text.clone()))
             .children(shortcut.map(|k| div().pl(s(24.)).text_size(s(12.)).text_color(f.text3).child(k)))
     })

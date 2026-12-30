@@ -12,6 +12,7 @@
 pub mod panel;
 
 use crate::density::Density;
+use crate::content_card::content_card;
 use crate::fluent::{Fluent, fluent, glyph, icon, s};
 use crate::icons::{self, Svg};
 use crate::rpc;
@@ -30,10 +31,12 @@ use gpui_kit::*;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use torrenter_core::config::AppConfig;
 use torrenter_core::details::{self, PeerAnalysis};
+use torrenter_core::content::Content;
 use torrenter_core::health;
+use torrenter_core::play;
 use torrenter_core::port::PortStatus;
 use torrenter_core::file_tree::{Check, FileTree, file_name};
 use torrenter_core::transmission::{SessionSettings, TorrentInfo};
@@ -45,6 +48,8 @@ actions!(properties, [NextTab, PrevTab]);
 
 pub const CONTEXT: &str = "Properties";
 const REFRESH_INTERVAL: Duration = Duration::from_secs(3);
+/// Toliko se posle klika na prekidač veruje njemu, a ne odgovoru daemona
+const SWITCH_WAIT: Duration = Duration::from_secs(6);
 /// Linux .limit-indicator
 use crate::list::LIMIT_COLOR;
 
@@ -94,6 +99,8 @@ pub struct PropertiesView {
     tree: Option<FileTree>,
     folder: Vec<String>,
     free_space: Option<i64>,
+    /// „Download in order“ koji daemon još nije potvrdio
+    order_chosen: Option<(bool, Instant)>,
     // Trackers
     /// Obrisani trackeri: ostaju sakriveni i u odgovoru koji je krenuo pre brisanja
     trackers_removed: HashSet<i32>,
@@ -207,6 +214,7 @@ impl PropertiesView {
             gone: false,
             folder: Vec::new(),
             free_space: None,
+            order_chosen: None,
             trackers_removed: HashSet::new(),
             trackers_undo: Rc::default(),
             tracker_url,
@@ -277,7 +285,12 @@ impl PropertiesView {
     /// Novi detalji; vraća folder za `free-space` kad prostor još nije poznat
     fn apply(&mut self, result: Result<Option<TorrentInfo>, String>, cx: &mut Context<Self>) -> Option<String> {
         match result {
-            Ok(Some(t)) => {
+            Ok(Some(mut t)) => {
+                // Odgovor koji je krenuo pre klika na prekidač još ima staru vrednost
+                match self.order_chosen {
+                    Some((on, at)) if t.sequential_download != Some(on) && at.elapsed() < SWITCH_WAIT => t.sequential_download = Some(on),
+                    _ => self.order_chosen = None,
+                }
                 let files_changed = t.files.as_ref().map(|f| f.len()) != self.torrent.files.as_ref().map(|f| f.len());
                 self.torrent = t;
                 self.gone = false;
@@ -388,6 +401,15 @@ impl PropertiesView {
             window,
             cx,
         );
+    }
+
+    /// Drugi folder se vidi od početka
+    fn scroll_files_to_top(&self) {
+        let top = point(px(0.), px(0.));
+        self.page_scroll.set_offset(top);
+        if let Some(panel) = &self.panel {
+            panel.files_scroll.set_offset(top);
+        }
     }
 
     fn files_op(&mut self, op: fn(&mut FileTree) -> Vec<(Vec<usize>, bool)>, window: &mut Window, cx: &mut Context<Self>) {
@@ -647,6 +669,8 @@ impl PropertiesView {
         let progress = get_effective_progress(t);
         let size = if wanted { format!("{} ✴️", format_size(stats.wanted_total_size)) } else { format_size(t.total_size) };
         let downloaded = if wanted { format!("{} ✴️", format_size(stats.wanted_downloaded)) } else { format_size(t.downloaded_ever) };
+        // Šta znači zvezdica
+        let star = |cell: Cell| Cell { tooltip: star_tip(t), ..cell };
         let (d0, u0) = self.session_base;
         let ratio = t.upload_ratio.filter(|r| *r >= 0.0).unwrap_or(if stats.wanted_downloaded > 0 {
             t.uploaded_ever as f64 / stats.wanted_downloaded as f64
@@ -683,7 +707,7 @@ impl PropertiesView {
                     f,
                     vec![
                         [location_cell, cell(icon::INFO, "Status", details::status_text(t.status))],
-                        [cell(icon::HARD_DRIVE, "Total Size", size), cell(icon::DOWNLOAD, "Progress", format!("{:.1}% complete", progress * 100.0))],
+                        [star(cell(icon::HARD_DRIVE, "Total Size", size)), cell(icon::DOWNLOAD, "Progress", format!("{:.1}% complete", progress * 100.0))],
                     ],
                 )
                 .into_any_element()],
@@ -704,7 +728,7 @@ impl PropertiesView {
                         ],
                         [
                             cell(icon::CHEVRON_DOWN, "Session Downloaded", format_size((t.downloaded_ever - d0).max(0))),
-                            cell(icon::CHEVRON_DOWN, "Total Downloaded", downloaded),
+                            star(cell(icon::CHEVRON_DOWN, "Total Downloaded", downloaded)),
                         ],
                         [
                             cell(icon::CHEVRON_UP, "Session Uploaded", format_size((t.uploaded_ever - u0).max(0))),
@@ -922,7 +946,7 @@ impl PropertiesView {
             )
     }
 
-    fn files_page(&self, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn files_page(&self, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let location = group(f, "Download Location", None, None, vec![self.location_row(f, window).into_any_element()], true);
 
         let Some(tree) = &self.tree else {
@@ -941,46 +965,16 @@ impl PropertiesView {
                 .into_any_element(),
             ];
         };
-        let controls = group(
-            f,
-            "File Controls",
-            None,
-            None,
-            vec![self.file_controls(tree, cx).into_any_element()],
-            false,
-        );
-
-        let all: Vec<usize> = (0..tree.file_count()).collect();
-        let total = tree.stats(&all);
-        let summary = group(
-            f,
-            "File Summary",
-            None,
-            None,
-            vec![row()
-                .child(glyph(icon::FOLDER).text_color(f.accent))
-                .child(row_title(
-                    f,
-                    &format!(
-                        "Total Size: {}{} • {:.1}% complete",
-                        format_size(total.wanted_size),
-                        if total.wanted_count < total.file_count { " ✴️" } else { "" },
-                        total.progress() * 100.0
-                    ),
-                    Some(&format!(
-                        "Downloaded: {}{}",
-                        format_size(total.wanted_completed),
-                        if total.wanted_count < total.file_count { " of wanted files" } else { "" }
-                    )),
-                ))
-                .child(div().w(s(160.)).flex_none().child(bar(total.progress() as f32, f.accent, f)))
-                .into_any_element()],
-            true,
-        );
-
+        let mut page = vec![location.into_any_element()];
+        let play = self.play_rows(f, window, cx);
+        if !play.is_empty() {
+            page.push(group(f, "Play", None, None, play, true).into_any_element());
+        }
+        page.push(group(f, "Content", None, None, vec![content_card(&tree_content(tree), f).into_any_element()], false).into_any_element());
         let (title, description, suffix, rows) = self.file_rows(tree, f, window, cx);
         let list = group(f, &title, description.as_deref(), suffix, rows, true);
-        vec![location.into_any_element(), controls.into_any_element(), summary.into_any_element(), list.into_any_element()]
+        page.push(list.into_any_element());
+        page
     }
 
     fn location_row(&self, f: &Fluent, window: &Window) -> Stateful<Div> {
@@ -1011,48 +1005,106 @@ impl PropertiesView {
         .child(glyph(icon::FOLDER_OPEN).text_color(f.text2))
     }
 
-    fn file_controls(&self, tree: &FileTree, cx: &mut Context<Self>) -> Div {
-        let single = tree.file_count() == 1;
-        div()
-        .flex()
-        .gap(s(8.))
-        .child(
-            Button::new("select-all")
-                .label("Select All")
+    /// Šta može da se gleda ili sluša i prekidač „Download in order“; prazno kod torrenta bez
+    /// videa i muzike (Linux: `PlayCard`)
+    fn play_rows(&self, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let t = &self.torrent;
+        let Some(playable) = &t.play else { return Vec::new() };
+        let ready = playable.can_start();
+        let hover = f.subtle_hover;
+        let text = |title: String, about: String| {
+            div()
                 .flex_1()
-                .disabled(single)
-                .tooltip("Select all files for download")
-                .on_click(cx.listener(|this, _, window, cx| this.files_op(|t| vec![(t.select_all(), true)], window, cx))),
-        )
-        .child(
-            Button::new("select-none")
-                .label("Select None")
-                .flex_1()
-                .disabled(single)
-                .tooltip("Unselect all files (skip download)")
-                .on_click(cx.listener(|this, _, window, cx| this.files_op(|t| vec![(t.select_none(), false)], window, cx))),
-        )
-        .child(
-            Button::new("invert")
-                .label("Invert")
-                .flex_1()
-                .disabled(single)
-                .tooltip("Invert file selection")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.files_op(
-                        |t| match t.invert() {
-                            Some((want, skip)) => vec![(want, true), (skip, false)],
-                            None => Vec::new(),
-                        },
-                        window,
-                        cx,
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().truncate().child(title))
+                .child(div().text_xs().text_color(f.text2).truncate().child(about))
+        };
+        let mut rows = vec![
+            self.row(window)
+                .id("play-file")
+                .tip(if ready { format!("{}\n{}", playable.tooltip(), playable.name()) } else { playable.name().to_string() })
+                .when(ready, |d| {
+                    d.cursor_pointer().hover(move |s| s.bg(hover)).on_click(cx.listener(|this, _, window, cx| {
+                        crate::play::play_torrent(&this.torrent, window, cx);
+                    }))
+                })
+                .child(
+                    div()
+                        .size(s(28.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(if ready { f.accent } else { f.text1.opacity(0.1) })
+                        .child(glyph(icon::PLAY).text_color(if ready { f.on_accent } else { f.text3 })),
+                )
+                .child(text(playable.name().to_string(), playable.text(t)))
+                .into_any_element(),
+        ];
+        if play::can_order(t) {
+            rows.push(
+                self.row(window)
+                    .id("play-order")
+                    .tip(play::ORDER_TIP)
+                    // Ista širina kao dugme iznad, da tekst bude u istoj koloni
+                    .child(div().w(s(28.)).flex_none().flex().justify_center().child(glyph(icon::SORT).text_color(f.accent)))
+                    .child(text(play::ORDER_TITLE.to_string(), play::ORDER_ABOUT.to_string()))
+                    .child(
+                        Switch::new("order")
+                            .checked(t.sequential_download == Some(true))
+                            .on_click(cx.listener(|this, on: &bool, window, cx| this.set_order(*on, window, cx))),
                     )
-                })),
-        )
+                    .into_any_element(),
+            );
+        }
+        rows
+    }
+
+    fn set_order(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.order_chosen = Some((on, Instant::now()));
+        self.torrent.sequential_download = Some(on);
+        cx.notify();
+        let id = self.id;
+        self.rpc_action(
+            play::ORDER_TITLE,
+            rpc::call(move |mut c| async move {
+                let r = c.set_sequential(id, on).await;
+                (c, r)
+            }),
+            window,
+            cx,
+        );
+    }
+
+    /// ⋯ u zaglavlju spiska: izbor svih fajlova odjednom
+    fn select_menu(&self, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        type Op = fn(&mut FileTree) -> Vec<(Vec<usize>, bool)>;
+        const ITEMS: [(&str, Op); 3] = [
+            ("Select All", |t| vec![(t.select_all(), true)]),
+            ("Select None", |t| vec![(t.select_none(), false)]),
+            ("Invert Selection", |t| match t.invert() {
+                Some((want, skip)) => vec![(want, true), (skip, false)],
+                None => Vec::new(),
+            }),
+        ];
+        let this = cx.weak_entity();
+        let trigger = Button::new("select-menu-button").ghost().tooltip("Select files").child(glyph(icon::MORE));
+        crate::widgets::shadow_dropdown("select-menu", Anchor::TopRight, trigger, f, window, cx, move |menu, _, _| {
+            ITEMS.into_iter().fold(menu, |menu, (label, op)| {
+                let this = this.clone();
+                menu.item(crate::widgets::menu_item(label).on_click(move |_, window, cx| {
+                    let _ = this.update(cx, |this, cx| this.files_op(op, window, cx));
+                }))
+            })
+        })
+        .into_any_element()
     }
 
     /// Spisak otvorenog foldera: naslov, opis, checkbox celog foldera, redovi
-    fn file_rows(&self, tree: &FileTree, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> (String, Option<String>, Option<AnyElement>, Vec<AnyElement>) {
+    fn file_rows(&self, tree: &FileTree, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> (String, Option<String>, Option<AnyElement>, Vec<AnyElement>) {
         let Some(node) = tree.folder(&self.folder) else { return ("File List".to_string(), None, None, Vec::new()) };
         let in_sub = !self.folder.is_empty();
         let single = tree.file_count() == 1;
@@ -1091,6 +1143,8 @@ impl PropertiesView {
                 )
                 .into_any_element()
         });
+        // Bez izbora kod jednog fajla; u podfolderu tu stoji njegov checkbox
+        let suffix = suffix.or_else(|| (!in_sub && !single).then(|| self.select_menu(f, window, cx)));
 
         let mut rows: Vec<AnyElement> = Vec::new();
         if in_sub {
@@ -1101,6 +1155,7 @@ impl PropertiesView {
                     .hover(|s| s.bg(f.subtle_hover))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.folder.pop();
+                        this.scroll_files_to_top();
                         cx.notify();
                     }))
                     .child(glyph(icon::BACK).text_color(f.accent))
@@ -1114,22 +1169,25 @@ impl PropertiesView {
             let indices = folder.all_files.clone();
             let st = tree.stats(&indices);
             let check = tree.check(&indices);
-            let files_text = if st.wanted_count == st.file_count {
-                format!("{} file{}", st.file_count, if st.file_count == 1 { "" } else { "s" })
+            let count = format!("{} file{}", st.file_count, if st.file_count == 1 { "" } else { "s" });
+            let about = if st.wanted_count == 0 {
+                format!("{count}  •  skipped")
             } else {
-                format!("{} of {} files", st.wanted_count, st.file_count)
+                let files = if st.wanted_count == st.file_count { count } else { format!("{} of {} files", st.wanted_count, st.file_count) };
+                format!("{}  •  {}  •  {:.1}%", files, format_size(st.wanted_size), st.progress() * 100.0)
             };
+            let progress = if st.wanted_count == 0 { 0. } else { st.progress() as f32 };
             rows.push(
                 self.row(window)
                     .relative()
-                    .when(in_panel, |d| d.child(row_progress(st.progress() as f32, st.wanted_count == 0, f)))
+                    .when(in_panel, |d| d.child(row_progress(progress, st.wanted_count == 0, f)))
                     .id(SharedString::from(format!("folder-{}", folder.path)))
                     .cursor_pointer()
                     .hover(|s| s.bg(f.subtle_hover))
                     .tip(folder.name.clone())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.folder.push(name.clone());
-                        this.page_scroll.set_offset(point(px(0.), px(0.)));
+                        this.scroll_files_to_top();
                         cx.notify();
                     }))
                     .child(row_icon(icon::FOLDER).text_color(f.accent))
@@ -1141,12 +1199,7 @@ impl PropertiesView {
                             .flex()
                             .flex_col()
                             .child(div().truncate().child(folder.name.clone()))
-                            .child(div().text_xs().text_color(f.text2).truncate().child(format!(
-                                "{}  •  {}  •  {:.1}%",
-                                files_text,
-                                format_size(st.wanted_size),
-                                st.progress() * 100.0
-                            ))),
+                            .child(div().text_xs().text_color(f.text2).truncate().child(about)),
                     )
                     // Strelica ispred: checkbox-ovi foldera i fajlova su u istoj koloni
                     .child(glyph(icon::CHEVRON_RIGHT).text_color(f.text3))
@@ -1170,6 +1223,7 @@ impl PropertiesView {
         for &i in &node.files {
             let name = file_name(&tree.names[i]).to_string();
             let progress = tree.file_progress(i);
+            let done = progress >= 1.0;
             let wanted = tree.wanted[i];
             let (ch, color) = file_icon(&name, f);
             rows.push(
@@ -1177,7 +1231,13 @@ impl PropertiesView {
                     .relative()
                     .when(in_panel, |d| d.child(row_progress(progress as f32, !wanted, f)))
                     .id(("file", i as u64))
-                    .tip(name.clone())
+                    .tip(if done { format!("{name}\nDouble-click to open") } else { name.clone() })
+                    .when(done, |d| {
+                        d.on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                            let Some(path) = this.tree.as_ref().and_then(|t| t.names.get(i)).filter(|_| e.click_count() == 2) else { return };
+                            crate::play::open(this.torrent.download_dir.clone().unwrap_or_default(), path.clone(), window, cx);
+                        }))
+                    })
                     .child(row_icon(ch).text_color(color))
                     .child(
                         div()
@@ -1199,7 +1259,8 @@ impl PropertiesView {
                         d.child(div().w(s(60.)).flex_none().child(bar(progress as f32, color, f)))
                     })
                     .child(
-                        Checkbox::new(("file-check", i as u64))
+                        // Dva brza klika na checkbox ne otvaraju fajl
+                        div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(Checkbox::new(("file-check", i as u64))
                             .checked(wanted)
                             .disabled(single)
                             .tooltip(if single { "Single file torrents cannot be unchecked" } else { "Download this file" })
@@ -1210,7 +1271,7 @@ impl PropertiesView {
                                     // Poslednji izabrani fajl ostaje izabran
                                     None => cx.notify(),
                                 }
-                            })),
+                            }))),
                     )
                     .into_any_element(),
             );
@@ -1428,6 +1489,10 @@ pub(crate) fn file_icon(name: &str, f: &Fluent) -> (char, Hsla) {
 }
 
 /// Ikonica reda u bočnoj traci: stalna širina, da linija napretka počne tačno ispod imena
+fn tree_content(tree: &FileTree) -> Content {
+    Content::new(&tree.names, &tree.lengths, &tree.completed, &tree.wanted)
+}
+
 fn row_icon(ch: char) -> Div {
     glyph(ch).w(s(16.))
 }

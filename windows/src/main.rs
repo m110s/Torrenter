@@ -12,6 +12,7 @@ mod about;
 mod add;
 mod choose_files;
 mod clipboard;
+mod content_card;
 mod density;
 mod fixes;
 #[allow(dead_code)]
@@ -20,6 +21,7 @@ mod icons;
 mod layout;
 mod list;
 mod piece_map;
+mod play;
 mod port;
 mod properties;
 mod remove;

@@ -257,7 +257,7 @@ impl AppView {
             .child(section(f, "Torrent Speed"))
             .child(chart_card([&down, &up], None, true, 8., f).h(s(CHART_CARD)).p(s(12.)))
             .child(section(f, "Torrent Info"))
-            .child(pairs_sized(f, vec![[cell(icon::DOWNLOAD, "Progress", progress_text(t)), eta_cell(finished, eta)], people_cells(t)], s(CLASSIC_ROW)))
+            .child(pairs_sized(f, vec![[Cell { tooltip: star_tip(t), ..cell(icon::DOWNLOAD, "Progress", progress_text(t)) }, eta_cell(finished, eta)], people_cells(t)], s(CLASSIC_ROW)))
             .child(section(f, "Torrent Transfer"))
             .child(pairs_sized(
                 f,

@@ -20,6 +20,7 @@ pub const TAB_LIMITS: usize = 3;
 
 /// Najmanje ovoliko redova peer-ova; u niskom prozoru se skroluje ceo tab
 const PEER_ROWS_MIN: usize = 3;
+const FILE_ROWS_MIN: usize = 3;
 /// Do ovoliko trackera lista je visoka koliko treba; duža se skroluje
 const TRACKER_ROWS_MAX: usize = 5;
 /// Isto u niskom prozoru
@@ -61,11 +62,12 @@ pub struct Panel {
     live: Live,
     peers_scroll: ScrollHandle,
     trackers_scroll: ScrollHandle,
+    pub(super) files_scroll: ScrollHandle,
 }
 
 impl Panel {
     pub fn new(app: WeakEntity<crate::AppView>, live: Live) -> Self {
-        Self { app, live, peers_scroll: ScrollHandle::new(), trackers_scroll: ScrollHandle::new() }
+        Self { app, live, peers_scroll: ScrollHandle::new(), trackers_scroll: ScrollHandle::new(), files_scroll: ScrollHandle::new() }
     }
 }
 
@@ -299,6 +301,9 @@ impl PropertiesView {
         let progress = get_effective_progress(t);
         let size = |wanted_bytes: i64, all: i64| if wanted { format!("{} ✴️", format_size(wanted_bytes)) } else { format_size(all) };
 
+        // Šta znači zvezdica
+        let star = |cell: Cell| Cell { tooltip: star_tip(t), ..cell };
+
         let panel = self.panel.as_ref();
         let name = divided(div().flex().h(d.row()).flex_none(), f).children(panel.map(|panel| {
             crate::why::why_row(t, panel.live.reason.clone(), icon::FOLDER, false, panel.app.clone(), f)
@@ -332,7 +337,7 @@ impl PropertiesView {
                             f,
                             [
                                 cell(status_icon(t.status), "Status", details::status_text(t.status)),
-                                cell(icon::DOWNLOAD, "Progress", progress_text(t)),
+                                star(cell(icon::DOWNLOAD, "Progress", progress_text(t))),
                             ],
                             d.row(),
                         ),
@@ -351,7 +356,7 @@ impl PropertiesView {
                     f,
                     vec![
                         [
-                            cell(icon::DOWNLOAD, "Downloaded", size(stats.wanted_downloaded, t.downloaded_ever)),
+                            star(cell(icon::DOWNLOAD, "Downloaded", size(stats.wanted_downloaded, t.downloaded_ever))),
                             cell(icon::UPLOAD, "Uploaded", format_size(t.uploaded_ever)),
                         ],
                         [cell(icon::SYNC, "Share Ratio", format!("{:.2}", ratio)), cell(icon::FLAG, "Priority", details::priority_text(t.bandwidth_priority))],
@@ -582,7 +587,7 @@ impl PropertiesView {
 
     // ── Files ───────────────────────────────────────────────────────────────
 
-    fn panel_files(&self, d: &Density, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn panel_files(&self, d: &Density, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let location = section(d, "Download Location", None, false, card(f).overflow_hidden().child(self.location_row(f, window)));
         let Some(tree) = &self.tree else {
             return vec![
@@ -600,36 +605,47 @@ impl PropertiesView {
                 ),
             ];
         };
-        let all: Vec<usize> = (0..tree.file_count()).collect();
-        let total = tree.stats(&all);
-        let partial = total.wanted_count < total.file_count;
-        let summary = div().relative().flex().h(d.row()).child(row_progress(total.progress() as f32, false, f)).child(tile(
-            row_icon(icon::FOLDER).text_color(f.accent),
-            format!("Size: {}{} • {:.1}% complete", format_size(total.wanted_size), if partial { " ✴️" } else { "" }, total.progress() * 100.0),
-            format!("Downloaded: {}{}", format_size(total.wanted_completed), if partial { " of wanted files" } else { "" }),
-            f,
-        ));
-
         let (title, description, suffix, rows) = self.file_rows(tree, f, window, cx);
-        let count = rows.len();
+        let Some(panel) = &self.panel else { return Vec::new() };
+        let divided_rows = |rows: Vec<AnyElement>| {
+            let count = rows.len();
+            card(f).overflow_hidden().children(
+                rows.into_iter().enumerate().map(move |(i, r)| div().when(i + 1 < count, |d| d.border_b_1().border_color(f.divider)).child(r)),
+            )
+        };
         let list = div()
             .flex_auto()
             .flex()
             .flex_col()
             .gap(s(d.title_gap))
             .children(description.map(|text| div().mt(s(-d.title_gap)).text_xs().text_color(f.text2).truncate().child(text)))
+            // Kartica zauzima ostatak visine, a spisak se skroluje u njoj (`absolute`, da je ne bi
+            // razvukao), pa ono iznad ostaje na ekranu i kod torrenta sa stotinama fajlova
             .child(
                 card(f)
+                    .relative()
                     .flex_auto()
+                    .min_h(s(d.row * rows.len().min(FILE_ROWS_MIN) as f32 + 4.))
                     .overflow_hidden()
-                    .children(rows.into_iter().enumerate().map(|(i, r)| div().when(i + 1 < count, |d| d.border_b_1().border_color(f.divider)).child(r))),
+                    .child(
+                        div()
+                            .id("panel-files")
+                            .absolute()
+                            .inset_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&panel.files_scroll)
+                            .child(div().flex().flex_col().children(rows.into_iter().map(|r| divided(div().flex_none(), f).child(r)))),
+                    )
+                    .vertical_scrollbar(&panel.files_scroll),
             );
-        vec![
-            location,
-            section(d, "File Controls", None, false, self.file_controls(tree, cx)),
-            section(d, "File Summary", None, false, card(f).overflow_hidden().child(summary)),
-            section(d, &title, suffix, true, list),
-        ]
+        let mut page = vec![location];
+        let play = self.play_rows(f, window, cx);
+        if !play.is_empty() {
+            page.push(section(d, "Play", None, false, divided_rows(play)));
+        }
+        page.push(section(d, "Content", None, false, content_card(&tree_content(tree), f)));
+        page.push(section(d, &title, suffix, true, list));
+        page
     }
 
     // ── Limits ──────────────────────────────────────────────────────────────
