@@ -11,6 +11,8 @@ pub struct AppConfig {
     pub max_upload_speed: u32,        // KB/s, 0 = unlimited
     pub download_speed_enabled: bool, // Da li je ograničenje downloada uključeno
     pub upload_speed_enabled: bool,   // Da li je ograničenje uploada uključeno
+    /// Which directions (download, upload) were limited before "No limit" was chosen
+    pub limited_before: (bool, bool),
 
     // UI podešavanja
     pub window_width: i32,
@@ -122,6 +124,7 @@ impl Default for AppConfig {
             max_upload_speed: 100,         // Default 100 KB/s
             download_speed_enabled: false, // Disabled by default
             upload_speed_enabled: false,   // Disabled by default
+            limited_before: (true, true),
             window_width: 920,
             window_height: 700,
             theme: "auto".to_string(), // Default na Auto (prati sistem)

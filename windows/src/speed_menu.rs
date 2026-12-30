@@ -1,7 +1,7 @@
 //! Limiti brzine za sve torrente (Linux: speed_menu.rs): jedno dugme u statusnoj traci i njegov
-//! popover. Dugme kaže samo šta važi (No limit / Limited / Turtle), bez cifara. Popover bira
-//! između običnih limita (config.json + daemon) i kornjače (samo u daemonu) — uvek važi tačno
-//! jedan par — i menja izabrani klizačem ili kucanjem ("3 MB/s", "500 KB", prazno = bez limita).
+//! popover. Dugme kaže samo šta važi (No limit / Limited / Turtle), bez cifara. Popover ima
+//! ista tri izbora: bez limita, obični limiti (config.json + daemon; pamte se i dok su
+//! isključeni) i kornjača (samo u daemonu). Izabrani se menja klizačem ili kucanjem ("3 MB/s", "500 KB", prazno = bez limita).
 
 use crate::AppView;
 use crate::fluent::{Fluent, fluent, s};
@@ -61,6 +61,8 @@ pub struct SpeedMenu {
     up: Direction,
     /// Limiti u meniju su kornjačini
     turtle: bool,
+    /// Limiti izbora Limited, i dok ne važi
+    saved: Limits,
     generation: u64,
     /// Izmena koja još nije poslata
     pending: bool,
@@ -101,7 +103,7 @@ impl SpeedMenu {
                 _ => {}
             }));
         }
-        let mut this = Self { app, down, up, turtle, generation: 0, pending: false, focused: None, _subscriptions: subscriptions };
+        let mut this = Self { app, down, up, turtle, saved: limits, generation: 0, pending: false, focused: None, _subscriptions: subscriptions };
         this.load(turtle, limits, window, cx);
         this
     }
@@ -113,6 +115,7 @@ impl SpeedMenu {
     /// Prikaži limite koji važe
     fn load(&mut self, turtle: bool, limits: Limits, window: &mut Window, cx: &mut Context<Self>) {
         self.turtle = turtle;
+        self.saved = speed_limit::saved(&AppConfig::load().unwrap_or_default());
         self.down.base = if turtle { speed_limit::TURTLE } else { speed_limit::DOWNLOAD };
         self.up.base = if turtle { speed_limit::TURTLE } else { speed_limit::UPLOAD };
         self.down.show(limits.0, true, window, cx);
@@ -143,6 +146,10 @@ impl SpeedMenu {
 
     fn schedule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pending = true;
+        let limits = (self.down.limit, self.up.limit);
+        if !self.turtle && limits != (None, None) {
+            self.saved = limits;
+        }
         self.generation += 1;
         let generation = self.generation;
         cx.spawn_in(window, async move |this, cx| {
@@ -193,19 +200,42 @@ impl SpeedMenu {
         }
     }
 
-    fn app_limits(&self, cx: &App) -> Limits {
-        self.app.upgrade().map(|app| app.read(cx).global_limits).unwrap_or_default()
+    /// Izabrano; prati klizače: oba na ∞ = No limit, pomeren bilo koji = Limited
+    fn mode(&self) -> Mode {
+        if self.turtle { Mode::Turtle } else { Mode::of((self.down.limit, self.up.limit), None) }
     }
 
-    /// Normal ili Turtle sa svojim limitima; izabrani važi
-    fn choice(&self, turtle: bool, limits: Limits, enabled: bool, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let chosen = self.turtle == turtle;
-        let (svg, title) = if turtle { (Svg::Turtle, speed_limit::TURTLE_TITLE) } else { (Svg::SpeedLimit, speed_limit::NORMAL_TITLE) };
+    /// Klik na izbor: odmah važi
+    fn choose(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish(window, cx);
+        let app = self.app.clone();
+        let limits = if mode == Mode::Limited { self.saved } else { (None, None) };
+        // Posle `send`, koji je takođe odložen: stari limiti pa izbor
+        window.defer(cx, move |window, cx| {
+            let _ = app.update(cx, |app, cx| {
+                if app.alt.is_some_and(|a| a.enabled) != (mode == Mode::Turtle) {
+                    app.set_alt_speed(mode == Mode::Turtle, window, cx);
+                }
+                if mode != Mode::Turtle {
+                    app.set_global_limits(limits, window, cx);
+                }
+                let limits = app.limits_in_force();
+                if let Some(menu) = &app.speed_menu {
+                    menu.update(cx, |menu, cx| menu.load(mode == Mode::Turtle, limits, window, cx));
+                }
+            });
+        });
+    }
+
+    /// Jedan izbor: ime i njegovi limiti ispod
+    fn choice(&self, mode: Mode, limits: Limits, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let chosen = self.mode() == mode;
+        let svg = if mode == Mode::Turtle { Svg::Turtle } else { Svg::SpeedLimit };
         card(f)
-            .id(title)
+            .id(mode.text())
             .flex_1()
             .min_w_0()
-            .px(s(8.))
+            .px(s(6.))
             .py(s(7.))
             .flex()
             .flex_col()
@@ -213,15 +243,10 @@ impl SpeedMenu {
             .gap(s(2.))
             .rounded(px(8.))
             .when(chosen, |d| d.border_color(f.accent).bg(f.accent.opacity(0.1)))
-            .when(!chosen && enabled, |d| {
-                d.cursor_pointer().hover(|s| s.bg(f.subtle_hover)).on_click(cx.listener(move |this, _, window, cx| {
-                    this.finish(window, cx);
-                    let app = this.app.clone();
-                    // Posle `send`, koji je takođe odložen: stari limiti pa izbor
-                    window.defer(cx, move |window, cx| {
-                        let _ = app.update(cx, |app, cx| app.set_alt_speed(turtle, window, cx));
-                    });
-                }))
+            .when(!chosen, |d| {
+                d.cursor_pointer()
+                    .hover(|s| s.bg(f.subtle_hover))
+                    .on_click(cx.listener(move |this, _, window, cx| this.choose(mode, window, cx)))
             })
             .child(
                 div()
@@ -230,9 +255,9 @@ impl SpeedMenu {
                     .gap(s(6.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(img(icons::image(svg, if chosen { f.accent } else { f.text2 })).size(s(16.)))
-                    .child(title),
+                    .child(div().whitespace_nowrap().child(mode.text())),
             )
-            .child(div().max_w_full().truncate().text_xs().text_color(f.text2).child(speed_limit::pair_text(limits)))
+            .children(speed_limit::two_lines(limits).lines().map(|line| div().text_xs().text_color(f.text2).child(line.to_string())))
     }
 
     fn render_direction(&self, direction: &Direction, now: i64, f: &Fluent, window: &Window, cx: &App) -> Div {
@@ -301,10 +326,11 @@ impl Render for SpeedMenu {
                 div()
                     .flex()
                     .gap(s(8.))
-                    .child(self.choice(false, self.app_limits(cx), alt.is_some(), &f, cx))
-                    .child(self.choice(true, alt.map(|a| (Some(a.down), Some(a.up))).unwrap_or_default(), alt.is_some(), &f, cx)),
+                    .child(self.choice(Mode::NoLimit, (None, None), &f, cx))
+                    .child(self.choice(Mode::Limited, self.saved, &f, cx))
+                    .child(self.choice(Mode::Turtle, alt.map(|a| (Some(a.down), Some(a.up))).unwrap_or_default(), &f, cx)),
             )
-            .child(div().text_xs().text_color(f.text2).child(speed_limit::about(self.turtle)))
+            .child(div().text_xs().text_color(f.text2).child(speed_limit::about(self.mode())))
             .child(self.render_direction(&self.down, down, &f, window, cx))
             .child(self.render_direction(&self.up, up, &f, window, cx))
     }

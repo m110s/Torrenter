@@ -213,26 +213,38 @@ pub fn button_tip(limits: (Option<u32>, Option<u32>), turtle: Option<AltSpeed>) 
     )
 }
 
-/// The two sets of limits in the speed menu; one of them is always in force
-pub const NORMAL_TITLE: &str = "Normal";
-pub const TURTLE_TITLE: &str = "Turtle";
-
-/// Under the choice: what the chosen set is for
-pub fn about(turtle: bool) -> &'static str {
-    if turtle { "Used instead of the normal limits, for a while" } else { "Used while the turtle is off" }
+/// Under the three choices of the speed menu: what the chosen one means
+pub fn about(mode: Mode) -> &'static str {
+    match mode {
+        Mode::NoLimit => "As fast as the connection allows",
+        Mode::Limited => "For all torrents together",
+        Mode::Turtle => "Slower for a while, instead of the usual limits",
+    }
 }
 
-/// "↓ 4.2 MB/s  ↑ 400 KB/s", "↓ 4.2 MB/s  ↑ ∞", "No limit"
-pub fn pair_text(limits: (Option<u32>, Option<u32>)) -> String {
-    if limits == (None, None) {
-        return "No limit".to_string();
-    }
+/// "↓ 4.2 MB/s" and "↑ 400 KB/s", or "↓ ∞" and "↑ ∞"
+pub fn two_lines(limits: (Option<u32>, Option<u32>)) -> String {
     let one = |limit: Option<u32>| limit.map_or_else(|| "∞".to_string(), text);
-    format!("↓ {}  ↑ {}", one(limits.0), one(limits.1))
+    format!("↓ {}\n↑ {}", one(limits.0), one(limits.1))
+}
+
+/// What "Limited" stands for: the limits from the settings, also while they are off
+pub fn saved(config: &AppConfig) -> (Option<u32>, Option<u32>) {
+    let now = crate::details::global_limits(config);
+    if now != (None, None) {
+        return now;
+    }
+    // At least one direction, otherwise the choice would do nothing
+    let (down, up) = if config.limited_before == (false, false) { (true, true) } else { config.limited_before };
+    (down.then_some(config.max_download_speed.max(1)), up.then_some(config.max_upload_speed.max(1)))
 }
 
 /// Writes a limit into the settings; without a limit the old value stays for the next time
 pub fn store(config: &mut AppConfig, down: Option<u32>, up: Option<u32>) {
+    let before = (config.download_speed_enabled, config.upload_speed_enabled);
+    if (down, up) == (None, None) && before != (false, false) {
+        config.limited_before = before;
+    }
     config.download_speed_enabled = down.is_some();
     config.upload_speed_enabled = up.is_some();
     if let Some(down) = down {
@@ -305,9 +317,20 @@ mod tests {
         assert_eq!(Mode::of((None, None), turtle(false)), Mode::NoLimit);
         assert_eq!(Mode::of((None, Some(400)), None), Mode::Limited);
         assert_eq!(Mode::of((Some(3200), Some(400)), turtle(true)), Mode::Turtle);
-        assert_eq!(pair_text((Some(4200), Some(400))), "↓ 4.2 MB/s  ↑ 400 KB/s");
-        assert_eq!(pair_text((Some(4200), None)), "↓ 4.2 MB/s  ↑ ∞");
-        assert_eq!(pair_text((None, None)), "No limit");
+        assert_eq!(two_lines((Some(4200), None)), "↓ 4.2 MB/s\n↑ ∞");
+    }
+
+    #[test]
+    fn limits_come_back_after_no_limit() {
+        let mut config = AppConfig::default();
+        assert_eq!(saved(&config), (Some(1000), Some(100)));
+        for limits in [(Some(4200), Some(400)), (None, Some(300)), (Some(2000), None)] {
+            store(&mut config, limits.0, limits.1);
+            store(&mut config, None, None);
+            store(&mut config, None, None);
+            assert_eq!(crate::details::global_limits(&config), (None, None));
+            assert_eq!(saved(&config), limits);
+        }
     }
 
     #[test]

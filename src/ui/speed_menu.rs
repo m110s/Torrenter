@@ -1,12 +1,11 @@
 //! Limiti brzine za sve torrente: jedno dugme u statusnoj traci i njegov popover. Dugme kaže samo
-//! šta važi (No limit / Limited / Turtle), bez cifara. Popover bira između običnih limita
-//! (config.json + daemon) i kornjače (alt-speed-*, samo u daemonu) — uvek važi tačno jedan par —
-//! i menja izabrani klizačem ili kucanjem ("3 MB/s", "500 KB", prazno = bez limita).
+//! šta važi (No limit / Limited / Turtle), bez cifara. Popover ima ista tri
+//! izbora: bez limita, obični limiti (config.json + daemon; pamte se i dok su isključeni) i
+//! kornjača (alt-speed-*, samo u daemonu). Izabrani se menja klizačem ili kucanjem ("3 MB/s", "500 KB", prazno = bez limita).
 
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use torrenter_core::details::global_limits;
 use torrenter_core::speed_limit::{self, Mode, Scale};
 
 use super::status_bar::{alt_speed, set_alt_limits, set_turtle};
@@ -17,9 +16,6 @@ const SEND_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
 const LIMIT_ICON: &str = "torrenter-speed-limit-symbolic";
 const TURTLE_ICON: &str = "torrenter-turtle-symbolic";
 
-/// Imena izbora u popover-u
-const NORMAL: &str = "normal";
-const TURTLE: &str = "turtle";
 
 thread_local! {
     static MENU: RefCell<Option<Rc<SpeedMenu>>> = const { RefCell::new(None) };
@@ -112,10 +108,11 @@ struct SpeedMenu {
     button: gtk::MenuButton,
     /// Ikonica i reč za svako stanje; sve su iste širine, da se popover ne pomera ispod miša
     face: gtk::Stack,
-    /// Normal | Turtle
+    /// No limit | Limited | Turtle (ime izbora = `Mode::text`)
     choice: libadwaita::ToggleGroup,
-    normal_text: gtk::Label,
+    limited_text: gtk::Label,
     turtle_text: gtk::Label,
+    turtle_toggle: libadwaita::Toggle,
     about: gtk::Label,
     down: Direction,
     up: Direction,
@@ -143,16 +140,41 @@ impl SpeedMenu {
         let (down, up) = Self::limits();
         self.loading.set(true);
         self.turtle.set(turtle);
-        self.choice.set_active_name(Some(if turtle { TURTLE } else { NORMAL }));
-        self.about.set_text(speed_limit::about(turtle));
         self.down.base.set(if turtle { speed_limit::TURTLE } else { speed_limit::DOWNLOAD });
         self.up.base.set(if turtle { speed_limit::TURTLE } else { speed_limit::UPLOAD });
         self.down.show(down, true);
         self.up.show(up, true);
+        self.show_choice();
         self.loading.set(false);
     }
 
-    /// Dugme u statusnoj traci i oba para limita u izboru
+    /// Izbor prati klizače: oba na ∞ = No limit, pomeren bilo koji = Limited
+    fn show_choice(&self) {
+        let mode = if self.turtle.get() { Mode::Turtle } else { Mode::of((self.down.limit.get(), self.up.limit.get()), None) };
+        let loading = self.loading.replace(true);
+        self.choice.set_active_name(Some(mode.text()));
+        self.loading.set(loading);
+        self.about.set_text(speed_limit::about(mode));
+    }
+
+    /// Klik na izbor: odmah važi
+    fn choose(self: &Rc<Self>, mode: Mode) {
+        // I ono što je otkucano bez Enter-a pripada starom izboru
+        self.entry_done(&self.down);
+        self.entry_done(&self.up);
+        self.flush();
+        set_turtle(mode == Mode::Turtle);
+        if mode != Mode::Turtle {
+            let saved = super::window::app_config().map(|c| speed_limit::saved(&c.borrow())).unwrap_or_default();
+            let (down, up) = if mode == Mode::Limited { saved } else { (None, None) };
+            save_limits(down, up);
+        }
+        self.load();
+        self.update_button();
+        super::torrent_list::trigger_immediate_refresh();
+    }
+
+    /// Dugme u statusnoj traci i limiti ispod izbora
     fn update_button(&self) {
         let (limits, alt) = (Self::limits(), alt_speed());
         self.face.set_visible_child_name(Mode::of(limits, alt).text());
@@ -160,13 +182,13 @@ impl SpeedMenu {
         let tip = (!self.popover.is_visible()).then(|| speed_limit::button_tip(limits, alt));
         self.button.set_tooltip_text(tip.as_deref());
         if let Some(config) = super::window::app_config() {
-            self.normal_text.set_text(&speed_limit::pair_text(global_limits(&config.borrow())));
+            self.limited_text.set_text(&speed_limit::two_lines(speed_limit::saved(&config.borrow())));
         }
         if let Some(alt) = alt {
-            self.turtle_text.set_text(&speed_limit::pair_text((Some(alt.down), Some(alt.up))));
+            self.turtle_text.set_text(&speed_limit::two_lines((Some(alt.down), Some(alt.up))));
         }
-        // Dok daemon ne javi limite kornjače nema između čega da se bira
-        self.choice.set_sensitive(alt.is_some());
+        // Dok daemon ne javi limite kornjače ona ne može da se uključi
+        self.turtle_toggle.set_enabled(alt.is_some());
     }
 
     fn slider_moved(self: &Rc<Self>, direction: &Direction) {
@@ -174,6 +196,7 @@ impl SpeedMenu {
             return;
         }
         direction.show(direction.scale.get().limit_at(direction.slider.value()), false);
+        self.show_choice();
         self.schedule();
     }
 
@@ -185,6 +208,7 @@ impl SpeedMenu {
             self.loading.set(true);
             direction.show(limit, true);
             self.loading.set(false);
+            self.show_choice();
             self.schedule();
         }
     }
@@ -215,21 +239,31 @@ impl SpeedMenu {
             if let (Some(down), Some(up)) = (down, up) {
                 set_alt_limits(down, up);
             }
-        } else if let Some(config) = super::window::app_config() {
-            speed_limit::store(&mut config.borrow_mut(), down, up);
-            if let Err(e) = config.borrow().save() {
-                eprintln!("❌ Failed to save config: {}", e);
-            }
-            crate::apply_speed_limits_to_transmission(&config.borrow());
+        } else {
+            save_limits(down, up);
         }
         self.update_button();
         super::torrent_list::trigger_immediate_refresh();
     }
 }
 
+/// Obični limiti: config.json i daemon
+fn save_limits(down: Option<u32>, up: Option<u32>) {
+    let Some(config) = super::window::app_config() else { return };
+    speed_limit::store(&mut config.borrow_mut(), down, up);
+    if let Err(e) = config.borrow().save() {
+        eprintln!("❌ Failed to save config: {}", e);
+    }
+    crate::apply_speed_limits_to_transmission(&config.borrow());
+}
+
+fn mode_icon(mode: Mode) -> &'static str {
+    if mode == Mode::Turtle { TURTLE_ICON } else { LIMIT_ICON }
+}
+
 /// Ikonica i reč na dugmetu za jedno stanje
 fn face(mode: Mode) -> gtk::Box {
-    let icon = gtk::Image::from_icon_name(if mode == Mode::Turtle { TURTLE_ICON } else { LIMIT_ICON });
+    let icon = gtk::Image::from_icon_name(mode_icon(mode));
     let label = gtk::Label::new(Some(mode.text()));
     label.add_css_class("status-bar-text");
     let face = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -243,29 +277,29 @@ fn face(mode: Mode) -> gtk::Box {
     face
 }
 
-/// Jedan izbor: ikonica, ime i njegovi limiti ispod
-fn choice(name: &str, icon: &str, title: &str) -> (libadwaita::Toggle, gtk::Label) {
+/// Jedan izbor: ime i njegovi limiti ispod
+fn choice(mode: Mode) -> (libadwaita::Toggle, gtk::Label) {
     let heading = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     heading.set_halign(gtk::Align::Center);
-    heading.append(&gtk::Image::from_icon_name(icon));
-    heading.append(&gtk::Label::new(Some(title)));
-    let limits = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).build();
+    heading.append(&gtk::Image::from_icon_name(mode_icon(mode)));
+    heading.append(&gtk::Label::new(Some(mode.text())));
+    let limits = gtk::Label::new(Some(&speed_limit::two_lines((None, None))));
     limits.add_css_class("caption");
     limits.add_css_class("dim-label");
     let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
     content.append(&heading);
     content.append(&limits);
-    (libadwaita::Toggle::builder().name(name).child(&content).build(), limits)
+    (libadwaita::Toggle::builder().name(mode.text()).child(&content).build(), limits)
 }
 
 /// Dugme sa limitima i njegov popover
 pub fn create_speed_menu() -> gtk::MenuButton {
-    let (normal, normal_text) = choice(NORMAL, LIMIT_ICON, speed_limit::NORMAL_TITLE);
-    let (turtle, turtle_text) = choice(TURTLE, TURTLE_ICON, speed_limit::TURTLE_TITLE);
+    let [(no_limit, _), (limited, limited_text), (turtle, turtle_text)] = Mode::ALL.map(choice);
     let group = libadwaita::ToggleGroup::builder().homogeneous(true).build();
     group.add_css_class("limit-choice");
-    group.add(normal);
-    group.add(turtle);
+    group.add(no_limit);
+    group.add(limited);
+    group.add(turtle.clone());
 
     let about = gtk::Label::builder().xalign(0.0).build();
     about.add_css_class("dim-label");
@@ -303,8 +337,9 @@ pub fn create_speed_menu() -> gtk::MenuButton {
         button: button.clone(),
         face: stack,
         choice: group.clone(),
-        normal_text,
+        limited_text,
         turtle_text,
+        turtle_toggle: turtle,
         about,
         down,
         up,
@@ -319,10 +354,9 @@ pub fn create_speed_menu() -> gtk::MenuButton {
         let menu = Rc::downgrade(&menu);
         move |group| {
             if let Some(menu) = menu.upgrade().filter(|m| !m.loading.get()) {
-                // I ono što je otkucano bez Enter-a pripada starom izboru
-                menu.entry_done(&menu.down);
-                menu.entry_done(&menu.up);
-                set_turtle(group.active_name().as_deref() == Some(TURTLE));
+                if let Some(mode) = Mode::ALL.into_iter().find(|m| group.active_name().as_deref() == Some(m.text())) {
+                    menu.choose(mode);
+                }
             }
         }
     });
