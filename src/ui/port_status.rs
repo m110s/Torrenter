@@ -8,6 +8,13 @@ use torrenter_core::port::{PortStatus, RECHECK};
 
 use crate::{get_transmission_client, update_client_session_id};
 
+impl State {
+    /// Boja tačkice; siva dok se proverava
+    pub fn open(&self) -> Option<bool> {
+        self.status.filter(|_| !self.checking).and_then(|s| s.open)
+    }
+}
+
 /// Poziva se kad provera počne i kad se završi; vraća false kad widget više ne postoji
 type Listener = Box<dyn Fn(&State) -> bool>;
 
@@ -77,13 +84,12 @@ pub fn check() {
     });
 }
 
-/// "Port 51413 open ✅"; klik proverava ponovo
+/// "● Port 51413 open"; klik proverava ponovo
 pub fn port_button() -> gtk::Button {
     let button = gtk::Button::builder().valign(gtk::Align::Center).focus_on_click(false).build();
     button.add_css_class("flat");
     button.add_css_class("port-status");
     let label = gtk::Label::new(None);
-    label.add_css_class("dim-label");
     button.set_child(Some(&label));
     button.connect_clicked(|_| check());
     button.connect_map(|_| check_if_old());
@@ -99,6 +105,7 @@ pub fn port_button() -> gtk::Button {
         };
         if let Some(label) = label {
             label.set_label(&text);
+            crate::ui::set_status_dot(&label, state.open());
         }
         button.set_tooltip_text(tooltip.as_deref());
         button.set_sensitive(!state.checking);

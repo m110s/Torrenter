@@ -34,6 +34,20 @@ pub fn inline_row_list(row: &libadwaita::ActionRow) -> gtk::ListBox {
     list
 }
 
+/// Tačkica stanja ispred teksta (zelena / crvena; siva = još se ne zna): trackeri i port.
+/// Crta je CSS (`.status-dot`), jer je znak ● u svakom fontu druge veličine.
+pub fn set_status_dot(widget: &impl gtk::prelude::IsA<gtk::Widget>, state: Option<bool>) {
+    use gtk::prelude::*;
+    widget.add_css_class("status-dot");
+    for (class, on) in [("dot-ok", state == Some(true)), ("dot-bad", state == Some(false))] {
+        if on {
+            widget.add_css_class(class);
+        } else {
+            widget.remove_css_class(class);
+        }
+    }
+}
+
 /// Pločica čiji i naslov zavisi od podataka: ("Connected: 3", "2 seed • 1 leech")
 pub fn set_tile(row: &libadwaita::ActionRow, (title, text): (String, String)) {
     use libadwaita::prelude::*;

@@ -178,7 +178,7 @@ fn load_session_config_async(
             Ok((s, port)) => {
                 dht_row.set_subtitle(if s.dht_enabled { "Enabled ✅" } else { "Disabled ❌" });
                 pex_row.set_subtitle(if s.pex_enabled { "Enabled ✅" } else { "Disabled ❌" });
-                port_row.set_subtitle(&format!("{} {}", port.port, port.state()));
+                port_row.set_subtitle(&port.health_text());
                 enc_row.set_subtitle(match s.encryption.as_str() {
                     "required"  => "Required 🔒",
                     "preferred" => "Preferred",

@@ -861,6 +861,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
         .valign(gtk::Align::Center)
         .build();
     port_check_button.add_css_class("flat");
+    port_status_row.add_css_class("dot-subtitle");
     port_status_row.add_suffix(&port_check_button);
     port_check_button.connect_clicked(|_| crate::ui::port_status::check());
     port_status_row.connect_map(|_| crate::ui::port_status::check_if_old());
@@ -874,6 +875,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
                 Some(status) => status.text(),
                 None => "Could not check".to_string(),
             });
+            crate::ui::set_status_dot(&row, state.open());
             button.set_sensitive(!state.checking);
             true
         }

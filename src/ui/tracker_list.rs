@@ -103,6 +103,7 @@ impl TrackerList {
             for (row, tracker) in rows.iter().zip(&trackers) {
                 let (title, text) = tracker.texts(!inner.compact);
                 row.row.set_title(&gtk::glib::markup_escape_text(&title));
+                crate::ui::set_status_dot(&row.row, tracker.state());
                 row.row.set_subtitle(&gtk::glib::markup_escape_text(&text));
                 row.icon.set_opacity(if tracker.working { 1.0 } else { 0.4 });
             }

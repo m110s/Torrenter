@@ -426,10 +426,10 @@ impl PropertiesView {
         ]
     }
 
-    /// "Port 51413 open ✅" u zaglavlju: od porta zavisi ko može da se poveže. Klik proverava.
+    /// "● Port 51413 open" u zaglavlju: od porta zavisi ko može da se poveže. Klik proverava.
     fn port_button(&self, f: &Fluent, cx: &App) -> Option<AnyElement> {
         let app = self.panel.as_ref()?.app.clone();
-        let (text, tooltip) = app.read_with(cx, |app, _| (app.port.text(), app.port.tooltip())).ok()?;
+        let (open, text, tooltip) = app.read_with(cx, |app, _| (app.port.open(), app.port.text(), app.port.tooltip())).ok()?;
         let hover = f.subtle_hover;
         Some(
             div()
@@ -444,7 +444,7 @@ impl PropertiesView {
                 .on_click(move |_, _, cx| {
                     let _ = app.update(cx, |app, cx| app.check_port(cx));
                 })
-                .child(text)
+                .child(status_line(open, text, f))
                 .into_any_element(),
         )
     }

@@ -177,6 +177,11 @@ pub struct Tracker {
 }
 
 impl Tracker {
+    /// The dot before its name: `None` = not asked yet
+    pub fn state(&self) -> Option<bool> {
+        (self.working || self.last_announce_time > 0).then_some(self.working)
+    }
+
     /// Title and text of its row; `full` = the wide list of the Properties dialog
     pub fn texts(&self, full: bool) -> (String, String) {
         let count = |n: i64| if n < 0 { "–".to_string() } else { n.to_string() };
@@ -188,7 +193,7 @@ impl Tracker {
             None => "Not announced yet".to_string(),
         };
         (
-            format!("{} {}", if self.working { "✅" } else { "❌" }, tracker_domain(&self.announce)),
+            tracker_domain(&self.announce).to_string(),
             format!("{announce} • {people}"),
         )
     }
@@ -347,11 +352,14 @@ mod tests {
         };
         assert_eq!(
             tracker.texts(false),
-            ("✅ tracker.example.org".to_string(), "Just now • Seeders: 5 • Leechers: 0".to_string())
+            ("tracker.example.org".to_string(), "Just now • Seeders: 5 • Leechers: 0".to_string())
         );
         assert_eq!(tracker.texts(true).1, "Last announce: Just now • Working • Seeders: 5 • Leechers: 0");
+        assert_eq!(tracker.state(), Some(true));
+        assert_eq!(Tracker { working: false, ..tracker.clone() }.state(), Some(false));
         tracker = Tracker { working: false, last_announce_time: 0, seeders: -1, leechers: -1, ..tracker };
         assert_eq!(tracker.texts(true).1, "Not announced yet • Seeders: – • Leechers: –");
+        assert_eq!(tracker.state(), None);
     }
 
     #[test]

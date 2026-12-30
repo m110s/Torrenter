@@ -536,6 +536,22 @@ pub fn row() -> Div {
     div().min_h(s(ROW_HEIGHT)).pl(s(12.)).pr(s(8.)).flex().items_center().gap(s(12.))
 }
 
+/// Tačkica stanja (zelena / crvena; siva = još se ne zna) pa tekst: trackeri i port
+pub fn status_line(state: Option<bool>, text: impl Into<SharedString>, f: &Fluent) -> Div {
+    let color = match state {
+        Some(true) => f.success,
+        Some(false) => f.critical.opacity(0.8),
+        None => f.text2.opacity(0.6),
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(s(7.))
+        .min_w_0()
+        .child(div().flex_none().size(s(7.)).rounded_full().bg(color))
+        .child(div().min_w_0().truncate().child(text.into()))
+}
+
 pub fn row_title(f: &Fluent, title: &str, subtitle: Option<&str>) -> Div {
     div()
         .flex_1()

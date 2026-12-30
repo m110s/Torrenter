@@ -576,6 +576,37 @@ button.port-status {
     font-weight: normal;
 }
 
+/* Tačkica stanja ispred teksta (set_status_dot): na samom label-u, u naslovu reda, ili u
+   podnaslovu (.dot-subtitle) */
+label.status-dot,
+row.status-dot:not(.dot-subtitle) label.title,
+row.status-dot.dot-subtitle label.subtitle {
+    padding-left: 14px;
+    background-image: radial-gradient(circle, alpha(currentColor, 0.45) 3px, transparent 4px);
+    background-size: 8px 8px;
+    background-position: left center;
+    background-repeat: no-repeat;
+}
+
+label.status-dot.dot-ok,
+row.status-dot.dot-ok:not(.dot-subtitle) label.title,
+row.status-dot.dot-ok.dot-subtitle label.subtitle {
+    background-image: radial-gradient(circle, mix(@success_color, @success_bg_color, 0.5) 3px, transparent 4px);
+}
+
+label.status-dot.dot-bad,
+row.status-dot.dot-bad:not(.dot-subtitle) label.title,
+row.status-dot.dot-bad.dot-subtitle label.subtitle {
+    background-image: radial-gradient(circle, alpha(@error_color, 0.75) 3px, transparent 4px);
+}
+
+/* Prigušen tekst bez opacity, da tačkica ostane u punoj boji */
+label.status-dot,
+row.status-dot.dot-subtitle label.subtitle {
+    opacity: 1;
+    color: alpha(currentColor, 0.6);
+}
+
 /* Kartica bez redova (brojevi u Peers, grafikon torrenta, statistika na dnu) */
 .fact-card {
     padding: 12px;

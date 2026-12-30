@@ -23,6 +23,11 @@ impl Port {
         }
     }
 
+    /// Boja tačkice; siva dok se proverava
+    pub fn open(&self) -> Option<bool> {
+        self.status.filter(|_| !self.checking).and_then(|s| s.open)
+    }
+
     pub fn tooltip(&self) -> String {
         self.status.map_or_else(|| "Click to check".to_string(), |s| s.tooltip())
     }

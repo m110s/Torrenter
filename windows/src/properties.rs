@@ -15,7 +15,7 @@ use crate::density::Density;
 use crate::fluent::{Fluent, fluent, glyph, icon, s};
 use crate::icons::{self, Svg};
 use crate::rpc;
-use crate::widgets::{Cell, Tip as _, card, cell, dialog_tabs, eta_cell, group, pairs, row, row_title};
+use crate::widgets::{Cell, Tip as _, card, cell, dialog_tabs, eta_cell, group, pairs, row, row_title, status_line};
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
@@ -902,7 +902,7 @@ impl PropertiesView {
                     .py(s(6.))
                     .flex()
                     .flex_col()
-                    .child(div().truncate().child(title))
+                    .child(status_line(t.state(), title, f))
                     .child(div().text_xs().text_color(f.text2).truncate().child(text)),
             )
             .child(
@@ -1401,7 +1401,7 @@ impl PropertiesView {
                             cell(icon::SYNC, "PEX", session(|s, _| on_off(s.pex_enabled))),
                         ],
                         [
-                            cell(icon::WIFI, "Port", session(|_, port| format!("{} {}", port.port, port.state()))),
+                            cell(icon::WIFI, "Port", session(|_, port| port.health_text())),
                             cell(icon::LOCK, "Encryption", session(|s, _| details::encryption_text(&s.encryption))),
                         ],
                     ],

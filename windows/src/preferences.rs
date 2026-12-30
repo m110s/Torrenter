@@ -9,7 +9,7 @@
 
 use crate::fluent::{Fluent, fluent, glyph, glyph_sized, icon, s};
 use crate::rpc;
-use crate::widgets::{Tip as _, dialog_tabs, group, menu_item, row, row_title, toggle_group};
+use crate::widgets::{Tip as _, dialog_tabs, group, menu_item, row, row_title, status_line, toggle_group};
 use crate::AppView;
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
@@ -869,9 +869,10 @@ impl PreferencesView {
 impl PreferencesView {
     /// Da li je port dostupan spolja (i u Properties: Classic › Health, Tabs › Peers)
     fn port_status_row(&self, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
-        let (text, checking) = self.app.read_with(cx, |app, _| (app.port.text(), app.port.checking)).unwrap_or_default();
+        let (open, text, checking) =
+            self.app.read_with(cx, |app, _| (app.port.open(), app.port.text(), app.port.checking)).unwrap_or_default();
         row()
-            .child(row_title(f, "Port Status", Some(&text)))
+            .child(row_title(f, "Port Status", None).child(status_line(open, text, f).text_xs().text_color(f.text2)))
             .child(
                 Button::new("check-port")
                     .ghost()
