@@ -3,6 +3,7 @@ use std::cell::RefCell;
 use gtk::prelude::*;
 
 use crate::transmission::AltSpeed;
+use torrenter_core::speed_limit;
 
 /// Poslednje stanje kornjače iz daemona (piše ga pozadinsko osvežavanje, čita GTK)
 static ALT_SPEED: std::sync::Mutex<Option<AltSpeed>> = std::sync::Mutex::new(None);
@@ -71,16 +72,35 @@ pub fn set_alt_limits(down: u32, up: u32) {
     send_alt_speed(serde_json::json!({ "alt-speed-down": down, "alt-speed-up": up }));
 }
 
-/// Uključi / isključi kornjaču: izbor u meniju brzina, desni klik na njegovo dugme, „Turn Off“
-/// kod razloga zašto je torrent spor
+/// Kornjača svedena na limite izbora Limited: nikad nije brža od njih
+pub fn capped_turtle() -> Option<AltSpeed> {
+    let alt = alt_speed()?;
+    Some(match super::window::app_config() {
+        Some(config) => speed_limit::cap_turtle(alt, speed_limit::turtle_cap(&config.borrow())),
+        None => alt,
+    })
+}
+
+/// Limited je spušten ispod kornjače: spusti i nju
+pub fn settle_turtle() {
+    if let Some(alt) = capped_turtle() {
+        set_alt_limits(alt.down, alt.up);
+    }
+}
+
+/// Uključi / isključi kornjaču: izbor u meniju brzina, desni klik na njegovo dugme, tray,
+/// „Turn Off“ kod razloga zašto je torrent spor
 pub fn set_turtle(enabled: bool) {
     // Prvo sačuvaj ono što je menjano za stare limite
     super::speed_menu::turtle_will_change();
-    let Some(alt) = alt_speed().filter(|a| a.enabled != enabled) else { return };
+    if alt_speed().is_none_or(|a| a.enabled == enabled) {
+        return;
+    }
+    let Some(alt) = capped_turtle() else { return };
     // Odmah u prozoru; daemon potvrdi pri sledećem osvežavanju
     store_alt_speed(AltSpeed { enabled, ..alt });
     super::speed_menu::sync_speed_menu();
-    send_alt_speed(serde_json::json!({ "alt-speed-enabled": enabled }));
+    send_alt_speed(serde_json::json!({ "alt-speed-enabled": enabled, "alt-speed-down": alt.down, "alt-speed-up": alt.up }));
 }
 
 pub fn create_status_bar(

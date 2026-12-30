@@ -8,14 +8,13 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use torrenter_core::speed_limit::{self, Mode, Scale};
 
-use super::status_bar::{alt_speed, set_alt_limits, set_turtle};
+use super::status_bar::{alt_speed, capped_turtle, set_alt_limits, set_turtle, settle_turtle};
 
 /// Posle poslednje izmene se čeka ovoliko, da povlačenje klizača ne šalje svaki korak
 const SEND_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
 
 const LIMIT_ICON: &str = "torrenter-speed-limit-symbolic";
 const TURTLE_ICON: &str = "torrenter-turtle-symbolic";
-
 
 thread_local! {
     static MENU: RefCell<Option<Rc<SpeedMenu>>> = const { RefCell::new(None) };
@@ -31,6 +30,8 @@ struct Direction {
     base: Cell<Scale>,
     scale: Cell<Scale>,
     limit: Cell<Option<u32>>,
+    /// Najviše što sme (kornjača: koliko i Limited)
+    cap: Cell<Option<u32>>,
 }
 
 impl Direction {
@@ -55,7 +56,7 @@ impl Direction {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 4);
         root.append(&line);
         root.append(&slider);
-        Self { root, now, entry, slider, base: Cell::new(speed_limit::DOWNLOAD), scale: Cell::new(speed_limit::DOWNLOAD), limit: Cell::new(None) }
+        Self { root, now, entry, slider, base: Cell::new(speed_limit::DOWNLOAD), scale: Cell::new(speed_limit::DOWNLOAD), limit: Cell::new(None), cap: Cell::new(None) }
     }
 
     fn set_scale(&self, scale: Scale) {
@@ -72,12 +73,13 @@ impl Direction {
     }
 
     fn show(&self, limit: Option<u32>, move_slider: bool) {
+        let limit = limit.map(|l| self.cap.get().map_or(l, |cap| l.min(cap)));
         self.limit.set(limit);
         self.entry.set_text(&speed_limit::text_or_none(limit));
         self.entry.remove_css_class("error");
         if move_slider {
             // Otkucana vrednost je uvek na 2/3; dok se klizač vuče, skala mora da miruje
-            self.set_scale(self.base.get().around(limit));
+            self.set_scale(self.base.get().around(limit).capped(self.cap.get()));
             self.slider.set_value(self.scale.get().position(limit));
         }
     }
@@ -142,6 +144,9 @@ impl SpeedMenu {
         self.turtle.set(turtle);
         self.down.base.set(if turtle { speed_limit::TURTLE } else { speed_limit::DOWNLOAD });
         self.up.base.set(if turtle { speed_limit::TURTLE } else { speed_limit::UPLOAD });
+        let cap = super::window::app_config().filter(|_| turtle).map(|c| speed_limit::turtle_cap(&c.borrow())).unwrap_or_default();
+        self.down.cap.set(cap.0);
+        self.up.cap.set(cap.1);
         self.down.show(down, true);
         self.up.show(up, true);
         self.show_choice();
@@ -184,7 +189,7 @@ impl SpeedMenu {
         if let Some(config) = super::window::app_config() {
             self.limited_text.set_text(&speed_limit::two_lines(speed_limit::saved(&config.borrow())));
         }
-        if let Some(alt) = alt {
+        if let Some(alt) = capped_turtle() {
             self.turtle_text.set_text(&speed_limit::two_lines((Some(alt.down), Some(alt.up))));
         }
         // Dok daemon ne javi limite kornjače ona ne može da se uključi
@@ -437,17 +442,22 @@ pub fn create_speed_menu() -> gtk::MenuButton {
                 menu.entry_done(&menu.up);
                 menu.flush();
                 menu.update_button();
+                settle_turtle();
             }
         }
     });
 
-    // Desni klik: kornjača odmah, bez otvaranja menija
+    // Desni klik: sledeći od tri izbora odmah, bez otvaranja menija
     let right_click = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
     right_click.set_propagation_phase(gtk::PropagationPhase::Capture);
-    right_click.connect_pressed(|gesture, _, _, _| {
-        gesture.set_state(gtk::EventSequenceState::Claimed);
-        if let Some(alt) = alt_speed() {
-            set_turtle(!alt.enabled);
+    right_click.connect_pressed({
+        let menu = Rc::downgrade(&menu);
+        move |gesture, _, _, _| {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            if let Some(menu) = menu.upgrade() {
+                let alt = alt_speed();
+                menu.choose(Mode::of(SpeedMenu::limits(), alt).next(alt));
+            }
         }
     });
     button.add_controller(right_click);
@@ -477,6 +487,12 @@ pub fn sync_speed_menu() {
     // Otvoren popover prati kornjaču; ne diraj polje u koje se kuca
     if menu.popover.is_visible() && menu.turtle.get() != alt_speed().is_some_and(|a| a.enabled) {
         menu.load();
+    }
+    // Dok se limiti još menjaju kornjača čeka: prolazna mala vrednost je ne sme spustiti
+    let window = menu.button.root().and_downcast::<libadwaita::ApplicationWindow>();
+    let dialog = window.is_some_and(|w| libadwaita::prelude::AdwApplicationWindowExt::visible_dialog(&w).is_some());
+    if !menu.popover.is_visible() && !dialog {
+        settle_turtle();
     }
 }
 

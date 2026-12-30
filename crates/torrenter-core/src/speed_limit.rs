@@ -43,7 +43,8 @@ fn round_values() -> impl DoubleEndedIterator<Item = u32> {
 
 impl Scale {
     fn notches(&self) -> &[u32] {
-        &self.notches[..NOTCHES - self.unlimited as usize]
+        let used = self.notches.iter().position(|n| *n == 0).unwrap_or(NOTCHES);
+        &self.notches[..used]
     }
 
     /// The same kind of slider with `limit` at two thirds and round values around it.
@@ -63,6 +64,22 @@ impl Scale {
             notches[i] = value;
         }
         Scale { notches, ..self }
+    }
+
+    /// The same slider when no value may be above `cap`: it ends there, with round values below.
+    /// A slider that does not reach that far stays as it is.
+    pub fn capped(self, cap: Option<u32>) -> Scale {
+        let Some(cap) = cap.map(|c| c.max(1)).filter(|c| self.notches().iter().any(|n| n > c)) else { return self };
+        let mut values: Vec<u32> = round_values().rev().filter(|v| *v as f64 * APART <= cap as f64).take(NOTCHES - 1).collect();
+        if values.is_empty() {
+            // Nothing below 1 KB/s, but a slider has two ends
+            values.push(cap);
+        }
+        values.reverse();
+        values.push(cap);
+        let mut notches = [0; NOTCHES];
+        notches[..values.len()].copy_from_slice(&values);
+        Scale { notches, unlimited: false }
     }
 
     /// Position of the last notch (the first one is 0)
@@ -192,6 +209,16 @@ impl Mode {
         }
     }
 
+    /// What a right-click on the button chooses: one after the other, then from the start.
+    /// Without the turtle's limits (the daemon has not answered yet) she is skipped.
+    pub fn next(self, turtle: Option<AltSpeed>) -> Self {
+        match self {
+            Mode::NoLimit => Mode::Limited,
+            Mode::Limited if turtle.is_some() => Mode::Turtle,
+            _ => Mode::NoLimit,
+        }
+    }
+
     pub fn text(self) -> &'static str {
         match self {
             Mode::NoLimit => "No limit",
@@ -205,11 +232,11 @@ impl Mode {
 pub fn button_tip(limits: (Option<u32>, Option<u32>), turtle: Option<AltSpeed>) -> String {
     let on = turtle.is_some_and(|t| t.enabled);
     format!(
-        "{}\nDownload: {}\nUpload: {}\nRight-click turns the turtle {}",
+        "{}\nDownload: {}\nUpload: {}\nRight-click for {}",
         if on { "Turtle limits for all torrents" } else { "Speed limits for all torrents" },
         text_or_none(limits.0),
         text_or_none(limits.1),
-        if on { "off" } else { "on" }
+        Mode::of(limits, turtle).next(turtle).text()
     )
 }
 
@@ -218,7 +245,7 @@ pub fn about(mode: Mode) -> &'static str {
     match mode {
         Mode::NoLimit => "As fast as the connection allows",
         Mode::Limited => "For all torrents together",
-        Mode::Turtle => "Slower for a while, instead of the usual limits",
+        Mode::Turtle => "Slower for a while, never faster than Limited",
     }
 }
 
@@ -237,6 +264,20 @@ pub fn saved(config: &AppConfig) -> (Option<u32>, Option<u32>) {
     // At least one direction, otherwise the choice would do nothing
     let (down, up) = if config.limited_before == (false, false) { (true, true) } else { config.limited_before };
     (down.then_some(config.max_download_speed.max(1)), up.then_some(config.max_upload_speed.max(1)))
+}
+
+/// The highest limits the turtle may have: what "Limited" stands for. Nobody who never used
+/// "Limited" has chosen its values, so until then there is no cap; nor for a direction without
+/// a limit.
+pub fn turtle_cap(config: &AppConfig) -> (Option<u32>, Option<u32>) {
+    let used = crate::details::global_limits(config) != (None, None) || config.limited_before != (false, false);
+    if used { saved(config) } else { (None, None) }
+}
+
+/// The turtle with limits that are not above `cap`
+pub fn cap_turtle(turtle: AltSpeed, cap: (Option<u32>, Option<u32>)) -> AltSpeed {
+    let lower = |limit: u32, cap: Option<u32>| cap.map_or(limit, |cap| limit.min(cap.max(1)));
+    AltSpeed { down: lower(turtle.down, cap.0), up: lower(turtle.up, cap.1), ..turtle }
 }
 
 /// Writes a limit into the settings; without a limit the old value stays for the next time
@@ -300,6 +341,53 @@ mod tests {
         assert_eq!(UPLOAD.around(Some(400)).labels(), ["20 K", "50 K", "100 K", "200 K", "400 K", "2 M", "∞"]);
         // Too low for round values under it
         assert!(TURTLE.around(Some(5)).position(Some(5)) < 4.);
+    }
+
+    #[test]
+    fn the_turtle_slider_ends_at_the_limit() {
+        let slider = |limit, cap| TURTLE.around(Some(limit)).capped(Some(cap));
+        assert_eq!(slider(3200, 4200).labels(), ["50 K", "100 K", "200 K", "500 K", "1 M", "2 M", "4.2 M"]);
+        // Far below the limit it is the usual slider
+        assert_eq!(slider(100, 4200), TURTLE.around(Some(100)));
+        assert_eq!(TURTLE.around(Some(3200)).capped(None), TURTLE.around(Some(3200)));
+        for cap in [1, 2, 3, 10, 25, 100, 1000, 4200, MAX] {
+            let scale = slider(cap, cap);
+            assert!(scale.end() >= 1., "{scale:?}");
+            assert_eq!(scale.limit_at(scale.end()), Some(cap));
+            for step in 0..=60 {
+                let limit = scale.limit_at(scale.end() * step as f64 / 60.).unwrap();
+                assert!((1..=cap).contains(&limit), "{limit} of {cap}");
+                assert!(scale.position(Some(limit)).is_finite());
+            }
+        }
+    }
+
+    #[test]
+    fn the_turtle_is_never_faster_than_limited() {
+        let turtle = AltSpeed { enabled: true, down: 5000, up: 50 };
+        let capped = |config: &AppConfig| {
+            let t = cap_turtle(turtle, turtle_cap(config));
+            assert!(t.enabled);
+            (t.down, t.up)
+        };
+        let mut config = AppConfig::default();
+        // "Limited" was never used: its values are only defaults
+        assert_eq!(capped(&config), (5000, 50));
+        store(&mut config, Some(4000), Some(400));
+        assert_eq!(capped(&config), (4000, 50));
+        // The menu still shows those values next to the turtle
+        store(&mut config, None, None);
+        assert_eq!(capped(&config), (4000, 50));
+        store(&mut config, None, Some(20));
+        assert_eq!(capped(&config), (5000, 20));
+    }
+
+    #[test]
+    fn right_click_goes_through_all_three() {
+        let turtle = Some(AltSpeed { enabled: false, down: 50, up: 50 });
+        assert_eq!(Mode::ALL.map(|m| m.next(turtle)), [Mode::Limited, Mode::Turtle, Mode::NoLimit]);
+        assert_eq!(Mode::Limited.next(None), Mode::NoLimit);
+        assert!(button_tip((None, None), turtle).ends_with("Right-click for Limited"));
     }
 
     #[test]

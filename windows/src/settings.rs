@@ -27,6 +27,7 @@ use torrenter_core::format_size;
 use torrenter_core::health::Dot;
 use torrenter_core::layout::SidebarLayout;
 use torrenter_core::play;
+use torrenter_core::speed_limit;
 use torrenter_core::transmission::SessionSettings;
 use torrenter_core::why::SeedGoal;
 
@@ -225,9 +226,24 @@ impl SettingsView {
         &self.inputs.iter().find(|(f, _)| *f == field).expect("field").1
     }
 
+    /// Kornjača najviše koliko i obični limit
+    fn turtle_cap(&self, field: Field) -> Option<u32> {
+        let (down, up) = speed_limit::turtle_cap(&self.cfg);
+        match field {
+            Field::AltDown => down,
+            Field::AltUp => up,
+            _ => None,
+        }
+    }
+
+    fn range(&self, field: Field) -> Option<(u32, u32)> {
+        let (min, max) = field.range()?;
+        Some((min, self.turtle_cap(field).map_or(max, |cap| cap.min(max))))
+    }
+
     /// Ispravan broj iz polja (u opsegu)
     fn number(&self, field: Field, cx: &App) -> Option<u32> {
-        let (min, max) = field.range()?;
+        let (min, max) = self.range(field)?;
         self.input(field).read(cx).value().trim().parse::<u32>().ok().filter(|v| (min..=max).contains(v))
     }
 
@@ -358,8 +374,11 @@ impl SettingsView {
 
     /// Closing: what was typed just now still counts
     pub fn flush(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for field in std::mem::take(&mut self.generations).into_keys() {
-            self.apply_field(field, window, cx);
+        // Novi limit može da zakaže i kornjačin
+        while !self.generations.is_empty() {
+            for field in std::mem::take(&mut self.generations).into_keys() {
+                self.apply_field(field, window, cx);
+            }
         }
     }
 
@@ -423,6 +442,14 @@ impl SettingsView {
 
     /// Globalni limiti iz config-a → daemon (Linux: apply_speed_limits_to_transmission)
     fn apply_speed_limits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Broj kornjače koji je do sada bio prevelik možda je tek sad ispravan
+        if let Daemon::Loaded(s) = &self.daemon {
+            for (field, sent) in [(Field::AltDown, s.alt_speed_down), (Field::AltUp, s.alt_speed_up)] {
+                if self.number(field, cx).is_some_and(|value| value != sent) {
+                    self.schedule(field, window, cx);
+                }
+            }
+        }
         let dl = if self.cfg.download_speed_enabled { self.cfg.max_download_speed } else { 0 };
         let ul = if self.cfg.upload_speed_enabled { self.cfg.max_upload_speed } else { 0 };
         cx.spawn_in(window, async move |this, cx| {
@@ -744,7 +771,7 @@ impl SettingsView {
                 "Temporary limits",
                 vec![
                     Card::new(turtle_icon, "Turtle limits")
-                        .about("Other limits for a while, e.g. while you watch something. Also in the speed menu of the status bar.")
+                        .about("Slower for a while, never faster than the limits above. Also in the speed menu of the status bar.")
                         .keywords("alternative temporary bandwidth slow")
                         .enabled(loaded)
                         .control(self.switch("turtle-now", turtle == Some(true), loaded && turtle.is_some(), f, cx, |this, on, window, cx| {
@@ -913,8 +940,9 @@ impl SettingsView {
     /// Broj u polju za unos; pogrešan → crveno ispod naslova
     fn number_card(&self, field: Field, title: &'static str, enabled: bool, f: &Fluent, window: &Window, cx: &App) -> Card {
         let error = self.invalid(field, cx).then(|| {
-            let (min, max) = field.range().unwrap_or((1, 1));
-            format!("Enter a number from {} to {}", min, max)
+            let (min, max) = self.range(field).unwrap_or((1, 1));
+            let why = if self.turtle_cap(field).is_some() { ": Turtle is never faster than the usual limit" } else { "" };
+            format!("Enter a number from {} to {}{}", min, max, why)
         });
         let speed = matches!(field, Field::Download | Field::Upload | Field::AltDown | Field::AltUp);
         let mut input = text_input(self.input(field), f, window, cx).disabled(!enabled);

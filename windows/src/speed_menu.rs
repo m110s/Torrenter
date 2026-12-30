@@ -19,6 +19,7 @@ use gpui_kit::*;
 use std::time::Duration;
 use torrenter_core::config::AppConfig;
 use torrenter_core::speed_limit::{self, Mode, Scale};
+use torrenter_core::transmission::AltSpeed;
 
 /// Posle poslednje izmene se čeka ovoliko, da povlačenje klizača ne šalje svaki korak
 const SEND_DELAY: Duration = Duration::from_millis(400);
@@ -34,18 +35,21 @@ struct Direction {
     base: Scale,
     scale: Scale,
     limit: Option<u32>,
+    /// Najviše što sme (kornjača: koliko i Limited)
+    cap: Option<u32>,
     /// U polju je nešto što nije vrednost
     invalid: bool,
 }
 
 impl Direction {
     fn show(&mut self, limit: Option<u32>, move_slider: bool, window: &mut Window, cx: &mut Context<SpeedMenu>) {
+        let limit = limit.map(|l| self.cap.map_or(l, |cap| l.min(cap)));
         self.limit = limit;
         self.invalid = false;
         self.input.update(cx, |input, cx| input.set_value(speed_limit::text_or_none(limit), window, cx));
         if move_slider {
             // Otkucana vrednost je uvek na 2/3; dok se klizač vuče, skala mora da miruje
-            self.scale = self.base.around(limit);
+            self.scale = self.base.around(limit).capped(self.cap);
             let (position, end) = (self.scale.position(limit) as f32, self.scale.end() as f32);
             self.slider.update(cx, |slider, cx| {
                 slider.set_max(end, window, cx);
@@ -80,6 +84,7 @@ impl SpeedMenu {
             base: speed_limit::DOWNLOAD,
             scale: speed_limit::DOWNLOAD,
             limit: None,
+            cap: None,
             invalid: false,
         };
         let (down, up) = (direction("Download", window, cx), direction("Upload", window, cx));
@@ -115,7 +120,9 @@ impl SpeedMenu {
     /// Prikaži limite koji važe
     fn load(&mut self, turtle: bool, limits: Limits, window: &mut Window, cx: &mut Context<Self>) {
         self.turtle = turtle;
-        self.saved = speed_limit::saved(&AppConfig::load().unwrap_or_default());
+        let config = AppConfig::load().unwrap_or_default();
+        self.saved = speed_limit::saved(&config);
+        (self.down.cap, self.up.cap) = if turtle { speed_limit::turtle_cap(&config) } else { (None, None) };
         self.down.base = if turtle { speed_limit::TURTLE } else { speed_limit::DOWNLOAD };
         self.up.base = if turtle { speed_limit::TURTLE } else { speed_limit::UPLOAD };
         self.down.show(limits.0, true, window, cx);
@@ -209,21 +216,9 @@ impl SpeedMenu {
     fn choose(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         self.finish(window, cx);
         let app = self.app.clone();
-        let limits = if mode == Mode::Limited { self.saved } else { (None, None) };
         // Posle `send`, koji je takođe odložen: stari limiti pa izbor
         window.defer(cx, move |window, cx| {
-            let _ = app.update(cx, |app, cx| {
-                if app.alt.is_some_and(|a| a.enabled) != (mode == Mode::Turtle) {
-                    app.set_alt_speed(mode == Mode::Turtle, window, cx);
-                }
-                if mode != Mode::Turtle {
-                    app.set_global_limits(limits, window, cx);
-                }
-                let limits = app.limits_in_force();
-                if let Some(menu) = &app.speed_menu {
-                    menu.update(cx, |menu, cx| menu.load(mode == Mode::Turtle, limits, window, cx));
-                }
-            });
+            let _ = app.update(cx, |app, cx| app.set_limit_mode(mode, window, cx));
         });
     }
 
@@ -307,12 +302,12 @@ impl Render for SpeedMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.select_on_focus(window, cx);
         let f = fluent(cx).clone();
-        let (alt, (down, up)) = self
+        let (turtle, (down, up)) = self
             .app
             .upgrade()
             .map(|app| {
                 let app = app.read(cx);
-                (app.alt, app.session_speeds())
+                (app.capped_turtle(), app.session_speeds())
             })
             .unwrap_or_default();
         div()
@@ -328,7 +323,7 @@ impl Render for SpeedMenu {
                     .gap(s(8.))
                     .child(self.choice(Mode::NoLimit, (None, None), &f, cx))
                     .child(self.choice(Mode::Limited, self.saved, &f, cx))
-                    .child(self.choice(Mode::Turtle, alt.map(|a| (Some(a.down), Some(a.up))).unwrap_or_default(), &f, cx)),
+                    .child(self.choice(Mode::Turtle, turtle.map(|a| (Some(a.down), Some(a.up))).unwrap_or_default(), &f, cx)),
             )
             .child(div().text_xs().text_color(f.text2).child(speed_limit::about(self.mode())))
             .child(self.render_direction(&self.down, down, &f, window, cx))
@@ -349,12 +344,57 @@ impl AppView {
         }
     }
 
+    /// Kornjača svedena na limite izbora Limited: nikad nije brža od njih
+    fn capped_turtle(&self) -> Option<AltSpeed> {
+        self.alt.map(|alt| speed_limit::cap_turtle(alt, self.turtle_cap))
+    }
+
+    /// Limited je spušten ispod kornjače: spusti i nju. Dok se limiti još menjaju čeka:
+    /// prolazna mala vrednost je ne sme spustiti.
+    pub fn settle_turtle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.speed_menu.is_some() || self.settings.is_some() {
+            return;
+        }
+        if let Some(alt) = self.capped_turtle() {
+            self.set_alt_limits(alt.down, alt.up, window, cx);
+        }
+    }
+
     pub fn set_alt_speed(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(alt) = &mut self.alt {
-            alt.enabled = on;
+        let mut arguments = serde_json::json!({ "alt-speed-enabled": on });
+        if let Some(alt) = self.capped_turtle() {
+            self.alt = Some(AltSpeed { enabled: on, ..alt });
+            arguments["alt-speed-down"] = alt.down.into();
+            arguments["alt-speed-up"] = alt.up.into();
         }
         self.sync_speed_menu(window, cx);
-        self.send_alt_speed(serde_json::json!({ "alt-speed-enabled": on }), window, cx);
+        self.send_alt_speed(arguments, window, cx);
+    }
+
+    /// Izbor u meniju ili desni klik na dugme: odmah važi
+    fn set_limit_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.alt.is_some_and(|a| a.enabled) != (mode == Mode::Turtle) {
+            self.set_alt_speed(mode == Mode::Turtle, window, cx);
+        }
+        match mode {
+            Mode::NoLimit => self.set_global_limits((None, None), window, cx),
+            Mode::Limited => self.set_global_limits(speed_limit::saved(&AppConfig::load().unwrap_or_default()), window, cx),
+            Mode::Turtle => {}
+        }
+        let limits = self.limits_in_force();
+        if let Some(menu) = &self.speed_menu {
+            menu.update(cx, |menu, cx| menu.load(mode == Mode::Turtle, limits, window, cx));
+        }
+    }
+
+    /// Desni klik na dugme: sledeći od tri izbora
+    fn next_limit_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mode = Mode::of(self.limits_in_force(), self.alt).next(self.alt);
+        match self.speed_menu.clone() {
+            // Otvoren meni prvo pošalje ono što je u njemu menjano
+            Some(menu) => menu.update(cx, |menu, cx| menu.choose(mode, window, cx)),
+            None => self.set_limit_mode(mode, window, cx),
+        }
     }
 
     /// Novi limiti kornjače (meni); da li je uključena ostaje kako jeste
@@ -372,6 +412,7 @@ impl AppView {
         self.global_limits = limits;
         let mut cfg = AppConfig::load().unwrap_or_default();
         speed_limit::store(&mut cfg, limits.0, limits.1);
+        self.turtle_cap = speed_limit::turtle_cap(&cfg);
         if let Err(e) = cfg.save() {
             eprintln!("❌ Failed to save config: {}", e);
         }
@@ -428,15 +469,13 @@ impl AppView {
         cx.notify();
     }
 
-    /// Dugme u statusnoj traci: šta važi. Klik otvara meni, desni klik odmah menja kornjaču.
+    /// Dugme u statusnoj traci: šta važi. Klik otvara meni, desni klik odmah bira sledeće.
     pub fn render_speed_button(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
         let (view, content) = (cx.weak_entity(), self.speed_menu.clone());
         div()
             .id("speed-limits-area")
             .flex_none()
-            .when_some(self.alt, |d, alt| {
-                d.on_mouse_down(MouseButton::Right, cx.listener(move |this, _, window, cx| this.set_alt_speed(!alt.enabled, window, cx)))
-            })
+            .on_mouse_down(MouseButton::Right, cx.listener(|this, _, window, cx| this.next_limit_mode(window, cx)))
             .child(
                 Popover::new("speed-menu")
                     .anchor(Anchor::BottomLeft)

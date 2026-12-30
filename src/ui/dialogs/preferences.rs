@@ -1,5 +1,6 @@
 use gtk::prelude::*;
 use torrenter_core::health::Dot;
+use torrenter_core::speed_limit;
 use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -624,7 +625,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     let alt_group = libadwaita::PreferencesGroup::new();
     alt_group.set_title("Turtle Limits");
     alt_group.set_description(Some(
-        "Used instead of the limits above while Turtle is on",
+        "Used while Turtle is on, never higher than the limits above",
     ));
     alt_group.set_sensitive(false);
     let alt_down_row = libadwaita::EntryRow::builder()
@@ -637,11 +638,14 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
         .build();
     for (row, key) in [(&alt_down_row, "alt-speed-down"), (&alt_up_row, "alt-speed-up")] {
         let loading = loading.clone();
+        let config = config.clone();
         let pending: Debounce = Default::default();
         row.connect_changed(move |entry| {
             let text = entry.text();
+            let cap = speed_limit::turtle_cap(&config.borrow());
+            let cap = if key == "alt-speed-down" { cap.0 } else { cap.1 }.unwrap_or(speed_limit::MAX);
             match text.parse::<u32>() {
-                Ok(value) if (1..=999_999).contains(&value) => {
+                Ok(value) if (1..=cap).contains(&value) => {
                     entry.remove_css_class("error");
                     if !loading.get() {
                         debounce(&pending, move || {
@@ -659,6 +663,27 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
                 }
             }
         });
+    }
+    // Obični limit je promenjen: kornjača možda više nije ispravna, ili je tek sad postala
+    let recheck = {
+        let rows = [alt_down_row.clone(), alt_up_row.clone()];
+        let pending: Debounce = Default::default();
+        move || {
+            let rows = rows.clone();
+            debounce(&pending, move || {
+                for row in rows.iter().filter(|r| !r.text().is_empty()) {
+                    row.emit_by_name::<()>("changed", &[]);
+                }
+            });
+        }
+    };
+    for row in [&dl_speed_row, &ul_speed_row] {
+        let recheck = recheck.clone();
+        row.connect_changed(move |_| recheck());
+    }
+    for switch in [&dl_speed_enabled, &ul_speed_enabled] {
+        let recheck = recheck.clone();
+        switch.connect_active_notify(move |_| recheck());
     }
     alt_group.add(&alt_down_row);
     alt_group.add(&alt_up_row);

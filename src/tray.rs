@@ -110,7 +110,8 @@ impl ksni::Tray for TorrenterTray {
                 checked: self.alt_speed,
                 activate: Box::new(|tray: &mut Self| {
                     tray.alt_speed = !tray.alt_speed;
-                    rpc("session-set", serde_json::json!({ "alt-speed-enabled": tray.alt_speed }));
+                    let on = tray.alt_speed;
+                    on_main(move || crate::ui::status_bar::set_turtle(on));
                 }),
                 ..Default::default()
             }

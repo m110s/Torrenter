@@ -146,6 +146,8 @@ pub struct AppView {
     pub port: port::Port,
     /// Limiti za sve torrente iz podešavanja (KB/s, `None` = bez limita)
     pub global_limits: (Option<u32>, Option<u32>),
+    /// Kornjača nikad nije brža od ovoga (`speed_limit::turtle_cap`)
+    pub turtle_cap: (Option<u32>, Option<u32>),
     /// Otvoren meni za brzinu
     speed_menu: Option<Entity<speed_menu::SpeedMenu>>,
     /// Bočna traka u uskom prozoru (sklopljena, prikazuje se preko liste)
@@ -242,6 +244,7 @@ impl AppView {
             settings: None,
             port: Default::default(),
             global_limits: torrenter_core::details::global_limits(&cfg),
+            turtle_cap: torrenter_core::speed_limit::turtle_cap(&cfg),
             speed_menu: None,
             split_view: Default::default(),
             collapsed: cfg.collapsed_sections.iter().copied().collect(),
@@ -339,6 +342,7 @@ impl AppView {
                 let Ok(pending_check) = this.update_in(cx, |this, window, cx| {
                     let pending = this.apply_snapshot(result, cx);
                     this.sync_speed_menu(window, cx);
+                    this.settle_turtle(window, cx);
                     this.sync_panel(window, cx);
                     pending
                 }) else {
@@ -425,6 +429,7 @@ impl AppView {
                 // Settings ih upisuje samo u config
                 if let Ok(cfg) = AppConfig::load() {
                     self.global_limits = torrenter_core::details::global_limits(&cfg);
+                    self.turtle_cap = torrenter_core::speed_limit::turtle_cap(&cfg);
                     self.find_problems(&cfg.hidden_problems);
                 }
                 if snap.alt_speed.is_some() {
