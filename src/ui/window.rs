@@ -434,14 +434,7 @@ fn perform_reconnect(window: &libadwaita::ApplicationWindow) {
     super::torrent_list::mark_daemon_starting();
 
     std::thread::spawn(|| {
-        let result = if crate::utils::daemon::is_daemon_responsive() {
-            println!("✅ Daemon is already working fine");
-            Ok(())
-        } else {
-            println!("⚠️ Daemon not responding, restarting it...");
-            crate::utils::daemon::restart_daemon()
-        };
-
+        let result = crate::utils::daemon::reconnect();
         let message = match &result {
             Ok(_) => "Connected to Transmission".to_string(),
             Err(e) => format!("Reconnect failed: {}", e),

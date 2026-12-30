@@ -17,6 +17,7 @@ pub mod formatting;
 pub mod health;
 pub mod history;
 pub mod layout;
+pub mod link;
 pub mod live;
 pub mod magnet;
 pub mod metadata;

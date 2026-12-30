@@ -27,3 +27,16 @@ pub fn update_client_session_id(url: &str, session_id: String) {
         }
     }
 }
+
+/// Windows: `localhost` is tried over IPv6 first, where Transmission does not listen, and
+/// Windows gives up on that address only after a while. Straight to 127.0.0.1 instead.
+#[cfg(windows)]
+pub(crate) const LOCALHOST: std::net::SocketAddr =
+    std::net::SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 0);
+
+pub(crate) fn http() -> reqwest::Client {
+    let builder = reqwest::Client::builder();
+    #[cfg(windows)]
+    let builder = builder.resolve("localhost", LOCALHOST);
+    builder.build().unwrap_or_default()
+}

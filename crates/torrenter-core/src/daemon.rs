@@ -17,9 +17,14 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-const READY_TIMEOUT: Duration = Duration::from_secs(10);
+// Dok nov daemon radi, čekamo ga: posle paljenja računara sa diskovima koji spavaju prvi
+// odgovor stigne tek posle 10-ak sekundi (izmereno), na slabom laptopu i kasnije
+const READY_TIMEOUT: Duration = Duration::from_secs(90);
 // Transmission pri gašenju čeka "stopped" announce ka trackerima (do ~15-20s kod mrtvih trackera)
 const STALE_EXIT_TIMEOUT: Duration = Duration::from_secs(30);
+const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
+// Pri Reconnect-u i izlazu: daemon koji čeka disk odgovori tek kad disk završi
+const PATIENT_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const MAX_SPAWN_ATTEMPTS: u32 = 5;
 
@@ -29,6 +34,9 @@ static OWNED_DAEMON_PID: Mutex<Option<u32>> = Mutex::new(None);
 /// true dok čekamo da se daemon iz prethodnog pokretanja ugasi (UI prikazuje poruku)
 pub static WAITING_FOR_OLD_DAEMON: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+
+/// true od izlaska iz aplikacije: osvežavanje u toku ne sme ponovo da pokrene daemon
+static CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Sprečava da startup i Reconnect istovremeno pokreću daemon.
 static ENSURE_LOCK: Mutex<()> = Mutex::new(());
@@ -92,16 +100,24 @@ fn wait_until_dead(pid: u32, timeout: Duration) -> bool {
     true
 }
 
-fn http_client() -> reqwest::blocking::Client {
-    reqwest::blocking::Client::builder()
-        .timeout(Duration::from_millis(500))
-        .build()
-        .unwrap_or_else(|_| reqwest::blocking::Client::new())
+fn http_client(timeout: Duration) -> reqwest::blocking::Client {
+    let builder = reqwest::blocking::Client::builder().timeout(timeout);
+    #[cfg(windows)]
+    let builder = builder.resolve("localhost", crate::client::LOCALHOST);
+    builder.build().unwrap_or_else(|_| reqwest::blocking::Client::new())
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Probe {
+    Answers,
+    /// Prima veze, ali ne stiže da odgovori (čeka disk): radi, ne dirati ga
+    Busy,
+    Down,
 }
 
 /// Proveri da li daemon odgovara na RPC. Usput sačuva session ID iz 409 odgovora
 /// u globalni klijent — prvi pravi zahtev onda ne mora da prolazi kroz 409 krug.
-fn probe_rpc(http: &reqwest::blocking::Client) -> bool {
+fn probe_rpc(http: &reqwest::blocking::Client) -> Probe {
     let rpc_url = rpc_url_string();
     let result = http
         .post(&rpc_url)
@@ -122,10 +138,32 @@ fn probe_rpc(http: &reqwest::blocking::Client) -> bool {
                     }
                 }
             }
-            status == 409 || status.is_success()
+            if status == 409 || status.is_success() { Probe::Answers } else { Probe::Down }
         }
-        Err(_) => false,
+        Err(e) if e.is_timeout() && accepts_connections(&rpc_url) => Probe::Busy,
+        Err(_) => Probe::Down,
     }
+}
+
+/// Sistem prima veze umesto procesa koji je zauzet, a odbija ih čim proces ne postoji
+fn accepts_connections(url: &str) -> bool {
+    use std::net::ToSocketAddrs;
+    let Some(host_port) = url.split("://").nth(1).and_then(|r| r.split('/').next()) else { return false };
+    let host_port = if rpc_port(url).is_some() { host_port.to_string() } else { format!("{host_port}:80") };
+    let Ok(addresses) = host_port.to_socket_addrs() else { return false };
+    let mut addresses: Vec<_> = addresses.collect();
+    addresses.sort_by_key(|a| a.is_ipv6());
+    addresses.iter().any(|a| std::net::TcpStream::connect_timeout(a, PROBE_TIMEOUT).is_ok())
+}
+
+/// Naš daemon se ugasio sam od sebe (pao je), pa ga treba ponovo pokrenuti
+pub fn died() -> bool {
+    if CLOSING.load(std::sync::atomic::Ordering::SeqCst) {
+        return false;
+    }
+    let Some(pid) = *OWNED_DAEMON_PID.lock().unwrap() else { return false };
+    os::reap(pid);
+    !os::is_daemon_process_alive(pid)
 }
 
 /// Port iz RPC adrese (http://localhost:9092/… → 9092)
@@ -150,11 +188,16 @@ fn spawn_daemon() -> anyhow::Result<std::process::Child> {
 /// Vraća Ok čim daemon odgovara na RPC.
 pub fn ensure_daemon_running() -> anyhow::Result<()> {
     let _guard = ENSURE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let started = Instant::now();
-    let http = http_client();
+    ensure_running()
+}
 
-    // 1. Daemon već radi i odgovara?
-    if probe_rpc(&http) {
+/// Pod `ENSURE_LOCK`-om
+fn ensure_running() -> anyhow::Result<()> {
+    let started = Instant::now();
+    let http = http_client(PROBE_TIMEOUT);
+
+    // 1. Daemon već radi? (Zauzet daemon takođe radi: osvežavanje će sačekati odgovor)
+    if probe_rpc(&http) != Probe::Down {
         // Ako je to daemon koji smo mi pokrenuli ranije (npr. app je pala), preuzmi ga
         if let Some(pid) = read_pid_file() {
             if os::is_daemon_process_alive(pid) {
@@ -164,7 +207,7 @@ pub fn ensure_daemon_running() -> anyhow::Result<()> {
                 remove_pid_file();
             }
         }
-        println!("✅ Transmission daemon is responding ({} ms)", started.elapsed().as_millis());
+        println!("✅ Transmission daemon is running ({} ms)", started.elapsed().as_millis());
         return Ok(());
     }
 
@@ -198,7 +241,7 @@ pub fn ensure_daemon_running() -> anyhow::Result<()> {
     let mut child = spawn_daemon()?;
 
     loop {
-        if probe_rpc(&http) {
+        if probe_rpc(&http) != Probe::Down {
             // Da li odgovara NAŠ daemon? (možda je neki drugi u međuvremenu zauzeo port)
             match child.try_wait() {
                 Ok(None) => {
@@ -245,14 +288,18 @@ pub fn ensure_daemon_running() -> anyhow::Result<()> {
     }
 }
 
-/// Da li daemon trenutno odgovara na RPC (blokirajuće, max ~500ms).
-pub fn is_daemon_responsive() -> bool {
-    probe_rpc(&http_client())
-}
-
-/// Reconnect: ugasi daemon koji ne odgovara (SIGTERM, pa SIGKILL tek ako ne izađe),
-/// zatim ga ponovo pokreni. Blokirajuće — pozivati iz pozadinskog threada.
-pub fn restart_daemon() -> anyhow::Result<()> {
+/// Reconnect. Daemon koji odgovara se ne dira; koji ni posle 10 s ne odgovori se gasi (SIGTERM,
+/// pa SIGKILL tek ako ne izađe) i pokreće ponovo. Blokirajuće — pozivati iz pozadinskog threada.
+pub fn reconnect() -> anyhow::Result<()> {
+    let _guard = ENSURE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if probe_rpc(&http_client(PATIENT_TIMEOUT)) == Probe::Answers {
+        println!("✅ Daemon is already working fine");
+        return Ok(());
+    }
+    if !is_local_url(&rpc_url_string()) {
+        return ensure_running();
+    }
+    println!("⚠️ Daemon not responding, restarting it...");
     let mut pids: Vec<u32> = Vec::new();
     if let Some(pid) = OWNED_DAEMON_PID.lock().unwrap().take() {
         pids.push(pid);
@@ -273,7 +320,8 @@ pub fn restart_daemon() -> anyhow::Result<()> {
         os::terminate(pid);
     }
     for &pid in &pids {
-        if !wait_until_dead(pid, Duration::from_secs(10)) {
+        // Snima resume podatke na isti spori disk: bez njih bi posle proveravao sve torrente
+        if !wait_until_dead(pid, STALE_EXIT_TIMEOUT) {
             eprintln!("⚠️ Daemon {} did not exit, killing it", pid);
             os::kill(pid);
             wait_until_dead(pid, Duration::from_secs(2));
@@ -281,7 +329,7 @@ pub fn restart_daemon() -> anyhow::Result<()> {
     }
     remove_pid_file();
 
-    ensure_daemon_running()
+    ensure_running()
 }
 
 /// U Flatpak-u i na Windows-u je daemon na podrazumevanoj adresi (port 9092, sopstveni
@@ -294,7 +342,7 @@ fn is_own_bundled_daemon() -> bool {
 
 /// Ugasi daemon preko RPC-a (`session-close`) — ne zavisi od PID-a
 fn close_daemon_via_rpc() {
-    let http = http_client();
+    let http = http_client(PATIENT_TIMEOUT);
     let url = rpc_url_string();
     let body = serde_json::json!({ "method": "session-close", "arguments": {}, "tag": 2 });
     let Ok(first) = http.post(&url).json(&body).send() else { return };
@@ -315,6 +363,7 @@ fn close_daemon_via_rpc() {
 /// Pozvati pri izlazu iz aplikacije. Gasi samo naš daemon i NE čeka —
 /// daemon sam završava snimanje (pid fajl ostaje za sledeći start).
 pub fn stop_daemon_if_started_by_us() {
+    CLOSING.store(true, std::sync::atomic::Ordering::SeqCst);
     match OWNED_DAEMON_PID.lock().unwrap().take() {
         Some(_) if cfg!(windows) => close_daemon_via_rpc(),
         Some(pid) if os::is_daemon_process_alive(pid) => {

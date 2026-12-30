@@ -632,9 +632,12 @@ impl AppView {
         let (down, up) = self.session_speeds();
         let count = self.torrents.len();
         let (conn_icon, conn_text) = match &self.conn {
-            Connection::Connected => (icon::WIFI, ""),
-            Connection::Starting => (icon::SYNC, "Connecting…"),
-            Connection::Failed(_) | Connection::Lost(_) => (icon::WARNING, "Disconnected"),
+            Connection::Connected => match self.busy {
+                Some(quiet) => (icon::SYNC, torrenter_core::link::busy_text(quiet)),
+                None => (icon::WIFI, String::new()),
+            },
+            Connection::Starting => (icon::SYNC, "Connecting…".into()),
+            Connection::Failed(_) | Connection::Lost(_) => (icon::WARNING, "Disconnected".into()),
         };
         div()
             .flex_none()
@@ -651,7 +654,7 @@ impl AppView {
             })
             .child(div().flex_1())
             .child(div().min_w_0().truncate().child(if count == 1 { "1 torrent".to_string() } else { format!("{} torrents", count) }))
-            .child(div().flex().items_center().gap(s(6.)).child(glyph_sized(conn_icon, 14.)).when(!conn_text.is_empty(), |d| d.child(conn_text)))
+            .child(div().id("conn-state").when(self.busy.is_some(), |d| d.tip(torrenter_core::link::BUSY_TOOLTIP)).flex().flex_none().items_center().gap(s(6.)).child(glyph_sized(conn_icon, 14.)).when(!conn_text.is_empty(), |d| d.child(conn_text)))
     }
 }
 

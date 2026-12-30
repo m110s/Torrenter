@@ -11,6 +11,7 @@ use crate::ui::dialogs::torrent_properties::helpers::{
 use crate::ui::sidebar::{SelectedWidgets, SidebarWidgets};
 use crate::utils::{ensure_daemon_running, format_size, format_speed};
 use crate::TOKIO_RUNTIME;
+use torrenter_core::link::Update;
 
 use super::types::*;
 
@@ -35,6 +36,10 @@ thread_local! {
 /// Registruj banner "Not connected to Transmission" (iz window.rs)
 pub fn register_connection_banner(banner: libadwaita::Banner) {
     CONNECTION_BANNER.with(|b| *b.borrow_mut() = Some(banner));
+}
+
+fn connection_banner_shown() -> bool {
+    CONNECTION_BANNER.with(|b| b.borrow().as_ref().is_some_and(|b| b.is_revealed()))
 }
 
 fn set_connection_banner(revealed: bool) {
@@ -242,33 +247,30 @@ pub async fn update_torrent_list(
 ) {
     let url = config.borrow().transmission_url.clone();
 
-    // Create oneshot channel for receiving results - NON-BLOCKING
-    let (tx, rx) = tokio::sync::oneshot::channel::<
-        Result<(Vec<TorrentInfo>, Option<crate::transmission::SessionStats>), String>,
-    >();
-
-    // Spawn async task on global runtime - does NOT block GTK main thread
-    let url_clone = url.clone();
-    TOKIO_RUNTIME.spawn(async move {
-        // Timeout: fetch-ovi idu jedan za drugim, pa daemon koji visi ne sme da zaustavi
-        // sve buduće refresh-ove
-        let result = match tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            fetch_torrents_and_stats_async(&url_clone),
-        )
-        .await
-        {
-            Ok(result) => result,
-            Err(_) => Err("Transmission did not respond within 10 s".to_string()),
-        };
-        let _ = tx.send(result);
-    });
-
-    // Wait for result using async/await - GTK main loop stays responsive
-    let result = rx.await;
+    // Fetch radi na TOKIO_RUNTIME, GTK čita kanal. Dok Transmission čeka disk, čekamo i mi:
+    // lista ostaje kakva je bila, samo statusna traka kaže da je zauzet.
+    let mut updates =
+        torrenter_core::link::refresh(TOKIO_RUNTIME.handle(), url.clone(), super::types::get_selected_torrent_id());
+    let result = loop {
+        match updates.recv().await {
+            Some(Update::Waiting(quiet)) => {
+                if DAEMON_STATE.load(Ordering::SeqCst) != DAEMON_STARTING {
+                    crate::ui::status_bar::show_busy(Some(quiet));
+                }
+            }
+            Some(Update::Done(result)) => break result,
+            None => break Err("The request was cancelled".to_string()),
+        }
+    };
+    crate::ui::status_bar::show_busy(None);
 
     match result {
-        Ok(Ok((torrents, _))) => {
+        Ok(snapshot) => {
+            // Kornjača (alternativni limiti) — dugme u statusnoj traci prati daemon
+            if let Some(alt) = snapshot.alt_speed {
+                crate::ui::status_bar::store_alt_speed(alt);
+            }
+            let torrents = snapshot.torrents;
             if !FIRST_LIST_LOGGED.swap(true, Ordering::SeqCst) {
                 println!(
                     "📋 First torrent list: {} torrents, {} ms after start",
@@ -348,14 +350,10 @@ pub async fn update_torrent_list(
             // Posle liste: ona bira torrent na startu i kad izabrani nestane (autoselect)
             crate::ui::sidebar_layout::refresh_panel();
         }
-        Ok(Err(e)) => {
-            // Check if error is connection refused - daemon is stopped
-            let error_msg = e.to_string();
-            if error_msg.contains("Connection refused") || error_msg.contains("connect error") {
-                // Daemon is stopped - stop spamming errors
-                // (Only print once per session, not every 2 seconds)
-            } else {
-                eprintln!("Error fetching torrents: {}", e);
+        Err(e) => {
+            // Dok se daemon pokreće greška je očekivana
+            if DAEMON_STATE.load(Ordering::SeqCst) == DAEMON_READY && !connection_banner_shown() {
+                eprintln!("⚠️ Fetch failed: {}", e);
             }
             // Dok se daemon još pokreće, placeholder ostaje "Connecting…";
             // tek kad start stvarno ne uspe, prikaži grešku.
@@ -368,32 +366,8 @@ pub async fn update_torrent_list(
             if DAEMON_STATE.load(Ordering::SeqCst) != DAEMON_STARTING {
                 set_connection_banner(true);
             }
-            // Update status bar with error state
-            dl_speed_label.borrow().set_text("↓ 0");
-            ul_speed_label.borrow().set_text("↑ 0");
-            count_label.borrow().set_text("0 torrents");
-        }
-        Err(_) => {
-            // Channel receive error - don't spam
-            // Update status bar with error state
-            dl_speed_label.borrow().set_text("↓ 0");
-            ul_speed_label.borrow().set_text("↑ 0");
-            count_label.borrow().set_text("0 torrents");
         }
     }
-}
-
-// Fetch na Tokio runtime-u (ne na GTK niti): torrenter_core::fetch (laki fetch za sve,
-// detalji samo za izabrani, peers, wanted veličine)
-async fn fetch_torrents_and_stats_async(
-    url: &str,
-) -> Result<(Vec<TorrentInfo>, Option<crate::transmission::SessionStats>), String> {
-    let snapshot = torrenter_core::fetch::fetch_snapshot(url, super::types::get_selected_torrent_id()).await?;
-    // Kornjača (alternativni limiti) — dugme u statusnoj traci prati daemon
-    if let Some(alt) = snapshot.alt_speed {
-        crate::ui::status_bar::store_alt_speed(alt);
-    }
-    Ok((snapshot.torrents, snapshot.stats))
 }
 
 /// Updates all sidebar widgets with current data

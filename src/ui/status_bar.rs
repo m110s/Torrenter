@@ -8,9 +8,22 @@ use crate::transmission::AltSpeed;
 static ALT_SPEED: std::sync::Mutex<Option<AltSpeed>> = std::sync::Mutex::new(None);
 
 thread_local! {
+    static BUSY_LABEL: RefCell<Option<gtk::Label>> = const { RefCell::new(None) };
     static TURTLE_BUTTON: RefCell<Option<gtk::ToggleButton>> = const { RefCell::new(None) };
     /// true dok se dugme postavlja programski (da ne pošalje RPC nazad daemonu)
     static TURTLE_SYNCING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// „Transmission is busy (15 s)“ dok odgovor kasni; `None` = odgovorio je
+pub fn show_busy(quiet: Option<std::time::Duration>) {
+    BUSY_LABEL.with(|l| {
+        if let Some(label) = l.borrow().as_ref() {
+            if let Some(quiet) = quiet {
+                label.set_text(&torrenter_core::link::busy_text(quiet));
+            }
+            label.set_visible(quiet.is_some());
+        }
+    });
 }
 
 /// Da li je kornjača uključena (poslednje stanje iz daemona)
@@ -165,6 +178,15 @@ pub fn create_status_bar(
     spacer.set_hexpand(true);
     status_box.append(&spacer);
     
+    let busy = gtk::Label::new(None);
+    busy.add_css_class("dim-label");
+    busy.add_css_class("status-bar-text");
+    busy.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    busy.set_tooltip_text(Some(torrenter_core::link::BUSY_TOOLTIP));
+    busy.set_visible(false);
+    status_box.append(&busy);
+    BUSY_LABEL.with(|l| *l.borrow_mut() = Some(busy));
+
     // Torrent count
     let count_lbl = count_label.borrow();
     count_lbl.add_css_class("dim-label");

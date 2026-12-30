@@ -50,6 +50,7 @@ use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use torrenter_core::config::{self, AppConfig};
+use torrenter_core::link::Update;
 use torrenter_core::sections::{SortCriteria, SortDirection};
 use torrenter_core::transmission::{AltSpeed, SessionStats, TorrentInfo};
 use widgets::{Tip as _, menu_item};
@@ -88,6 +89,8 @@ pub struct AppView {
     pub stats: Option<SessionStats>,
     pub alt: Option<AltSpeed>,
     pub conn: Connection,
+    /// Koliko dugo Transmission ne odgovara (radi, ali čeka disk)
+    pub busy: Option<Duration>,
     /// Bar jedan uspešan fetch (prazna lista tada znači „No torrents“)
     pub loaded: bool,
     pub selected: Option<i32>,
@@ -199,6 +202,7 @@ impl AppView {
             stats: None,
             alt: None,
             conn: Connection::Starting,
+            busy: None,
             loaded: false,
             selected: None,
             selected_index: 0,
@@ -307,14 +311,20 @@ impl AppView {
             loop {
                 let Ok(selected) = this.read_with(cx, |this, _| this.selected) else { break };
                 let url = config::transmission_url();
-                let result = rpc::run(async move {
-                    match tokio::time::timeout(Duration::from_secs(10), torrenter_core::fetch::fetch_snapshot(&url, selected)).await {
-                        Ok(result) => result,
-                        Err(_) => Err("Transmission did not respond within 10 s".to_string()),
+                // Dok Transmission čeka disk, čekamo i mi: lista ostaje, a statusna traka to kaže
+                let mut updates = torrenter_core::link::refresh(rpc::RUNTIME.handle(), url, selected);
+                let result = loop {
+                    match updates.recv().await {
+                        Some(Update::Waiting(quiet)) => {
+                            let _ = this.update(cx, |this, cx| {
+                                this.busy = Some(quiet);
+                                cx.notify();
+                            });
+                        }
+                        Some(Update::Done(result)) => break result,
+                        None => break Err("The request was cancelled".into()),
                     }
-                })
-                .await
-                .unwrap_or_else(|| Err("The request was cancelled".into()));
+                };
 
                 let Ok(pending_check) = this.update_in(cx, |this, window, cx| {
                     let pending = this.apply_snapshot(result, cx);
@@ -385,6 +395,7 @@ impl AppView {
         result: Result<torrenter_core::fetch::Snapshot, String>,
         cx: &mut Context<Self>,
     ) -> Option<Vec<TorrentInfo>> {
+        self.busy = None;
         match result {
             Ok(snap) => {
                 self.conn = Connection::Connected;
@@ -486,7 +497,7 @@ impl AppView {
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
-                .background_spawn(async { torrenter_core::daemon::restart_daemon().map_err(|e| e.to_string()) })
+                .background_spawn(async { torrenter_core::daemon::reconnect().map_err(|e| e.to_string()) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 match result {

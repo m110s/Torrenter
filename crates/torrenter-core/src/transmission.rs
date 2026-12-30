@@ -361,7 +361,7 @@ impl TransmissionClient {
         Ok(Self {
             url: url.to_string(),
             session_id: None,
-            client: reqwest::Client::new(),
+            client: crate::client::http(),
         })
     }
 
