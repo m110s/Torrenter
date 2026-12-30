@@ -71,7 +71,7 @@ For testing: `TT_THEME=dark|light` overrides the theme.
 - [x] Properties (Info, Peers, Trackers, Files with folders, Limits, Health): double click, Enter,
       right-click menu, or the speed limit icon (opens Limits); Ctrl+PageUp / PageDown
 - [x] Own daemon (start, Reconnect, close on exit); installer with the daemon (GitHub Actions)
-- [x] Preferences (General, Downloading, Network): theme, single click, daemon address and
+- [x] Settings as a page of the window (`settings.rs`, building blocks in `settings_ui.rs`), with search: theme, single click, daemon address and
       connection test, DHT / PEX, download folder, speed limits, alternative limits, queue,
       encryption, port, peer limits
 - [x] Piece map (Ctrl+M, title bar button, "Show Piece Map" in the torrent menu)
@@ -80,5 +80,5 @@ For testing: `TT_THEME=dark|light` overrides the theme.
       running window (named pipe)
 - [x] "Download Completed" Windows notification (not for torrents that were already done at
       start); clicking it shows the window
-- [x] Tray icon: Preferences › Keep running in the tray — closing the window hides it; tray
+- [x] Tray icon: Settings › Keep running in the tray — closing the window hides it; tray
       menu Show, Resume All, Pause All, Alternative Speed Limits, Quit

@@ -233,7 +233,7 @@ fn selection_pill(f: &Fluent, key: String) -> impl IntoElement {
         )
 }
 
-/// Top of a dialog with pages (Preferences): the title and the tabs as folders on one
+/// Top of a dialog with pages (Properties): the title and the tabs as folders on one
 /// surface that slowly darkens from the dialog's own color at the top to the line under
 /// the tabs, so the strip has no upper edge. The selected tab has the dialog's color, a
 /// border on top and the sides and no line below, so it opens into the page; accent pill
@@ -492,7 +492,7 @@ pub fn action_button(
         .when(!disabled, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
 }
 
-/// Preferences / dialog row height (Adwaita ActionRow)
+/// Dialog row height (Adwaita ActionRow)
 pub const ROW_HEIGHT: f32 = 55.;
 
 /// Group with a title (and an optional description / suffix), rows in a card

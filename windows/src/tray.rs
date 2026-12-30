@@ -1,6 +1,6 @@
 //! Tray ikonica (Linux: tray.rs sa ksni) — Windows notification area: levi klik
 //! prikazuje prozor, desni daje meni (Show Torrenter, Resume All, Pause All, Alternative
-//! Speed Limits, Quit). Postoji samo kad je uključena opcija Preferences › General ›
+//! Speed Limits, Quit). Postoji samo kad je uključena opcija Settings › General ›
 //! „Keep running in the tray“; tada zatvaranje prozora samo sakrije prozor.
 //!
 //! GPUI nema tray: Shell_NotifyIconW sa sopstvenim (nevidljivim) prozorom u svojoj

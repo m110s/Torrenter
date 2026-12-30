@@ -292,7 +292,7 @@ impl SettingsView {
                         this.daemon = Daemon::Loaded(s);
                     }
                     Err(e) => {
-                        eprintln!("⚠️ Preferences: daemon settings unavailable: {}", e);
+                        eprintln!("⚠️ Settings: daemon settings unavailable: {}", e);
                         this.daemon = Daemon::Unavailable;
                     }
                 }
@@ -667,7 +667,7 @@ impl SettingsView {
         });
         vec![
             Section::new(
-                "Theme",
+                "",
                 vec![Card::new(glyph(icon::COLOR), "Theme").about("System follows the mode set in Windows").keywords("dark light mode colors").below(themes)],
             ),
             Section::new(
@@ -768,7 +768,7 @@ impl SettingsView {
                 ],
             ),
             Section::new(
-                "Turtle",
+                "Temporary limits",
                 vec![
                     Card::new(turtle_icon, "Turtle limits")
                         .about("Other limits for a while, e.g. while you watch something. Also the turtle in the status bar.")

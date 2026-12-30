@@ -114,7 +114,7 @@ pub struct AppView {
     /// (downloaded_ever, uploaded_ever) pri prvom viđenju — „Session“ vrednosti
     pub baseline: HashMap<i32, (i64, i64)>,
     pub app_start: i64,
-    /// Preferences › Open properties with single click (klik na već izabran torrent)
+    /// Settings › Open properties with one click (klik na već izabran torrent)
     pub single_click_open: bool,
     /// Brzine cele sesije (↓, ↑) za grafikon u bočnoj traci, najstarija prva
     pub speed_hist: crate::sidebar::SpeedHistory,
@@ -137,7 +137,7 @@ pub struct AppView {
     pub panel_tab: usize,
     /// Settings preko cele površine prozora (settings.rs)
     pub settings: Option<Entity<settings::SettingsView>>,
-    /// Port dostupan spolja (tab Peers, Preferences › Network)
+    /// Port dostupan spolja (tab Peers, Settings › Network)
     pub port: port::Port,
     /// Limiti za sve torrente iz podešavanja (KB/s, `None` = bez limita)
     pub global_limits: (Option<u32>, Option<u32>),
@@ -160,7 +160,7 @@ pub struct AppView {
     /// Clipboard banner: poslednji viđeni tekst i magnet koji se nudi
     clip_last: String,
     clip_offer: Option<String>,
-    /// Tray ikonica (Preferences › Keep running in the tray)
+    /// Tray ikonica (Settings › Keep running in the tray)
     tray: Option<tray::Tray>,
     refresh_tx: tokio::sync::mpsc::UnboundedSender<()>,
     pub list_scroll: ScrollHandle,
@@ -416,7 +416,7 @@ impl AppView {
                 for t in &self.torrents {
                     self.torrent_hist.entry(t.id).or_default().push(t.rate_download, t.rate_upload);
                 }
-                // Preferences ih upisuje samo u config
+                // Settings ih upisuje samo u config
                 if let Ok(cfg) = AppConfig::load() {
                     self.global_limits = torrenter_core::details::global_limits(&cfg);
                     self.find_problems(&cfg.hidden_problems);
@@ -1288,7 +1288,7 @@ pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
-/// TT_THEME=dark|light (testiranje) > Preferences › Appearance > Windows
+/// TT_THEME=dark|light (testiranje) > Settings › Appearance > Windows
 fn wants_dark(system: WindowAppearance) -> bool {
     match std::env::var("TT_THEME").as_deref() {
         Ok("dark") => return true,

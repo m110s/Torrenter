@@ -1,5 +1,5 @@
 //! Da li je port dostupan spolja (Linux: port_status.rs): zaglavlje Peers taba i red u
-//! Preferences › Network. Test pita spoljni server, pa se ishod pamti (`RECHECK`).
+//! Settings › Network. Test pita spoljni server, pa se ishod pamti (`RECHECK`).
 
 use crate::AppView;
 use crate::rpc;
