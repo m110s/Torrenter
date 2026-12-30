@@ -8,6 +8,7 @@ use crate::fluent::glyph_sized;
 use crate::sidebar::{SpeedHistory, speed_bars};
 use crate::density::{LINE_HEIGHT, TITLE};
 use crate::widgets::{Cell, pair_row_sized, people_cells, sidebar_tabs};
+use torrenter_core::health::Value;
 use torrenter_core::overview::speed_text;
 use torrenter_core::transmission::AltSpeed;
 use torrenter_core::why::Reason;
@@ -387,7 +388,7 @@ impl PropertiesView {
         let peers = details::peers(&self.torrent);
         let a = details::analyze_peers(&self.torrent);
         let seeders = peers.iter().filter(|p| p.is_seeder()).count();
-        let count = |value: String, caption: &'static str, tip: &'static str| {
+        let count_dot = |(value, dot): Value, caption: &'static str, tip: &'static str| {
             div()
                 .id(caption)
                 .tip(tip)
@@ -397,9 +398,10 @@ impl PropertiesView {
                 .flex_col()
                 .items_center()
                 .gap(px(2.))
-                .child(div().font_weight(FontWeight::BOLD).child(value))
+                .child(status_line(dot, value, f).font_weight(FontWeight::BOLD))
                 .child(div().text_xs().text_color(f.text2).truncate().child(caption))
         };
+        let count = |value: String, caption, tip| count_dot((value, None), caption, tip);
         let counts = card(f)
             .flex_none()
             .py(s(d.gap.min(12.)))
@@ -415,7 +417,7 @@ impl PropertiesView {
             ]))
             .child(div().flex().children([
                 count(a.downloading.to_string(), "Downloading", "Peers we are downloading from"),
-                count(details::choking_text(&a), "Choking us", "Peers that refuse to send us data right now"),
+                count_dot(health::choking(&a), "Choking us", "Peers that refuse to send us data right now"),
                 count(a.via_dht.to_string(), "Via DHT", "Peers found through DHT"),
                 count(a.via_pex.to_string(), "Via PEX", "Peers found through peer exchange"),
             ]));
@@ -429,7 +431,7 @@ impl PropertiesView {
     /// "● Port 51413 open" u zaglavlju: od porta zavisi ko može da se poveže. Klik proverava.
     fn port_button(&self, f: &Fluent, cx: &App) -> Option<AnyElement> {
         let app = self.panel.as_ref()?.app.clone();
-        let (open, text, tooltip) = app.read_with(cx, |app, _| (app.port.open(), app.port.text(), app.port.tooltip())).ok()?;
+        let (dot, text, tooltip) = app.read_with(cx, |app, _| (app.port.dot(), app.port.text(), app.port.tooltip())).ok()?;
         let hover = f.subtle_hover;
         Some(
             div()
@@ -444,7 +446,7 @@ impl PropertiesView {
                 .on_click(move |_, _, cx| {
                     let _ = app.update(cx, |app, cx| app.check_port(cx));
                 })
-                .child(status_line(open, text, f))
+                .child(status_line(Some(dot), text, f))
                 .into_any_element(),
         )
     }

@@ -14,6 +14,7 @@ pub mod file_tree;
 pub mod filter;
 pub mod fixes;
 pub mod formatting;
+pub mod health;
 pub mod history;
 pub mod layout;
 pub mod live;

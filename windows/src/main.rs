@@ -644,7 +644,7 @@ impl AppView {
                     cx.show_system_notification(SystemNotification {
                         tag: "download-completed".into(),
                         title: "Download Completed".into(),
-                        body: format!("✅ {}", torrenter_core::truncate_chars(&t.name, 50)).into(),
+                        body: torrenter_core::truncate_chars(&t.name, 50).into(),
                         actions: Vec::new(),
                     });
                 }

@@ -33,22 +33,15 @@ impl PortStatus {
 
     /// "Port 51413 open"; the dot before it shows `open`
     pub fn text(&self) -> String {
-        let state = match self.open {
+        format!("Port {} {}", self.port, self.state())
+    }
+
+    pub fn state(&self) -> &'static str {
+        match self.open {
             Some(true) => "open",
             Some(false) => "closed",
             None => "not checked",
-        };
-        format!("Port {} {}", self.port, state)
-    }
-
-    /// Properties › Health, where every value has such a mark
-    pub fn health_text(&self) -> String {
-        let state = match self.open {
-            Some(true) => "open ✅",
-            Some(false) => "closed ❌",
-            None => "not checked",
-        };
-        format!("{} {}", self.port, state)
+        }
     }
 
     pub fn tooltip(&self) -> String {
@@ -73,7 +66,6 @@ mod tests {
     fn texts() {
         let status = PortStatus { port: 51413, open: Some(true), forwarding: true };
         assert_eq!(status.text(), "Port 51413 open");
-        assert_eq!(status.health_text(), "51413 open ✅");
         assert!(status.tooltip().contains("NAT-PMP): on"));
         assert_eq!(PortStatus { open: None, ..status }.text(), "Port 51413 not checked");
     }

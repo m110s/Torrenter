@@ -5,6 +5,7 @@ use crate::AppView;
 use crate::rpc;
 use gpui_kit::*;
 use std::time::{Duration, Instant};
+use torrenter_core::health::Dot;
 use torrenter_core::port::{PortStatus, RECHECK};
 
 #[derive(Default)]
@@ -24,8 +25,8 @@ impl Port {
     }
 
     /// Boja tačkice; siva dok se proverava
-    pub fn open(&self) -> Option<bool> {
-        self.status.filter(|_| !self.checking).and_then(|s| s.open)
+    pub fn dot(&self) -> Dot {
+        self.status.filter(|_| !self.checking).and_then(|s| s.open).into()
     }
 
     pub fn tooltip(&self) -> String {

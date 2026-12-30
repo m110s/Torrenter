@@ -127,6 +127,8 @@ pub fn create_peers_page_with_refs(
 
     let [connected, seeders, leechers, encrypted, downloading, choking, via_dht, via_pex] =
         <[gtk::Label; 8]>::try_from(labels).expect("count_card: 8 tiles");
+    // Tačkica (svi nas guše) stoji uz broj, ne na ivici pločice
+    choking.set_halign(gtk::Align::Center);
     let widgets = PeersWidgets {
         connected,
         seeders,
@@ -159,7 +161,9 @@ pub fn update_peers_widgets(widgets: &PeersWidgets, torrent: &TorrentInfo) {
     ] {
         label.set_label(&count.to_string());
     }
-    widgets.choking.set_label(&details::choking_text(&analysis));
+    let (text, dot) = torrenter_core::health::choking(&analysis);
+    widgets.choking.set_label(&text);
+    crate::ui::set_status_dot(&widgets.choking, dot);
 
     // ListView: menjaju se samo podaci stavki (vidljivi redovi osveže tekst), bez
     // ponovnog pravljenja redova — pa i bez diranja fokusa i skrola

@@ -6,7 +6,7 @@ use gtk::prelude::*;
 pub fn send_download_completed_notification(app: &libadwaita::Application, torrent_name: &str) {
     let notification = gio::Notification::new("Download Completed");
     // Skraćivanje po znakovima (ranije `&name[..47]` → pad na ćirilici / emoji)
-    notification.set_body(Some(&format!("✅ {}", crate::utils::truncate_chars(torrent_name, 50))));
+    notification.set_body(Some(&crate::utils::truncate_chars(torrent_name, 50)));
     if let Ok(icon) = gio::Icon::for_string("folder-download-symbolic") {
         notification.set_icon(&icon);
     }

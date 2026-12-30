@@ -26,6 +26,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 use torrenter_core::config::{self, AppConfig};
 use torrenter_core::format_size;
+use torrenter_core::health::Dot;
 use torrenter_core::layout::SidebarLayout;
 use torrenter_core::transmission::SessionSettings;
 use torrenter_core::why::SeedGoal;
@@ -576,11 +577,11 @@ impl PreferencesView {
             true,
         );
 
-        let (test_text, test_color) = match self.test {
-            Test::Idle => ("Check if daemon responds", f.text2),
-            Test::Testing => ("Testing connection…", f.text2),
-            Test::Ok => ("✅ Connection successful", f.text2),
-            Test::Failed => ("❌ Connection failed", f.critical),
+        let (test_text, test_dot) = match self.test {
+            Test::Idle => ("Check if daemon responds", None),
+            Test::Testing => ("Testing connection…", Some(Dot::Unknown)),
+            Test::Ok => ("Connection successful", Some(Dot::Good)),
+            Test::Failed => ("Connection failed", Some(Dot::Bad)),
         };
         let testing = self.test == Test::Testing;
         let test = group(
@@ -597,7 +598,7 @@ impl PreferencesView {
                         .flex()
                         .flex_col()
                         .child("Test Connection")
-                        .child(div().text_xs().text_color(test_color).child(test_text)),
+                        .child(status_line(test_dot, test_text, f).text_xs().text_color(f.text2)),
                 )
                 .child(
                     Button::new("test-connection")
@@ -869,10 +870,10 @@ impl PreferencesView {
 impl PreferencesView {
     /// Da li je port dostupan spolja (i u Properties: Classic › Health, Tabs › Peers)
     fn port_status_row(&self, f: &Fluent, cx: &mut Context<Self>) -> AnyElement {
-        let (open, text, checking) =
-            self.app.read_with(cx, |app, _| (app.port.open(), app.port.text(), app.port.checking)).unwrap_or_default();
+        let (dot, text, checking) =
+            self.app.read_with(cx, |app, _| (app.port.dot(), app.port.text(), app.port.checking)).unwrap_or((Dot::Unknown, String::new(), false));
         row()
-            .child(row_title(f, "Port Status", None).child(status_line(open, text, f).text_xs().text_color(f.text2)))
+            .child(row_title(f, "Port Status", None).child(status_line(Some(dot), text, f).text_xs().text_color(f.text2)))
             .child(
                 Button::new("check-port")
                     .ghost()

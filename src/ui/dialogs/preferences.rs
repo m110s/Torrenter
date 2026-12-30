@@ -1,4 +1,5 @@
 use gtk::prelude::*;
+use torrenter_core::health::Dot;
 use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -329,6 +330,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     let test_row = libadwaita::ActionRow::builder()
         .title("Test Connection")
         .subtitle("Check if daemon responds")
+        .css_classes(["dot-subtitle"])
         .build();
 
     let test_button = gtk::Button::builder()
@@ -342,7 +344,8 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
         move |button| {
             button.set_sensitive(false);
             button.set_label("Testing...");
-            test_row.set_subtitle("Testing connection...");
+            test_row.set_subtitle("Testing connection…");
+            crate::ui::set_status_dot(&test_row, Some(Dot::Unknown));
 
             let transmission_url = config.borrow().transmission_url.clone();
             let button = button.clone();
@@ -370,18 +373,9 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
                 button.set_sensitive(true);
                 button.set_label("Test");
 
-                match result {
-                    Ok(true) => {
-                        test_row.set_subtitle("✅ Connection successful");
-                        test_row.add_css_class("success");
-                        test_row.remove_css_class("error");
-                    }
-                    Ok(false) | Err(_) => {
-                        test_row.set_subtitle("❌ Connection failed");
-                        test_row.add_css_class("error");
-                        test_row.remove_css_class("success");
-                    }
-                }
+                let connected = matches!(result, Ok(true));
+                test_row.set_subtitle(if connected { "Connection successful" } else { "Connection failed" });
+                crate::ui::set_status_dot(&test_row, Some(Some(connected).into()));
             });
         }
     });
@@ -875,7 +869,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
                 Some(status) => status.text(),
                 None => "Could not check".to_string(),
             });
-            crate::ui::set_status_dot(&row, state.open());
+            crate::ui::set_status_dot(&row, Some(state.dot()));
             button.set_sensitive(!state.checking);
             true
         }

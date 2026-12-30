@@ -600,8 +600,14 @@ row.status-dot.dot-bad.dot-subtitle label.subtitle {
     background-image: radial-gradient(circle, alpha(@error_color, 0.75) 3px, transparent 4px);
 }
 
+label.status-dot.dot-warning,
+row.status-dot.dot-warning:not(.dot-subtitle) label.title,
+row.status-dot.dot-warning.dot-subtitle label.subtitle {
+    background-image: radial-gradient(circle, #e66100 3px, transparent 4px);
+}
+
 /* Prigušen tekst bez opacity, da tačkica ostane u punoj boji */
-label.status-dot,
+label.dot-dim,
 row.status-dot.dot-subtitle label.subtitle {
     opacity: 1;
     color: alpha(currentColor, 0.6);

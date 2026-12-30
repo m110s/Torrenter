@@ -34,12 +34,17 @@ pub fn inline_row_list(row: &libadwaita::ActionRow) -> gtk::ListBox {
     list
 }
 
-/// Tačkica stanja ispred teksta (zelena / crvena; siva = još se ne zna): trackeri i port.
+/// Tačkica stanja ispred teksta (trackeri, port, Health); `None` = bez nje.
 /// Crta je CSS (`.status-dot`), jer je znak ● u svakom fontu druge veličine.
-pub fn set_status_dot(widget: &impl gtk::prelude::IsA<gtk::Widget>, state: Option<bool>) {
+pub fn set_status_dot(widget: &impl gtk::prelude::IsA<gtk::Widget>, dot: Option<torrenter_core::health::Dot>) {
     use gtk::prelude::*;
-    widget.add_css_class("status-dot");
-    for (class, on) in [("dot-ok", state == Some(true)), ("dot-bad", state == Some(false))] {
+    use torrenter_core::health::Dot;
+    for (class, on) in [
+        ("status-dot", dot.is_some()),
+        ("dot-ok", dot == Some(Dot::Good)),
+        ("dot-warning", dot == Some(Dot::Warning)),
+        ("dot-bad", dot == Some(Dot::Bad)),
+    ] {
         if on {
             widget.add_css_class(class);
         } else {

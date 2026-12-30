@@ -4,14 +4,15 @@
 use gtk::prelude::*;
 use std::cell::RefCell;
 use std::time::Instant;
+use torrenter_core::health::Dot;
 use torrenter_core::port::{PortStatus, RECHECK};
 
 use crate::{get_transmission_client, update_client_session_id};
 
 impl State {
     /// Boja tačkice; siva dok se proverava
-    pub fn open(&self) -> Option<bool> {
-        self.status.filter(|_| !self.checking).and_then(|s| s.open)
+    pub fn dot(&self) -> Dot {
+        self.status.filter(|_| !self.checking).and_then(|s| s.open).into()
     }
 }
 
@@ -90,6 +91,7 @@ pub fn port_button() -> gtk::Button {
     button.add_css_class("flat");
     button.add_css_class("port-status");
     let label = gtk::Label::new(None);
+    label.add_css_class("dot-dim");
     button.set_child(Some(&label));
     button.connect_clicked(|_| check());
     button.connect_map(|_| check_if_old());
@@ -105,7 +107,7 @@ pub fn port_button() -> gtk::Button {
         };
         if let Some(label) = label {
             label.set_label(&text);
-            crate::ui::set_status_dot(&label, state.open());
+            crate::ui::set_status_dot(&label, Some(state.dot()));
         }
         button.set_tooltip_text(tooltip.as_deref());
         button.set_sensitive(!state.checking);

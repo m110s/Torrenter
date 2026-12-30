@@ -1,6 +1,7 @@
 //! Properties texts and parsed lists without UI (Info status, Peers, Trackers, Health),
 //! taken from the GTK Properties tabs. Used by the Windows version.
 
+use crate::health::Dot;
 use crate::config::AppConfig;
 use crate::live::StatusBadge;
 use crate::transmission::{AltSpeed, TorrentInfo};
@@ -177,9 +178,9 @@ pub struct Tracker {
 }
 
 impl Tracker {
-    /// The dot before its name: `None` = not asked yet
-    pub fn state(&self) -> Option<bool> {
-        (self.working || self.last_announce_time > 0).then_some(self.working)
+    /// The dot before its name
+    pub fn dot(&self) -> Dot {
+        (self.working || self.last_announce_time > 0).then_some(self.working).into()
     }
 
     /// Title and text of its row; `full` = the wide list of the Properties dialog
@@ -241,17 +242,6 @@ pub fn tracker_domain(url: &str) -> String {
     host.rsplit_once(':').filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit())).map(|(h, _)| h).unwrap_or(host).to_string()
 }
 
-/// Health › Metadata fetch. Transmission sends 0 for metadataPercentComplete of finished torrents.
-pub fn metadata_text(torrent: &TorrentInfo) -> String {
-    if torrent.percent_done >= 1.0 || torrent.metadata_percent_complete >= 1.0 {
-        "Complete ✅".to_string()
-    } else if torrent.metadata_percent_complete > 0.0 {
-        format!("{:.0}% ⏳", torrent.metadata_percent_complete * 100.0)
-    } else {
-        "Fetching… ⏳".to_string()
-    }
-}
-
 /// Health › Peer Analysis
 #[derive(Default, Clone, Copy, Debug)]
 pub struct PeerAnalysis {
@@ -277,20 +267,6 @@ pub fn analyze_peers(torrent: &TorrentInfo) -> PeerAnalysis {
         }
     }
     a
-}
-
-/// „Choking us“: ⚠️ when every connected peer chokes us
-pub fn choking_text(a: &PeerAnalysis) -> String {
-    if a.total > 0 && a.choking == a.total { format!("{} ⚠️", a.choking) } else { a.choking.to_string() }
-}
-
-pub fn encryption_text(mode: &str) -> String {
-    match mode {
-        "required" => "Required 🔒".to_string(),
-        "preferred" => "Preferred".to_string(),
-        "tolerated" => "Tolerated".to_string(),
-        other => other.to_string(),
-    }
 }
 
 #[cfg(test)]
@@ -355,11 +331,11 @@ mod tests {
             ("tracker.example.org".to_string(), "Just now • Seeders: 5 • Leechers: 0".to_string())
         );
         assert_eq!(tracker.texts(true).1, "Last announce: Just now • Working • Seeders: 5 • Leechers: 0");
-        assert_eq!(tracker.state(), Some(true));
-        assert_eq!(Tracker { working: false, ..tracker.clone() }.state(), Some(false));
+        assert_eq!(tracker.dot(), Dot::Good);
+        assert_eq!(Tracker { working: false, ..tracker.clone() }.dot(), Dot::Bad);
         tracker = Tracker { working: false, last_announce_time: 0, seeders: -1, leechers: -1, ..tracker };
         assert_eq!(tracker.texts(true).1, "Not announced yet • Seeders: – • Leechers: –");
-        assert_eq!(tracker.state(), None);
+        assert_eq!(tracker.dot(), Dot::Unknown);
     }
 
     #[test]

@@ -15,7 +15,7 @@ use crate::density::Density;
 use crate::fluent::{Fluent, fluent, glyph, icon, s};
 use crate::icons::{self, Svg};
 use crate::rpc;
-use crate::widgets::{Cell, Tip as _, card, cell, dialog_tabs, eta_cell, group, pairs, row, row_title, status_line};
+use crate::widgets::{Cell, Tip as _, card, cell, dialog_tabs, eta_cell, group, health_cell, pairs, row, row_title, status_line};
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
@@ -33,6 +33,7 @@ use std::rc::Rc;
 use std::time::Duration;
 use torrenter_core::config::AppConfig;
 use torrenter_core::details::{self, PeerAnalysis};
+use torrenter_core::health;
 use torrenter_core::port::PortStatus;
 use torrenter_core::file_tree::{Check, FileTree, file_name};
 use torrenter_core::transmission::{SessionSettings, TorrentInfo};
@@ -902,7 +903,7 @@ impl PropertiesView {
                     .py(s(6.))
                     .flex()
                     .flex_col()
-                    .child(status_line(t.state(), title, f))
+                    .child(status_line(Some(t.dot()), title, f))
                     .child(div().text_xs().text_color(f.text2).truncate().child(text)),
             )
             .child(
@@ -1340,14 +1341,11 @@ impl PropertiesView {
     fn health_page(&self, f: &Fluent) -> Vec<AnyElement> {
         let t = &self.torrent;
         let a: PeerAnalysis = details::analyze_peers(t);
-        let session = |pick: fn(&SessionSettings, PortStatus) -> String| match &self.session {
-            Session::Loading => "Loading…".to_string(),
-            Session::Unavailable => "Unavailable".to_string(),
-            Session::Loaded(s, port) => pick(s, *port),
+        let [dht, pex, port, encryption] = match &self.session {
+            Session::Loading => std::array::from_fn(|_| ("Loading…".to_string(), None)),
+            Session::Unavailable => std::array::from_fn(|_| ("Unavailable".to_string(), None)),
+            Session::Loaded(s, port) => health::session(s, port),
         };
-        fn on_off(on: bool) -> String {
-            if on { "Enabled ✅".to_string() } else { "Disabled ❌".to_string() }
-        }
         vec![
             group(
                 f,
@@ -1358,12 +1356,12 @@ impl PropertiesView {
                     f,
                     vec![
                         [
-                            cell(icon::DOCUMENT, "Metadata fetch", details::metadata_text(t)),
-                            cell(icon::LOCK, "Private torrent", if t.is_private { "Yes 🔒" } else { "No" }),
+                            health_cell(icon::DOCUMENT, "Metadata fetch", health::metadata(t)),
+                            health_cell(icon::LOCK, "Private torrent", health::private(t)),
                         ],
                         [
-                            cell(icon::WARNING, "Stalled", if t.is_stalled { "Yes ⚠️" } else { "No ✅" }),
-                            cell(icon::ERROR, "Error", if t.error_string.is_empty() { "None ✅".to_string() } else { t.error_string.clone() }),
+                            health_cell(icon::WARNING, "Stalled", health::stalled(t)),
+                            health_cell(icon::ERROR, "Error", health::error(t)),
                         ],
                     ],
                 )
@@ -1379,7 +1377,7 @@ impl PropertiesView {
                 vec![pairs(
                     f,
                     vec![
-                        [cell(icon::PEOPLE, "Total connected", a.total.to_string()), cell(icon::STOP, "Choking us", details::choking_text(&a))],
+                        [cell(icon::PEOPLE, "Total connected", a.total.to_string()), health_cell(icon::STOP, "Choking us", health::choking(&a))],
                         [cell(icon::DOWNLOAD, "Downloading from", a.downloading.to_string()), cell(icon::LOCK, "Encrypted", a.encrypted.to_string())],
                         [cell(icon::NETWORK, "Via DHT", a.via_dht.to_string()), cell(icon::SYNC, "Via PEX", a.via_pex.to_string())],
                     ],
@@ -1397,12 +1395,12 @@ impl PropertiesView {
                     f,
                     vec![
                         [
-                            cell(icon::NETWORK, "DHT", session(|s, _| on_off(s.dht_enabled))),
-                            cell(icon::SYNC, "PEX", session(|s, _| on_off(s.pex_enabled))),
+                            health_cell(icon::NETWORK, "DHT", dht),
+                            health_cell(icon::SYNC, "PEX", pex),
                         ],
                         [
-                            cell(icon::WIFI, "Port", session(|_, port| port.health_text())),
-                            cell(icon::LOCK, "Encryption", session(|s, _| details::encryption_text(&s.encryption))),
+                            health_cell(icon::WIFI, "Port", port),
+                            health_cell(icon::LOCK, "Encryption", encryption),
                         ],
                     ],
                 )

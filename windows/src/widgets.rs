@@ -1,5 +1,6 @@
 //! Small Fluent-style building blocks shared by the tabs.
 
+use torrenter_core::health::{Dot, Value};
 use crate::fluent::{Fluent, glyph, s};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{WindowExt as _, notification::Notification};
@@ -536,19 +537,20 @@ pub fn row() -> Div {
     div().min_h(s(ROW_HEIGHT)).pl(s(12.)).pr(s(8.)).flex().items_center().gap(s(12.))
 }
 
-/// Tačkica stanja (zelena / crvena; siva = još se ne zna) pa tekst: trackeri i port
-pub fn status_line(state: Option<bool>, text: impl Into<SharedString>, f: &Fluent) -> Div {
-    let color = match state {
-        Some(true) => f.success,
-        Some(false) => f.critical.opacity(0.8),
-        None => f.text2.opacity(0.6),
-    };
+/// Tačkica stanja pa tekst: trackeri, port, Health (`None` = samo tekst)
+pub fn status_line(dot: Option<Dot>, text: impl Into<SharedString>, f: &Fluent) -> Div {
+    let color = dot.map(|dot| match dot {
+        Dot::Good => f.success,
+        Dot::Warning => rgb(crate::list::LIMIT_COLOR).into(),
+        Dot::Bad => f.critical.opacity(0.8),
+        Dot::Unknown => f.text2.opacity(0.6),
+    });
     div()
         .flex()
         .items_center()
         .gap(s(7.))
         .min_w_0()
-        .child(div().flex_none().size(s(7.)).rounded_full().bg(color))
+        .when_some(color, |d, color: Hsla| d.child(div().flex_none().size(s(7.)).rounded_full().bg(color)))
         .child(div().min_w_0().truncate().child(text.into()))
 }
 
@@ -569,12 +571,19 @@ pub struct Cell {
     pub title: SharedString,
     pub value: String,
     pub tooltip: Option<String>,
+    /// Tačkica stanja ispred vrednosti
+    pub dot: Option<Dot>,
     /// Vrednost zelenim slovima
     pub success: bool,
 }
 
 pub fn cell(icon: char, title: impl Into<SharedString>, value: impl Into<String>) -> Cell {
-    Cell { icon, title: title.into(), value: value.into(), tooltip: None, success: false }
+    Cell { icon, title: title.into(), value: value.into(), tooltip: None, dot: None, success: false }
+}
+
+/// Red iz `torrenter_core::health`
+pub fn health_cell(icon: char, title: &'static str, (value, dot): Value) -> Cell {
+    Cell { dot, ..cell(icon, title, value) }
 }
 
 /// Koliko peer-ova je povezano, i koliko ih ukupno ima (naslov sadrži zbir)
@@ -640,7 +649,7 @@ fn cells_row<const N: usize>(f: &Fluent, row: [Cell; N], padding: f32) -> Div {
                     .flex()
                     .flex_col()
                     .child(div().truncate().child(c.title))
-                    .child(div().text_xs().text_color(if c.success { f.success } else { f.text2 }).truncate().child(c.value)),
+                    .child(status_line(c.dot, c.value, f).text_xs().text_color(if c.success { f.success } else { f.text2 })),
             )
     }))
 }
