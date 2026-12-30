@@ -1084,7 +1084,8 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &NextPanelTab, window, cx| this.step_panel_tab(true, window, cx)))
             .on_action(cx.listener(|this, _: &PrevPanelTab, window, cx| this.step_panel_tab(false, window, cx)))
             .relative()
-            .bg(f.layer)
+            // Settings: the navigation is a shade darker than the page next to it
+            .bg(if self.settings.is_some() { f.chrome } else { f.layer })
             .font_family(fluent::ui_font())
             .text_color(f.text1)
             .child(window_content)
