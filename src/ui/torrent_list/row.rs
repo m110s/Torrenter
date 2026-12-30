@@ -13,7 +13,6 @@ use crate::transmission::TorrentInfo;
 use crate::ui::dialogs::remove_torrent::show_remove_dialog;
 use crate::ui::sidebar_layout::{self, SidebarLayout};
 
-use super::row_text::create_combined_tooltip;
 use super::types::*;
 use super::wanted_files::*;
 
@@ -123,21 +122,6 @@ impl TorrentRow {
         row.set_margin_start(8);
         row.set_margin_end(8);
 
-        // Kombinovani tooltip (ime + detalji) — računa se pri ulasku mišem
-        let motion = gtk::EventControllerMotion::new();
-        let current_tooltip = current.clone();
-        motion.connect_enter(move |controller, _, _| {
-            if CONTEXT_MENU_OPEN.lock().map(|m| *m).unwrap_or(false) {
-                return;
-            }
-            if let (Some(widget), Some(torrent)) =
-                (controller.widget(), current_tooltip.borrow().as_ref())
-            {
-                widget.set_tooltip_markup(Some(&create_combined_tooltip(torrent)));
-            }
-        });
-        group.add_controller(motion);
-
         // Naslov (ime torrenta) + podnaslov (status, veličina, brzine…)
         let text_box = gtk::Box::new(gtk::Orientation::Vertical, 3);
         text_box.set_valign(gtk::Align::Center);
@@ -152,6 +136,16 @@ impl TorrentRow {
             .xalign(0.0)
             .build();
         title_label.add_css_class("heading");
+        // Puno ime, samo kad je skraćeno i samo dok je miš na njemu. Sve ostalo o torrentu je u
+        // bočnoj traci.
+        title_label.set_has_tooltip(true);
+        title_label.connect_query_tooltip(|label, _, _, _, tooltip| {
+            let shortened = label.layout().is_ellipsized();
+            if shortened {
+                tooltip.set_text(Some(&label.label()));
+            }
+            shortened
+        });
 
         let subtitle_label = gtk::Label::builder()
             .halign(gtk::Align::Start)
@@ -396,17 +390,8 @@ impl TorrentRow {
             None => self.badge.set_visible(false),
         }
 
-        // Veliki tooltip samo za red ispod miša (ostali ga dobiju pri ulasku mišem)
-        let hovered = self.group.state_flags().contains(gtk::StateFlags::PRELIGHT);
-        if !menu_open && hovered {
-            self.group.set_tooltip_markup(Some(&create_combined_tooltip(torrent)));
-        }
-
         // Traka napretka (wanted fajlovi) + boja po statusu
         self.progress_bar.set_fraction(get_effective_progress(torrent));
-        if !menu_open {
-            self.progress_bar.set_tooltip_text(Some(&progress_tooltip(torrent)));
-        }
         let progress_class = match torrent.status {
             4 => Some("downloading"),
             6 => Some("seeding"),
@@ -522,27 +507,6 @@ fn clicked_on_button(widget: &gtk::Widget, x: f64, y: f64) -> bool {
     widget
         .pick(x, y, gtk::PickFlags::DEFAULT)
         .is_some_and(|pick| pick.ancestor(gtk::Button::static_type()).is_some())
-}
-
-fn progress_tooltip(torrent: &TorrentInfo) -> String {
-    let effective_progress = get_effective_progress(torrent);
-    if should_show_wanted_size(torrent) {
-        let wanted_stats = calculate_wanted_files_stats(torrent);
-        format!(
-            "Progress: {:.1}% of wanted files\nWanted: {} of {}\nSkipped: {}",
-            effective_progress * 100.0,
-            crate::utils::format_size(wanted_stats.wanted_downloaded),
-            crate::utils::format_size(wanted_stats.wanted_total_size),
-            crate::utils::format_size(torrent.total_size - wanted_stats.wanted_total_size)
-        )
-    } else {
-        format!(
-            "Progress: {:.1}% complete\nDownloaded: {} of {}",
-            effective_progress * 100.0,
-            crate::utils::format_size(torrent.downloaded_ever),
-            crate::utils::format_size(torrent.total_size)
-        )
-    }
 }
 
 /// ⏸ / ▶ u redu, ili Space

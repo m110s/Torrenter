@@ -357,14 +357,10 @@ impl PropertiesView {
                     f,
                     vec![
                         [
-                            cell(icon::CHEVRON_DOWN, "Download Speed", format_speed(t.rate_download)),
-                            cell(icon::CHEVRON_UP, "Upload Speed", format_speed(t.rate_upload)),
-                        ],
-                        [
                             cell(icon::DOWNLOAD, "Downloaded", size(stats.wanted_downloaded, t.downloaded_ever)),
                             cell(icon::UPLOAD, "Uploaded", format_size(t.uploaded_ever)),
                         ],
-                        [cell(icon::SYNC, "Share Ratio", format!("{:.2}", ratio)), cell(icon::LOCK, "Private", if t.is_private { "Yes 🔒" } else { "No" })],
+                        [cell(icon::SYNC, "Share Ratio", format!("{:.2}", ratio)), cell(icon::FLAG, "Priority", details::priority_text(t.bandwidth_priority))],
                     ],
                 ),
             ),
@@ -382,7 +378,7 @@ impl PropertiesView {
                             cell(icon::PLAY, started, started_text),
                         ],
                         [
-                            cell(icon::CLOCK, "Session Time", started_at.map_or_else(unknown, |d| format_duration(crate::now() - d))),
+                            Cell { tooltip: Some("When data was last downloaded or uploaded".into()), ..cell(icon::HISTORY, "Last Active", details::last_active(t)) },
                             cell(icon::SETTINGS, "Active Time", t.seconds_downloading.map_or_else(unknown, format_duration)),
                         ],
                     ],
@@ -546,11 +542,9 @@ impl PropertiesView {
 
     fn panel_trackers(&self, d: &Density, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let trackers = details::trackers(&self.torrent);
-        let working = trackers.iter().filter(|t| t.working).count();
         let summary = match &self.tracker_busy {
             Some(text) => text.clone(),
-            None if trackers.is_empty() => "No trackers".to_string(),
-            None => format!("{} of {} working", working, trackers.len()),
+            None => details::tracker_summary(&self.torrent),
         };
         let selected = trackers.iter().filter(|t| self.trackers_selected.contains(&t.id)).count();
         let tool = |id: &'static str, symbol: char, color: Hsla, tip: &'static str| {
@@ -705,18 +699,18 @@ impl PropertiesView {
                 "Legend",
                 None,
                 false,
-                card(f)
-                    .overflow_hidden()
-                    .child(divided(
-                        div().h(d.row()).flex_none().flex().child(tile(
-                            img(icons::image(Svg::SpeedLimit, rgb(LIMIT_COLOR).into())).size(s(16.)),
-                            "Speed limit active",
-                            "In the list, when this torrent has its own limit",
-                            f,
-                        )),
-                        f,
-                    ))
-                    .child(div().h(d.row()).flex_none().flex().child(tile(turtle_icon(), "Turtle mode", "In the status bar, slower limits for all torrents", f))),
+                card(f).overflow_hidden().child(
+                    div()
+                        .h(d.row())
+                        .flex_none()
+                        .flex()
+                        .child(
+                            tile(img(icons::image(Svg::SpeedLimit, rgb(LIMIT_COLOR).into())).size(s(16.)), "Own limit", "Icon in the list", f)
+                                .id("legend-limit")
+                                .tip(details::LEGEND_LIMIT),
+                        )
+                        .child(tile(turtle_icon(), "Turtle mode", "In the status bar", f).id("legend-turtle").tip(details::LEGEND_TURTLE)),
+                ),
             ),
         ]);
         page

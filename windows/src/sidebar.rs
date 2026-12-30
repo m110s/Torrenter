@@ -3,13 +3,14 @@
 //! Classic; u izgledu Tabs gore su Properties u tabovima (`properties/panel.rs`), dole sesija.
 
 use crate::AppView;
-use crate::density::{Density, LINE_HEIGHT, TITLE};
+use crate::density::{Density, LINE_HEIGHT, TITLE, TOTALS_CAPTION, TOTALS_VALUE};
 use crate::fluent::{Fluent, glyph, glyph_sized, icon, s};
 use crate::layout::SidebarLayout;
 use crate::properties::panel::{TABS, chart_card};
 use crate::widgets::{Tip as _, card, cell, eta_cell, pair_row, pair_row_sized, pairs, sidebar_tabs};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use torrenter_core::details::{priority_text, ratio_text};
 use torrenter_core::transmission::TorrentInfo;
 use torrenter_core::wanted::*;
 use torrenter_core::{format_duration, format_size, format_speed, format_time_ago};
@@ -33,14 +34,6 @@ impl AppView {
             return self.render_tabs_sidebar(f, width, window, cx).into_any_element();
         }
         let (down, up) = self.session_speeds();
-        let (session_dl, session_ul) = self.session_totals();
-        let active = self
-            .stats
-            .as_ref()
-            .and_then(|s| s.active_torrent_count)
-            .unwrap_or_else(|| self.torrents.iter().filter(|t| t.status == 4 || t.status == 6).count() as i32);
-        let ratio = if session_dl > 0 { session_ul as f64 / session_dl as f64 } else { 0.0 };
-
         let mut content = div()
             .flex()
             .flex_col()
@@ -49,17 +42,8 @@ impl AppView {
             .pt(s(20.))
             .pb(s(24.))
             .when(!self.show_tiles, |d| d.child(section(f, "Session Speed")).child(self.speed_card(f, down, up, None)))
-            .child(section(f, "Session Totals"))
-            .child(pairs(
-                f,
-                vec![
-                    [cell(icon::CHEVRON_DOWN, "Downloaded", format_size(session_dl)), cell(icon::CHEVRON_UP, "Uploaded", format_size(session_ul))],
-                    [
-                        cell(icon::FOLDER, "Active", if active == 1 { "1 torrent".to_string() } else { format!("{} torrents", active) }),
-                        cell(icon::SYNC, "Ratio", format!("{:.2}", ratio)),
-                    ],
-                ],
-            ))
+            .child(section(f, "Totals"))
+            .child(self.totals_card(f))
             .child(div().my(s(12.)).h(px(1.)).bg(f.stroke))
             .child(section(f, "Selected Torrent"));
 
@@ -159,41 +143,48 @@ impl AppView {
             .into_any_element()
     }
 
-    /// Session (od pokretanja aplikacije) i Total (svi torrenti u listi): preuzeto, poslato, odnos
+    /// Session (od pokretanja aplikacije) i Total (svi torrenti u listi): dve kolone kao Torrent
+    /// Speed, u svakoj naziv i odnos, a ispod preuzeto i poslato krupnim slovima
     fn totals_card(&self, f: &Fluent) -> impl IntoElement {
         let total = self.torrents.iter().fold((0, 0), |(d, u), t| (d + t.downloaded_ever, u + t.uploaded_ever));
-        let line = |title: &'static str, tip: &'static str, (down, up): (i64, i64)| {
-            let ratio = if down > 0 { up as f64 / down as f64 } else { 0.0 };
-            let value = |symbol: char, text: String| {
+        let column = |title: &'static str, tip: &'static str, (down, up): (i64, i64)| {
+            let value = |symbol: char, bytes: i64| {
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .h(s(TOTALS_VALUE))
                     .flex()
                     .items_center()
-                    .gap(s(6.))
-                    .child(glyph_sized(symbol, 14.).text_color(f.accent))
-                    .child(div().truncate().child(text))
+                    .gap(s(8.))
+                    .child(glyph_sized(symbol, 12.).text_color(f.accent))
+                    .child(div().min_w_0().text_size(s(17.)).font_weight(FontWeight::BOLD).truncate().child(format_size(bytes)))
             };
             div()
                 .id(title)
                 .tip(tip)
-                .h(s(20.))
+                .flex_1()
+                .min_w_0()
                 .flex()
-                .items_center()
-                .gap(s(8.))
-                .child(div().w(s(58.)).flex_none().font_weight(FontWeight::BOLD).child(title))
-                .child(value(icon::CHEVRON_DOWN, format_size(down)))
-                .child(value(icon::CHEVRON_UP, format_size(up)))
-                .child(value(icon::SYNC, format!("{:.2}", ratio)))
+                .flex_col()
+                .gap(s(4.))
+                .child(
+                    div()
+                        .h(s(TOTALS_CAPTION))
+                        .flex()
+                        .items_center()
+                        .gap(s(6.))
+                        .text_xs()
+                        .child(div().flex_1().font_weight(FontWeight::BOLD).child(title))
+                        .child(div().flex_none().text_color(f.text2).child(ratio_text(down, up))),
+                )
+                .child(value(icon::CHEVRON_DOWN, down))
+                .child(value(icon::CHEVRON_UP, up))
         };
         card(f)
-            .px(s(12.))
-            .py(s(10.))
+            .p(s(12.))
+            .line_height(relative(LINE_HEIGHT))
             .flex()
-            .flex_col()
-            .gap(s(8.))
-            .child(line("Session", "Since Torrenter was started", self.session_totals()))
-            .child(line("Total", "All torrents in the list, since they were added", total))
+            .gap(s(20.))
+            .child(column("Session", "Since Torrenter was started", self.session_totals()))
+            .child(column("Total", "All torrents in the list, since they were added", total))
     }
 
     /// Session Speed: ↓ / ↑ i ispod svake stubići za poslednji minut (kao Argus
@@ -257,7 +248,8 @@ impl AppView {
         } else {
             "—".to_string()
         };
-        let active = t.activity_date.filter(|d| *d > 0).map(format_time_ago).unwrap_or_else(|| "—".into());
+        // Isto kao Linux: ukupno vreme preuzimanja
+        let active = t.seconds_downloading.filter(|s| *s > 0).map(format_duration).unwrap_or_else(|| "—".into());
 
         let history = self.torrent_hist.get(&t.id);
         let [down, up] = [false, true].map(|upload| history.map(|h| h.series(upload)).unwrap_or_default());
@@ -284,7 +276,7 @@ impl AppView {
                     [cell(icon::CHEVRON_DOWN, "Total DL", format_size(t.downloaded_ever)), cell(icon::CHEVRON_UP, "Total UL", format_size(t.uploaded_ever))],
                     [
                         cell(icon::SYNC, "Ratio", format!("{:.2}", ratio)),
-                        cell(icon::CLOCK, "Time", t.seconds_downloading.map(format_duration).unwrap_or_else(|| "—".into())),
+                        cell(icon::FLAG, "Priority", priority_text(t.bandwidth_priority)),
                     ],
                 ],
             ))
@@ -301,7 +293,7 @@ impl AppView {
                 f,
                 vec![
                     [cell(icon::CALENDAR, "Added", added), cell(icon::PLAY, "Started", started)],
-                    [eta_cell(finished, eta), cell(icon::SYNC, "Active", active)],
+                    [eta_cell(finished, eta), cell(icon::SETTINGS, "Active Time", active)],
                 ],
             ))
     }

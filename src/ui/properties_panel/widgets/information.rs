@@ -4,12 +4,12 @@
 
 use gtk::prelude::*;
 use libadwaita::prelude::*;
-use torrenter_core::details::status_text;
+use torrenter_core::details::{last_active, priority_text, status_text};
 use torrenter_core::why::{availability_text, swarm_text, AVAILABILITY_TIP, SWARM_TIP};
 
 use crate::transmission::TorrentInfo;
 use crate::ui::why_row::WhyRow;
-use crate::utils::{format_size, format_speed};
+use crate::utils::format_size;
 
 use crate::ui::dialogs::torrent_properties::helpers::{format_duration, format_eta, format_time_ago};
 use crate::ui::dialogs::torrent_properties::widgets::files::wanted_stats::{
@@ -64,26 +64,22 @@ pub fn create_information_page_with_refs(
     page.add(&name_group);
 
     let transfer_group = libadwaita::PreferencesGroup::builder().title("Transfer").build();
-    let download_speed = libadwaita::ActionRow::builder().title("Download Speed").build();
-    prefix_icon(&download_speed, "network-transmit-symbolic", "status-icon-download");
-    let upload_speed = libadwaita::ActionRow::builder().title("Upload Speed").build();
-    prefix_icon(&upload_speed, "network-transmit-symbolic", "status-icon-upload");
     let downloaded = tile("Downloaded", "go-down-symbolic");
     let uploaded = tile("Uploaded", "go-up-symbolic");
     let ratio = tile("Share Ratio", "view-dual-symbolic");
-    let private = tile("Private", "channel-secure-symbolic");
-    transfer_group.add(&pair(&download_speed, &upload_speed));
+    let priority = tile("Priority", "torrenter-priority-symbolic");
     transfer_group.add(&pair(&downloaded, &uploaded));
-    transfer_group.add(&pair(&ratio, &private));
+    transfer_group.add(&pair(&ratio, &priority));
     page.add(&transfer_group);
 
     let timeline_group = libadwaita::PreferencesGroup::builder().title("Timeline").build();
     let added = tile("Added", "document-new-symbolic");
     let started = tile("Started", "media-playback-start-symbolic");
-    let session_time = tile("Session Time", "preferences-system-time-symbolic");
+    let last_active = tile("Last Active", "document-open-recent-symbolic");
+    last_active.set_tooltip_text(Some("When data was last downloaded or uploaded"));
     let active_time = tile("Active Time", "applications-system-symbolic");
     timeline_group.add(&pair(&added, &started));
-    timeline_group.add(&pair(&session_time, &active_time));
+    timeline_group.add(&pair(&last_active, &active_time));
     page.add(&timeline_group);
 
     let widgets = InfoWidgets {
@@ -95,15 +91,13 @@ pub fn create_information_page_with_refs(
         eta,
         swarm,
         availability,
-        download_speed,
-        upload_speed,
         downloaded,
         uploaded,
         ratio,
-        private,
+        priority,
         added,
         started,
-        session_time,
+        last_active,
         active_time,
         chart,
     };
@@ -123,12 +117,6 @@ pub fn update_info_widgets(widgets: &InfoWidgets, torrent: &TorrentInfo) {
     widgets
         .progress
         .set_subtitle(&format!("{:.1}% complete", progress * 100.0));
-    widgets
-        .download_speed
-        .set_subtitle(&format_speed(torrent.rate_download));
-    widgets
-        .upload_speed
-        .set_subtitle(&format_speed(torrent.rate_upload));
 
     let size = |wanted_bytes: i64, all_bytes: i64| {
         if show_wanted {
@@ -153,9 +141,7 @@ pub fn update_info_widgets(widgets: &InfoWidgets, torrent: &TorrentInfo) {
         None => 0.0,
     };
     widgets.ratio.set_subtitle(&format!("{:.2}", ratio));
-    widgets
-        .private
-        .set_subtitle(if torrent.is_private { "Yes 🔒" } else { "No" });
+    widgets.priority.set_subtitle(priority_text(torrent.bandwidth_priority));
 
     let eta = match torrent.eta {
         Some(eta) => format_eta(eta),
@@ -188,13 +174,7 @@ pub fn update_info_widgets(widgets: &InfoWidgets, torrent: &TorrentInfo) {
     widgets.started.set_title(title);
     widgets.started.set_subtitle(&text);
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-    widgets
-        .session_time
-        .set_subtitle(&started_at.map_or_else(unknown, |start| format_duration(now - start)));
+    widgets.last_active.set_subtitle(&last_active(torrent));
     widgets
         .active_time
         .set_subtitle(&torrent.seconds_downloading.map_or_else(unknown, format_duration));

@@ -10,16 +10,14 @@ pub struct InfoWidgets {
     pub eta: libadwaita::ActionRow,
     pub swarm: libadwaita::ActionRow,
     pub availability: libadwaita::ActionRow,
-    pub download_speed: libadwaita::ActionRow,
-    pub upload_speed: libadwaita::ActionRow,
     pub downloaded: libadwaita::ActionRow,
     pub uploaded: libadwaita::ActionRow,
     pub ratio: libadwaita::ActionRow,
-    pub private: libadwaita::ActionRow,
+    pub priority: libadwaita::ActionRow,
     pub added: libadwaita::ActionRow,
     /// "Started" ili "Completed"
     pub started: libadwaita::ActionRow,
-    pub session_time: libadwaita::ActionRow,
+    pub last_active: libadwaita::ActionRow,
     pub active_time: libadwaita::ActionRow,
     pub chart: super::speed_chart::TorrentSpeedChart,
 }
@@ -42,7 +40,7 @@ pub struct PeersWidgets {
 
 #[derive(Clone)]
 pub struct TrackersWidgets {
-    /// "1 of 2 working" u zaglavlju grupe
+    /// "1 of 2 working" (i "Private") u zaglavlju grupe
     pub tracker_summary: gtk::Label,
     // Individual tracker widget references za refresh
     #[allow(dead_code)]

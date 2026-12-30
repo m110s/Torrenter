@@ -248,7 +248,6 @@ impl AppView {
                     this.select(id, cx);
                 }),
             )
-            .when(tips, |d| d.tip(tooltip_text(t)))
             .child(
                 div()
                     .flex()
@@ -274,7 +273,7 @@ impl AppView {
                                             .font_weight(FontWeight::BOLD)
                                             .truncate()
                                             .when(selected, |d| d.text_color(accent))
-                                            .child(t.name.clone()),
+                                            .child(name_text(t, tips)),
                                     )
                                     .when_some(StatusBadge::of(t), |d, badge| d.child(render_badge(id, badge, tips, f))),
                             )
@@ -793,50 +792,16 @@ fn speed_limit_tooltip(t: &TorrentInfo) -> String {
     )
 }
 
-/// Veliki tooltip reda (Linux: row_text::create_combined_tooltip, bez markup-a)
-fn tooltip_text(t: &TorrentInfo) -> String {
-    let mut lines = vec![t.name.clone(), String::new()];
-    let progress = (get_effective_progress(t) * 100.0) as u32;
-    let progress_text = if t.percent_done >= 1.0 || t.status == 6 {
-        "Completed".to_string()
-    } else {
-        format!("{} of {} ({}%)", format_size(t.downloaded_ever), format_size(t.total_size), progress)
-    };
-    lines.push(format!("Progress: {}", progress_text));
-    if should_show_wanted_size(t) {
-        lines.push(format!("Size: {} ✴️ (wanted files only)", format_size(calculate_wanted_files_stats(t).wanted_total_size)));
-    } else {
-        lines.push(format!("Size: {}", format_size(t.total_size)));
-    }
-    if t.rate_download > 0 {
-        lines.push(format!("Download Speed: {}", format_speed(t.rate_download)));
-    }
-    if t.rate_upload > 0 {
-        lines.push(format!("Upload Speed: {}", format_speed(t.rate_upload)));
-    }
-    if let Some((seed, leech)) = peer_counts(t).filter(|(s, l)| s + l > 0) {
-        lines.push(format!("Connected Peers: {} total", seed + leech));
-        lines.push(format!("  • {} Seeders (100% complete)", seed));
-        lines.push(format!("  • {} Leechers (downloading)", leech));
-    }
-    if t.status == 4 {
-        let eta = get_eta_info_with_wanted_support(t);
-        if eta != "Unknown" && eta != "Complete" {
-            lines.push(format!("Estimated Time: {}", eta));
-        }
-    }
-    if t.error > 0 && !t.error_string.is_empty() {
-        lines.push(format!("Error: {}", t.error_string));
-    }
-    lines.push(format!(
-        "Priority: {}",
-        match t.bandwidth_priority {
-            1 => "High",
-            -1 => "Low",
-            _ => "Normal",
-        }
-    ));
-    lines.join("\n")
+/// Ime torrenta. Tooltip (puno ime) ima samo kad je skraćeno i samo dok je miš na njemu; sve
+/// ostalo o torrentu je u bočnoj traci (Linux: `connect_query_tooltip` u row.rs).
+fn name_text(t: &TorrentInfo, tips: bool) -> InteractiveText {
+    let name = SharedString::from(t.name.clone());
+    let text = StyledText::new(name.clone());
+    let layout = text.layout().clone();
+    InteractiveText::new(("name", t.id as u64), text).tooltip(move |_, window, cx| {
+        let shortened = layout.text() != name.as_ref();
+        (tips && shortened).then(|| gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(window, cx))
+    })
 }
 
 /// Otvoren meni desnog klika (`AppView::ctx_menu`)

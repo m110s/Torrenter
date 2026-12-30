@@ -31,6 +31,35 @@ pub fn last_upload(t: &TorrentInfo) -> String {
     format!("last upload {}", if ago == "Just now" { "just now" } else { &ago })
 }
 
+/// When data last moved in either direction
+pub fn last_active(t: &TorrentInfo) -> String {
+    t.activity_date.filter(|d| *d > 0).map_or_else(|| "Never".to_string(), crate::formatting::format_time_ago)
+}
+
+/// Bandwidth priority (`bandwidthPriority`)
+pub fn priority_text(priority: i32) -> &'static str {
+    match priority {
+        1 => "High",
+        -1 => "Low",
+        _ => "Normal",
+    }
+}
+
+/// Uploaded / downloaded; there is no ratio before anything was downloaded
+pub fn ratio_text(downloaded: i64, uploaded: i64) -> String {
+    if downloaded > 0 { format!("Ratio {:.2}", uploaded as f64 / downloaded as f64) } else { "Ratio —".to_string() }
+}
+
+/// Header of the tracker list. Peers of a private torrent come only from its trackers.
+pub fn tracker_summary(t: &TorrentInfo) -> String {
+    let trackers = trackers(t);
+    let private = if t.is_private { "Private • " } else { "" };
+    if trackers.is_empty() {
+        return format!("{private}No trackers");
+    }
+    format!("{private}{} of {} working", trackers.iter().filter(|t| t.working).count(), trackers.len())
+}
+
 /// Circle in front of the progress: 🟢 complete, 🟠 ≥ 50 %, 🟡 > 0, ⚪ 0
 pub fn progress_circle(progress: f64) -> &'static str {
     if progress >= 1.0 {
@@ -105,6 +134,10 @@ pub fn problem(torrent: &TorrentInfo) -> Option<(&'static str, String, bool)> {
     }
     (!torrent.error_string.is_empty()).then(|| ("Tracker warning", torrent.error_string.clone(), false))
 }
+
+/// Tooltips of the legend in the Limits tab
+pub const LEGEND_LIMIT: &str = "Shown in the list when a torrent has its own speed limit";
+pub const LEGEND_TURTLE: &str = "Slower limits for all torrents, turned on in the status bar";
 
 /// Limits (KB/s) from Preferences: (download, upload)
 pub fn global_limits(config: &AppConfig) -> (Option<u32>, Option<u32>) {
@@ -253,6 +286,29 @@ mod tests {
         // The activity is its own download
         assert_eq!(text(now - 9 * 86400 + 2, now - 9 * 86400, 50), "no uploads since it finished");
         assert_eq!(text(0, 0, 0), "no uploads yet");
+    }
+
+    #[test]
+    fn ratio_needs_a_download() {
+        assert_eq!(ratio_text(200, 640), "Ratio 3.20");
+        assert_eq!(ratio_text(0, 640), "Ratio —");
+    }
+
+    #[test]
+    fn private_is_written_next_to_the_trackers() {
+        let text = |private: bool, stats: serde_json::Value| {
+            tracker_summary(
+                &serde_json::from_value(serde_json::json!({
+                    "id": 1, "name": "Test", "status": 6, "percentDone": 1.0, "totalSize": 100, "rateDownload": 0,
+                    "rateUpload": 0, "downloadedEver": 0, "uploadedEver": 0, "isPrivate": private, "trackerStats": stats,
+                }))
+                .unwrap(),
+            )
+        };
+        let two = serde_json::json!([{ "id": 0, "lastAnnounceSucceeded": true }, { "id": 1, "lastAnnounceSucceeded": false }]);
+        assert_eq!(text(false, two.clone()), "1 of 2 working");
+        assert_eq!(text(true, two), "Private • 1 of 2 working");
+        assert_eq!(text(false, serde_json::json!([])), "No trackers");
     }
 
     #[test]

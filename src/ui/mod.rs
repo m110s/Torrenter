@@ -8,6 +8,7 @@ pub mod port_status;
 pub mod properties_panel;
 pub mod sidebar;
 pub mod sidebar_tabs;
+pub mod totals_card;
 pub mod sidebar_layout;
 pub mod status_bar;
 pub mod tiles;

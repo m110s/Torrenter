@@ -10,6 +10,7 @@ use super::properties_panel::widgets::speed_chart::TorrentSpeedChart;
 use super::dialogs::add_torrent::show_add_dialog;
 use super::inline_row_list;
 use super::sidebar_tabs::{create_tabs_content, TabsWidgets};
+use super::totals_card::TotalsCard;
 use super::sidebar_layout::SidebarLayout;
 use crate::config::AppConfig;
 
@@ -105,11 +106,8 @@ pub struct SidebarWidgets {
     /// Izgled Tabs (vidi sidebar_layout.rs); sva ostala polja su Classic
     pub tabs: TabsWidgets,
 
-    // Session Totals
-    pub session_downloaded: libadwaita::ActionRow,
-    pub session_uploaded: libadwaita::ActionRow,
-    pub session_active: libadwaita::ActionRow,
-    pub session_ratio: libadwaita::ActionRow,
+    // Totals
+    pub totals: TotalsCard,
 
     // Torrent Info
     pub torrent_file: super::why_row::WhyRow,
@@ -123,7 +121,7 @@ pub struct SidebarWidgets {
     pub torrent_total_dl: libadwaita::ActionRow,
     pub torrent_total_ul: libadwaita::ActionRow,
     pub torrent_ratio: libadwaita::ActionRow,
-    pub torrent_time: libadwaita::ActionRow,
+    pub torrent_priority: libadwaita::ActionRow,
 
     // Torrent Speed Limits
     pub torrent_speed_dl: libadwaita::ActionRow,
@@ -239,7 +237,7 @@ fn create_sidebar_header(
     header_bar
 }
 
-/// Izgled Classic: Session Speed, Session Totals i podaci izabranog torrenta
+/// Izgled Classic: Session Speed, Session / Total i podaci izabranog torrenta
 fn create_classic_content(speed_chart: SpeedChart, tabs: TabsWidgets) -> (gtk::Box, SidebarWidgets) {
     let content_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
     content_box.set_margin_start(12);
@@ -252,10 +250,11 @@ fn create_classic_content(speed_chart: SpeedChart, tabs: TabsWidgets) -> (gtk::B
         create_session_speed_section(&speed_chart);
     content_box.append(&speed_section);
 
-    // 2. Session Statistics Section
-    let (stats_section, session_downloaded, session_uploaded, session_active, session_ratio) =
-        create_session_statistics_section();
-    content_box.append(&stats_section);
+    // 2. Session i Total
+    let totals = TotalsCard::new();
+    let totals_group = libadwaita::PreferencesGroup::builder().title("Totals").build();
+    totals_group.add(&totals.root);
+    content_box.append(&totals_group);
 
     // 3. Torrent Statistics Section
     let (torrent_section, torrent_file, torrent_chart, torrent_size, torrent_progress) =
@@ -270,7 +269,7 @@ fn create_classic_content(speed_chart: SpeedChart, tabs: TabsWidgets) -> (gtk::B
         torrent_total_dl,
         torrent_total_ul,
         torrent_ratio,
-        torrent_time,
+        torrent_priority,
     ) = create_transfer_statistics_section();
     content_box.append(&transfer_section);
 
@@ -289,10 +288,7 @@ fn create_classic_content(speed_chart: SpeedChart, tabs: TabsWidgets) -> (gtk::B
         session_upload_speed,
         speed_chart,
         tabs,
-        session_downloaded,
-        session_uploaded,
-        session_active,
-        session_ratio,
+        totals,
         torrent_file,
         torrent_chart,
         torrent_size,
@@ -302,7 +298,7 @@ fn create_classic_content(speed_chart: SpeedChart, tabs: TabsWidgets) -> (gtk::B
         torrent_total_dl,
         torrent_total_ul,
         torrent_ratio,
-        torrent_time,
+        torrent_priority,
         torrent_speed_dl,
         torrent_speed_ul,
         torrent_added,
@@ -459,88 +455,6 @@ pub fn draw_speed_bars(
     let _ = cr.fill();
 }
 
-/// Creates Session Statistics section with 4 fields in 2x2 grid
-fn create_session_statistics_section() -> (
-    gtk::Widget,
-    libadwaita::ActionRow,
-    libadwaita::ActionRow,
-    libadwaita::ActionRow,
-    libadwaita::ActionRow,
-) {
-    let stats_group = libadwaita::PreferencesGroup::new();
-    stats_group.set_title("Session Totals");
-
-    // Red 1: Downloaded | Uploaded
-    let transfer_container = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    transfer_container.set_homogeneous(true);
-    transfer_container.set_margin_start(0);
-    transfer_container.set_margin_end(0);
-
-    let downloaded_row = libadwaita::ActionRow::builder()
-        .title("Downloaded")
-        .subtitle("0 B")
-        .build();
-    let dl_icon = gtk::Image::from_icon_name("go-down-symbolic");
-    dl_icon.set_pixel_size(20);
-    dl_icon.add_css_class("status-icon");
-    downloaded_row.add_prefix(&dl_icon);
-
-    let uploaded_row = libadwaita::ActionRow::builder()
-        .title("Uploaded")
-        .subtitle("0 B")
-        .build();
-    let ul_icon = gtk::Image::from_icon_name("go-up-symbolic");
-    ul_icon.set_pixel_size(20);
-    ul_icon.add_css_class("status-icon");
-    uploaded_row.add_prefix(&ul_icon);
-
-    transfer_container.append(&inline_row_list(&downloaded_row));
-    transfer_container.append(&inline_row_list(&uploaded_row));
-
-    let transfer_main_row = libadwaita::ActionRow::new();
-    transfer_main_row.set_child(Some(&transfer_container));
-    stats_group.add(&transfer_main_row);
-
-    // Red 2: Active Torrents | Ratio
-    let activity_container = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    activity_container.set_homogeneous(true);
-    activity_container.set_margin_start(0);
-    activity_container.set_margin_end(0);
-
-    let active_row = libadwaita::ActionRow::builder()
-        .title("Active")
-        .subtitle("0 torrents")
-        .build();
-    let active_icon = gtk::Image::from_icon_name("folder-symbolic");
-    active_icon.set_pixel_size(20);
-    active_icon.add_css_class("status-icon");
-    active_row.add_prefix(&active_icon);
-
-    let ratio_row = libadwaita::ActionRow::builder()
-        .title("Ratio")
-        .subtitle("0.00")
-        .build();
-    let ratio_icon = gtk::Image::from_icon_name("view-dual-symbolic");
-    ratio_icon.set_pixel_size(20);
-    ratio_icon.add_css_class("status-icon");
-    ratio_row.add_prefix(&ratio_icon);
-
-    activity_container.append(&inline_row_list(&active_row));
-    activity_container.append(&inline_row_list(&ratio_row));
-
-    let activity_main_row = libadwaita::ActionRow::new();
-    activity_main_row.set_child(Some(&activity_container));
-    stats_group.add(&activity_main_row);
-
-    (
-        stats_group.upcast(),
-        downloaded_row,
-        uploaded_row,
-        active_row,
-        ratio_row,
-    )
-}
-
 /// Creates Torrent Statistics section with selected torrent info
 fn create_torrent_statistics_section() -> (
     gtk::Widget,
@@ -690,11 +604,11 @@ fn create_transfer_statistics_section() -> (
     total_main_row.set_child(Some(&total_container));
     transfer_group.add(&total_main_row);
 
-    // Red 3: Ratio | Time
-    let ratio_time_container = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    ratio_time_container.set_homogeneous(true);
-    ratio_time_container.set_margin_start(0);
-    ratio_time_container.set_margin_end(0);
+    // Red 3: Ratio | Priority
+    let ratio_priority_container = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    ratio_priority_container.set_homogeneous(true);
+    ratio_priority_container.set_margin_start(0);
+    ratio_priority_container.set_margin_end(0);
 
     let ratio_row = libadwaita::ActionRow::builder()
         .title("Ratio")
@@ -705,21 +619,21 @@ fn create_transfer_statistics_section() -> (
     ratio_icon.add_css_class("status-icon");
     ratio_row.add_prefix(&ratio_icon);
 
-    let time_row = libadwaita::ActionRow::builder()
-        .title("Time")
-        .subtitle("0:00:00")
+    let priority_row = libadwaita::ActionRow::builder()
+        .title("Priority")
+        .subtitle("—")
         .build();
-    let time_icon = gtk::Image::from_icon_name("preferences-system-time-symbolic");
-    time_icon.set_pixel_size(20);
-    time_icon.add_css_class("status-icon");
-    time_row.add_prefix(&time_icon);
+    let priority_icon = gtk::Image::from_icon_name("torrenter-priority-symbolic");
+    priority_icon.set_pixel_size(20);
+    priority_icon.add_css_class("status-icon");
+    priority_row.add_prefix(&priority_icon);
 
-    ratio_time_container.append(&inline_row_list(&ratio_row));
-    ratio_time_container.append(&inline_row_list(&time_row));
+    ratio_priority_container.append(&inline_row_list(&ratio_row));
+    ratio_priority_container.append(&inline_row_list(&priority_row));
 
-    let ratio_time_main_row = libadwaita::ActionRow::new();
-    ratio_time_main_row.set_child(Some(&ratio_time_container));
-    transfer_group.add(&ratio_time_main_row);
+    let ratio_priority_main_row = libadwaita::ActionRow::new();
+    ratio_priority_main_row.set_child(Some(&ratio_priority_container));
+    transfer_group.add(&ratio_priority_main_row);
 
     (
         transfer_group.upcast(),
@@ -728,7 +642,7 @@ fn create_transfer_statistics_section() -> (
         total_dl_row,
         total_ul_row,
         ratio_row,
-        time_row,
+        priority_row,
     )
 }
 
@@ -832,7 +746,7 @@ fn create_timeline_section() -> (
     eta_row.add_prefix(&eta_icon);
 
     let active_row = libadwaita::ActionRow::builder()
-        .title("Active")
+        .title("Active Time")
         .subtitle("—")
         .build();
     let active_icon = gtk::Image::from_icon_name("applications-system-symbolic");

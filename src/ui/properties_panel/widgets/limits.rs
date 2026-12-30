@@ -4,7 +4,9 @@ use libadwaita::prelude::*;
 use crate::transmission::TorrentInfo;
 use crate::{get_transmission_client, update_client_session_id};
 
-use torrenter_core::details::{effective_limits, global_limits};
+use torrenter_core::details::{effective_limits, global_limits, LEGEND_LIMIT, LEGEND_TURTLE};
+
+use crate::ui::torrent_list::types::LIMIT_ICON_NAME;
 use torrenter_core::why::SeedGoal;
 
 use crate::ui::seed_goal::SeedGoalRow;
@@ -236,24 +238,21 @@ pub fn create_limits_page_with_refs(
 
     // Legenda: iste ikonice kao u listi i u statusnoj traci
     let legend_group = libadwaita::PreferencesGroup::builder().title("Legend").build();
-    for (title, text, icon, class) in [
-        (
-            "Speed limit active",
-            "In the list, when this torrent has its own limit",
-            crate::ui::torrent_list::types::LIMIT_ICON_NAME,
-            "limit-indicator",
-        ),
-        (
-            "Turtle mode",
-            "In the status bar, slower limits for all torrents",
-            TURTLE_ICON,
-            "status-icon",
-        ),
-    ] {
-        let row = libadwaita::ActionRow::builder().title(title).subtitle(text).build();
+    let entry = |title: &str, text: &str, tooltip: &str, icon: &str, class: &str| {
+        let row = libadwaita::ActionRow::builder()
+            .title(title)
+            .subtitle(text)
+            .title_lines(1)
+            .subtitle_lines(1)
+            .tooltip_text(tooltip)
+            .build();
         prefix_icon(&row, icon, class);
-        legend_group.add(&row);
-    }
+        row
+    };
+    legend_group.add(&pair(
+        &entry("Own limit", "Icon in the list", LEGEND_LIMIT, LIMIT_ICON_NAME, "limit-indicator"),
+        &entry("Turtle mode", "In the status bar", LEGEND_TURTLE, TURTLE_ICON, "status-icon"),
+    ));
     page.add(&legend_group);
 
     let widgets = LimitsWidgets { global_down, global_up, turtle_down, turtle_up, chart, seed_goal };

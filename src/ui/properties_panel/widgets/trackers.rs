@@ -162,21 +162,9 @@ pub fn is_removing_trackers(label: &gtk::Label) -> bool {
     label.has_css_class(REMOVING_CLASS)
 }
 
-/// "1 of 2 working" u zaglavlju grupe
+/// "1 of 2 working" (i "Private") u zaglavlju grupe
 pub fn set_tracker_summary(label: &gtk::Label, torrent: &TorrentInfo) {
-    let text = match (&torrent.tracker_stats, &torrent.trackers) {
-        (Some(stats), _) if stats.is_empty() => "No trackers".to_string(),
-        (Some(stats), _) => {
-            let working = stats
-                .iter()
-                .filter(|t| t.get("lastAnnounceSucceeded").and_then(|s| s.as_bool()).unwrap_or(false))
-                .count();
-            format!("{} of {} working", working, stats.len())
-        }
-        (None, Some(trackers)) => format!("{} total", trackers.len()),
-        (None, None) => "No trackers".to_string(),
-    };
-    label.set_label(&text);
+    label.set_label(&torrenter_core::details::tracker_summary(torrent));
 }
 
 fn create_trackers_group_internal(torrent: &TorrentInfo, transmission_url: &str) -> (libadwaita::PreferencesGroup, Vec<libadwaita::ActionRow>, gtk::ListBox, gtk::Label, gtk::Button, gtk::Button, Rc<RefCell<Option<usize>>>) {

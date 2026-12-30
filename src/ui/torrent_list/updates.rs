@@ -269,7 +269,7 @@ pub async fn update_torrent_list(
     let result = rx.await;
 
     match result {
-        Ok(Ok((torrents, session_stats))) => {
+        Ok(Ok((torrents, _))) => {
             if !FIRST_LIST_LOGGED.swap(true, Ordering::SeqCst) {
                 println!(
                     "📋 First torrent list: {} torrents, {} ms after start",
@@ -342,7 +342,6 @@ pub async fn update_torrent_list(
                 &torrents,
                 total_download_speed,
                 total_upload_speed,
-                session_stats.as_ref(),
             );
 
             render_torrent_list(&torrents);
@@ -404,7 +403,6 @@ fn update_sidebar(
     torrents: &[TorrentInfo],
     total_download_speed: i64,
     total_upload_speed: i64,
-    session_stats: Option<&crate::transmission::SessionStats>,
 ) {
     let widgets = sidebar_widgets.borrow();
 
@@ -456,46 +454,13 @@ fn update_sidebar(
         result
     };
 
-    // Dno izgleda Tabs: ova sesija i svi torrenti u listi (od dodavanja)
-    widgets.tabs.session.set(session_downloaded, session_uploaded);
-    widgets.tabs.total.set(
-        torrents.iter().map(|t| t.downloaded_ever).sum(),
-        torrents.iter().map(|t| t.uploaded_ever).sum(),
-    );
-
-    // Count active torrents
-    let active_count = if let Some(stats) = session_stats {
-        stats.active_torrent_count.unwrap_or(0)
-    } else {
-        torrents
-            .iter()
-            .filter(|t| t.status == 4 || t.status == 6)
-            .count() as i32
-    };
-
-    widgets
-        .session_downloaded
-        .set_subtitle(&format_size(session_downloaded));
-    widgets
-        .session_uploaded
-        .set_subtitle(&format_size(session_uploaded));
-
-    let active_text = if active_count == 1 {
-        "1 torrent".to_string()
-    } else {
-        format!("{} torrents", active_count)
-    };
-    widgets.session_active.set_subtitle(&active_text);
-
-    // Session ratio
-    let session_ratio = if session_downloaded > 0 {
-        session_uploaded as f64 / session_downloaded as f64
-    } else {
-        0.0
-    };
-    widgets
-        .session_ratio
-        .set_subtitle(&format!("{:.2}", session_ratio));
+    // Ova sesija i svi torrenti u listi (od dodavanja)
+    let total = torrents
+        .iter()
+        .fold((0, 0), |(down, up), t| (down + t.downloaded_ever, up + t.uploaded_ever));
+    for card in [&widgets.totals, &widgets.tabs.totals] {
+        card.set((session_downloaded, session_uploaded), total);
+    }
 
     // === TORRENT INFO (selected torrent) ===
     let selected_id = super::types::get_selected_torrent_id();
@@ -571,13 +536,9 @@ fn update_selected_torrent_info(widgets: &SidebarWidgets, torrent: &TorrentInfo)
     };
     widgets.torrent_ratio.set_subtitle(&format!("{:.2}", ratio));
 
-    // Time (seeding/downloading time)
-    let time_text = if let Some(seconds) = torrent.seconds_downloading {
-        format_duration(seconds)
-    } else {
-        "—".to_string()
-    };
-    widgets.torrent_time.set_subtitle(&time_text);
+    widgets
+        .torrent_priority
+        .set_subtitle(torrenter_core::details::priority_text(torrent.bandwidth_priority));
 
     // Timeline
     // Added - kada je torrent dodat u klijent
@@ -671,7 +632,7 @@ fn clear_torrent_info(widgets: &SidebarWidgets) {
     widgets.torrent_total_dl.set_subtitle("0 B");
     widgets.torrent_total_ul.set_subtitle("0 B");
     widgets.torrent_ratio.set_subtitle("0.00");
-    widgets.torrent_time.set_subtitle("0:00:00");
+    widgets.torrent_priority.set_subtitle("—");
 
     widgets.torrent_speed_dl.set_subtitle("—");
     widgets.torrent_speed_ul.set_subtitle("—");

@@ -66,6 +66,8 @@ pub mod icon {
     pub const ZIP: char = '\u{F012}';
     pub const DISC: char = '\u{E958}';
     pub const LOCK: char = '\u{E72E}';
+    pub const FLAG: char = '\u{E7C1}';
+    pub const HISTORY: char = '\u{E81C}';
 }
 
 /// Colors the component theme has no slot for.

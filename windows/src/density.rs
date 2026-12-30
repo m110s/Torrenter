@@ -15,15 +15,17 @@ pub const LINE_HEIGHT: f32 = 1.3;
 pub const TITLE: f32 = 20.;
 /// Tabovi iznad sadržaja (`widgets::sidebar_tabs`)
 const TABS: f32 = 46.;
-/// Info: General 4, Transfer 3, Timeline 2. Limits: torrent 5, Global 2, Legend 2.
-const ROWS: f32 = 9.;
+/// Info: General 4, Transfer 2, Timeline 2. Limits: torrent 5, Global 2, Legend 1.
+const ROWS: f32 = 8.;
 /// Tri kartice sa redovima, svaka sa ivicom od 1 px gore i dole, i 4 linije između redova u
 /// Limits (tamo su van visine reda)
 const CARD_BORDERS: f32 = 10.;
 /// Session Speed bez reda sa brzinama: grafikon, razmak ispod njega, ivice
 const SESSION_CHART: f32 = 40.;
-/// Kartica Session / Total: dva reda teksta, razmak, padding, ivice
-const TOTALS: f32 = 70.;
+/// Kartica Session / Total: natpis, dva reda krupnih brojeva, razmaci, padding, ivice
+const TOTALS: f32 = TOTALS_CAPTION + 2. * (TOTALS_VALUE + 4.) + 2. * 12. + 2.;
+pub const TOTALS_CAPTION: f32 = 18.;
+pub const TOTALS_VALUE: f32 = 23.;
 
 /// Od ove visine kartice iznad stubića stoji i trenutna brzina krupnim slovima (Linux:
 /// `BIG_SPEED_HEIGHT` u speed_chart.rs)
