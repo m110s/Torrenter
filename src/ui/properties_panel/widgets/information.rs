@@ -5,7 +5,8 @@
 use gtk::prelude::*;
 use libadwaita::prelude::*;
 use torrenter_core::details::{last_active, priority_text, status_text};
-use torrenter_core::why::{availability_text, swarm_text, AVAILABILITY_TIP, SWARM_TIP};
+use torrenter_core::wanted::progress_text;
+use torrenter_core::why::{availability_text, connected_tile, swarm_tile, AVAILABILITY_TIP, CONNECTED_TIP, SWARM_TIP};
 
 use crate::transmission::TorrentInfo;
 use crate::ui::why_row::WhyRow;
@@ -52,15 +53,16 @@ pub fn create_information_page_with_refs(
     let status = libadwaita::ActionRow::builder().title("Status").build();
     let status_icon = prefix_icon(&status, "network-offline-symbolic", "status-icon");
     let progress = tile("Progress", "view-continuous-symbolic");
-    let size = tile("Size", "drive-harddisk-symbolic");
-    let eta = tile("ETA", "alarm-symbolic");
     name_group.add(&pair(&status, &progress));
-    name_group.add(&pair(&size, &eta));
+    let connected = tile("Connected", "network-workgroup-symbolic");
+    connected.set_tooltip_text(Some(CONNECTED_TIP));
     let swarm = tile("Swarm", "system-users-symbolic");
     swarm.set_tooltip_text(Some(SWARM_TIP));
+    name_group.add(&pair(&connected, &swarm));
+    let eta = tile("ETA", "alarm-symbolic");
     let availability = tile("Availability", "view-grid-symbolic");
     availability.set_tooltip_text(Some(AVAILABILITY_TIP));
-    name_group.add(&pair(&swarm, &availability));
+    name_group.add(&pair(&eta, &availability));
     page.add(&name_group);
 
     let transfer_group = libadwaita::PreferencesGroup::builder().title("Transfer").build();
@@ -87,9 +89,9 @@ pub fn create_information_page_with_refs(
         status,
         status_icon,
         progress,
-        size,
-        eta,
+        connected,
         swarm,
+        eta,
         availability,
         downloaded,
         uploaded,
@@ -114,23 +116,12 @@ pub fn update_info_widgets(widgets: &InfoWidgets, torrent: &TorrentInfo) {
     widgets.name.show(torrent);
     widgets.status.set_subtitle(status_text(torrent.status));
     set_status_icon(&widgets.status_icon, torrent.status);
-    widgets
-        .progress
-        .set_subtitle(&format!("{:.1}% complete", progress * 100.0));
-
-    let size = |wanted_bytes: i64, all_bytes: i64| {
-        if show_wanted {
-            format!("{} ✴️", format_size(wanted_bytes))
-        } else {
-            format_size(all_bytes)
-        }
-    };
-    widgets
-        .size
-        .set_subtitle(&size(wanted.wanted_total_size, torrent.total_size));
-    widgets
-        .downloaded
-        .set_subtitle(&size(wanted.wanted_downloaded, torrent.downloaded_ever));
+    widgets.progress.set_subtitle(&progress_text(torrent));
+    widgets.downloaded.set_subtitle(&if show_wanted {
+        format!("{} ✴️", format_size(wanted.wanted_downloaded))
+    } else {
+        format_size(torrent.downloaded_ever)
+    });
     widgets.uploaded.set_subtitle(&format_size(torrent.uploaded_ever));
 
     let ratio = match torrent.upload_ratio {
@@ -151,7 +142,8 @@ pub fn update_info_widgets(widgets: &InfoWidgets, torrent: &TorrentInfo) {
         None => "Unknown".to_string(),
     };
     crate::ui::set_eta(&widgets.eta, progress >= 1.0, &eta);
-    widgets.swarm.set_subtitle(&swarm_text(torrent));
+    crate::ui::set_tile(&widgets.connected, connected_tile(torrent));
+    crate::ui::set_tile(&widgets.swarm, swarm_tile(torrent));
     widgets.availability.set_subtitle(&availability_text(torrent));
 
     let unknown = || "Unknown".to_string();

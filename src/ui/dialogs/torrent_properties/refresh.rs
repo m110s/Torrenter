@@ -5,7 +5,8 @@ use crate::utils::{format_size, format_speed};
 use crate::{get_transmission_client, update_client_session_id};
 
 use super::helpers::*;
-use super::widgets::{FilesWidgets, HealthWidgets, InfoWidgets, PeersWidgets, TrackersWidgets};
+use super::widgets::{FilesWidgets, HealthWidgets, InfoWidgets, PeersWidgets};
+use crate::ui::tracker_list::TrackerList;
 use super::widgets::health::update_health_widgets;
 
 // === WANTED FILES FUNKCIJE - LOKALNE VERZIJE ZA REFRESH ===
@@ -118,13 +119,13 @@ fn update_all_widgets(
     torrent: &crate::transmission::TorrentInfo,
     info_widgets: &InfoWidgets,
     peers_widgets: &PeersWidgets,
-    trackers_widgets: &TrackersWidgets,
+    trackers_widgets: &TrackerList,
     files_widgets: &FilesWidgets,
     health_widgets: &HealthWidgets,
 ) {
     update_info_widgets(info_widgets, torrent);
     update_peers_widgets(peers_widgets, torrent);
-    update_trackers_widgets(trackers_widgets, torrent);
+    trackers_widgets.update(torrent);
     update_files_widgets(files_widgets, torrent);
     update_health_widgets(health_widgets, torrent);
 }
@@ -135,7 +136,7 @@ pub fn trigger_instant_refresh(
     transmission_url: String,
     info_widgets: InfoWidgets,
     peers_widgets: PeersWidgets,
-    trackers_widgets: TrackersWidgets,
+    trackers_widgets: TrackerList,
     files_widgets: FilesWidgets,
     health_widgets: HealthWidgets,
 ) {
@@ -165,7 +166,7 @@ pub fn start_simple_refresh(
     transmission_url: String,
     info_widgets: InfoWidgets,
     peers_widgets: PeersWidgets,
-    trackers_widgets: TrackersWidgets,
+    trackers_widgets: TrackerList,
     files_widgets: FilesWidgets,
     health_widgets: HealthWidgets,
 ) {
@@ -381,7 +382,7 @@ pub fn update_info_widgets(widgets: &InfoWidgets, torrent: &crate::transmission:
         }
     };
     crate::ui::set_eta(&widgets.eta_label, effective_progress >= 1.0, &eta_text);
-    widgets.swarm.set_subtitle(&torrenter_core::why::swarm_text(torrent));
+    crate::ui::set_tile(&widgets.swarm, torrenter_core::why::swarm_tile(torrent));
     widgets.availability.set_subtitle(&torrenter_core::why::availability_text(torrent));
 
     // Added
@@ -445,146 +446,6 @@ pub fn update_peers_widgets(widgets: &PeersWidgets, torrent: &crate::transmissio
     // ponovnog pravljenja redova — pa i bez diranja fokusa i skrola
     if let Some(peers) = &torrent.peers {
         super::widgets::set_peer_list(widgets, peers);
-    }
-}
-
-// ISPRAVLJENA update_trackers_widgets funkcija - OWNERSHIP FIX!
-pub fn update_trackers_widgets(
-    widgets: &TrackersWidgets,
-    torrent: &crate::transmission::TorrentInfo,
-) {
-    // Izračunaj broj tracker-a
-    let tracker_count = if let Some(tracker_stats) = &torrent.tracker_stats {
-        tracker_stats.len()
-    } else if let Some(trackers) = &torrent.trackers {
-        trackers.len()
-    } else {
-        0
-    };
-
-    // AŽURIRAJ POSTOJEĆI TITLE!
-    let tracker_list_title = format!("Tracker List ({} total)", tracker_count);
-    widgets
-        .tracker_list_title_row
-        .set_title(&tracker_list_title);
-
-    // NOVA LOGIKA: SAMO AŽURIRAJ POSTOJEĆE ROW-OVE (ne briši checkboxes!)
-    // Isto kao u update_files_widgets - iteruj kroz postojeće widget-e
-
-    if let Some(tracker_stats) = &torrent.tracker_stats {
-        if !tracker_stats.is_empty() {
-            // Iteruj kroz postojeće row-ove i ažuriraj ih
-            let mut child = widgets.tracker_list_container.first_child();
-            let mut tracker_index = 0;
-
-            while let Some(current_child) = child {
-                // ISPRAVKA: Clone pre downcast-a da sačuvamo referencu
-                let next_child = current_child.next_sibling();
-
-                if let Ok(row) = current_child.downcast::<libadwaita::ActionRow>() {
-                    // Ažuriraj ovaj row sa novim tracker podacima
-                    if tracker_index < tracker_stats.len() {
-                        let tracker = &tracker_stats[tracker_index];
-
-                        let announce = tracker
-                            .get("announce")
-                            .and_then(|a| a.as_str())
-                            .unwrap_or("Unknown");
-                        let last_announce_succeeded = tracker
-                            .get("lastAnnounceSucceeded")
-                            .and_then(|s| s.as_bool())
-                            .unwrap_or(false);
-                        let last_announce_time = tracker
-                            .get("lastAnnounceTime")
-                            .and_then(|t| t.as_i64())
-                            .unwrap_or(0);
-                        let seeder_count = tracker
-                            .get("seederCount")
-                            .and_then(|s| s.as_i64())
-                            .unwrap_or(0);
-                        let leecher_count = tracker
-                            .get("leecherCount")
-                            .and_then(|l| l.as_i64())
-                            .unwrap_or(0);
-
-                        let (status_emoji, status_text) = if last_announce_succeeded {
-                            ("✅", "Working")
-                        } else {
-                            ("❌", "Failed")
-                        };
-
-                        let last_announce_text = if last_announce_time > 0 {
-                            crate::ui::dialogs::torrent_properties::helpers::format_time_ago(
-                                last_announce_time,
-                            )
-                        } else {
-                            "Never".to_string()
-                        };
-
-                        // AŽURIRAJ POSTOJEĆI ROW (ne pravi novi!)
-                        row.set_title(&format!(
-                            "{} {}",
-                            status_emoji,
-                            crate::ui::dialogs::torrent_properties::helpers::extract_tracker_domain(
-                                announce
-                            )
-                        ));
-                        row.set_subtitle(&format!(
-                            "Last announce: {} • {} • Seeders: {} • Leechers: {}",
-                            last_announce_text, status_text, seeder_count, leecher_count
-                        ));
-
-                        // AŽURIRAJ IKONU (prefix) - ISPRAVKA: Bez downcast-a jer row je već ActionRow
-                        if let Some(prefix_child) = row.first_child() {
-                            if let Ok(icon) = prefix_child.clone().downcast::<gtk::Image>() {
-                                if last_announce_succeeded {
-                                    icon.set_opacity(1.0);
-                                    icon.add_css_class("status-icon");
-                                } else {
-                                    icon.set_opacity(0.4);
-                                    icon.remove_css_class("status-icon");
-                                }
-                            }
-                        }
-
-                        tracker_index += 1;
-                    }
-                }
-
-                // ISPRAVKA: Koristi već sačuvanu referencu
-                child = next_child;
-            }
-        }
-    } else if let Some(trackers) = &torrent.trackers {
-        // Slična logika za basic trackers
-        if !trackers.is_empty() {
-            let mut child = widgets.tracker_list_container.first_child();
-            let mut tracker_index = 0;
-
-            while let Some(current_child) = child {
-                // ISPRAVKA: Clone pre downcast-a da sačuvamo referencu
-                let next_child = current_child.next_sibling();
-
-                if let Ok(row) = current_child.downcast::<libadwaita::ActionRow>() {
-                    if tracker_index < trackers.len() {
-                        let tracker = &trackers[tracker_index];
-                        let announce = tracker
-                            .get("announce")
-                            .and_then(|a| a.as_str())
-                            .unwrap_or("Unknown");
-
-                        // Za basic trackers - samo URL, nema status informacije
-                        row.set_title(&crate::ui::dialogs::torrent_properties::helpers::extract_tracker_domain(announce));
-                        row.set_subtitle(&format!("URL: {}", announce));
-
-                        tracker_index += 1;
-                    }
-                }
-
-                // ISPRAVKA: Koristi već sačuvanu referencu
-                child = next_child;
-            }
-        }
     }
 }
 

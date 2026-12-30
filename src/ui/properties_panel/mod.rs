@@ -171,7 +171,7 @@ impl PropertiesPanel {
     fn build(&self, torrent: &TorrentInfo, key: ContentKey) {
         let url = crate::config::transmission_url();
         let (info_page, info) = create_information_page_with_refs(torrent);
-        let (peers_page, peers, trackers) = create_peers_page_with_refs(torrent, &url);
+        let (peers_page, peers, trackers) = create_peers_page_with_refs(torrent);
         let (files_page, files) = create_files_page_with_refs(torrent, &url);
         let (limits_page, limits) = create_limits_page_with_refs(torrent, &url);
 

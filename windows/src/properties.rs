@@ -18,7 +18,7 @@ use crate::rpc;
 use crate::widgets::{Cell, Tip as _, card, cell, dialog_tabs, eta_cell, group, pairs, row, row_title};
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
     checkbox::Checkbox,
     input::{InputEvent, InputState},
     notification::Notification,
@@ -27,7 +27,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::RefCell;
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::time::Duration;
 use torrenter_core::config::AppConfig;
 use torrenter_core::details::{self, PeerAnalysis};
@@ -92,10 +94,12 @@ pub struct PropertiesView {
     folder: Vec<String>,
     free_space: Option<i64>,
     // Trackers
-    trackers_selected: HashSet<i32>,
+    /// Obrisani trackeri: ostaju sakriveni i u odgovoru koji je krenuo pre brisanja
+    trackers_removed: HashSet<i32>,
+    /// Šta Undo vraća dok je obaveštenje na ekranu
+    trackers_undo: Rc<RefCell<Vec<String>>>,
     tracker_url: Entity<InputState>,
     adding_tracker: bool,
-    tracker_busy: Option<String>,
     // Limits
     dl_on: bool,
     ul_on: bool,
@@ -202,10 +206,10 @@ impl PropertiesView {
             gone: false,
             folder: Vec::new(),
             free_space: None,
-            trackers_selected: HashSet::new(),
+            trackers_removed: HashSet::new(),
+            trackers_undo: Rc::default(),
             tracker_url,
             adding_tracker: false,
-            tracker_busy: None,
             dl_input,
             ul_input,
             limit_generation: 0,
@@ -413,14 +417,23 @@ impl PropertiesView {
         }
         self.tracker_url.update(cx, |input, cx| input.set_value("", window, cx));
         self.adding_tracker = false;
+        self.add_trackers(vec![url], window, cx);
+    }
+
+    /// Posle svake promene se ostali trackeri odmah pitaju ponovo (kao Linux)
+    fn add_trackers(&mut self, urls: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.id;
         self.rpc_action(
             "Add tracker",
             rpc::call(move |mut c| async move {
-                let mut r = c.add_tracker(id, &url).await;
-                if r.is_ok() {
-                    r = c.set_torrent_action(id, "torrent-reannounce").await;
+                let mut r = Ok(());
+                for url in &urls {
+                    r = c.add_tracker(id, url).await;
+                    if r.is_err() {
+                        break;
+                    }
                 }
+                let _ = c.set_torrent_action(id, "torrent-reannounce").await;
                 (c, r)
             }),
             window,
@@ -428,38 +441,65 @@ impl PropertiesView {
         );
     }
 
-    fn remove_trackers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ids: Vec<i32> = self.trackers_selected.drain().filter(|id| *id >= 0).collect();
-        if ids.is_empty() {
+    fn trackers(&self) -> Vec<details::Tracker> {
+        details::trackers(&self.torrent).into_iter().filter(|t| !self.trackers_removed.contains(&t.id)).collect()
+    }
+
+    /// Red nestaje odmah, a Transmission stiže za njim
+    fn remove_tracker(&mut self, tracker: i32, announce: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.trackers_removed.insert(tracker) {
             return;
         }
-        self.tracker_busy = Some(format!("Removing {} tracker{}…", ids.len(), if ids.len() == 1 { "" } else { "s" }));
         cx.notify();
         let id = self.id;
         cx.spawn_in(window, async move |this, cx| {
             let result = rpc::call(move |mut c| async move {
-                let mut r = Ok(());
-                for tracker in ids {
-                    if let Err(e) = c.remove_tracker(id, tracker).await {
-                        r = Err(e);
-                        break;
-                    }
-                }
-                // Posle uklanjanja odmah announce na preostale (kao Linux)
+                let r = c.remove_tracker(id, tracker).await;
                 let _ = c.set_torrent_action(id, "torrent-reannounce").await;
                 (c, r)
             })
             .await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.tracker_busy = None;
-                if let Err(e) = result {
-                    crate::widgets::notify(Notification::error(format!("Remove tracker: {}", e)), true, window, cx);
+                match result {
+                    Ok(()) => this.offer_tracker_undo(announce, window, cx),
+                    Err(e) => {
+                        this.trackers_removed.remove(&tracker);
+                        crate::widgets::notify(Notification::error(format!("Remove tracker: {}", e)), true, window, cx);
+                    }
                 }
                 this.refresh_now();
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Jedno obaveštenje za sve što je obrisano dok je bilo na ekranu (isti `id` ga zamenjuje)
+    fn offer_tracker_undo(&mut self, announce: String, window: &mut Window, cx: &mut Context<Self>) {
+        struct Removed;
+        let urls = Rc::new(RefCell::new([self.trackers_undo.take(), vec![announce]].concat()));
+        self.trackers_undo = urls.clone();
+        let text = details::trackers_removed_text(urls.borrow().len());
+        let this = cx.weak_entity();
+        let note = Notification::new()
+            .id::<Removed>()
+            .message(text)
+            .on_close({
+                let urls = urls.clone();
+                move |_, _| urls.borrow_mut().clear()
+            })
+            .action(move |_, _, cx| {
+                let (this, urls) = (this.clone(), urls.clone());
+                Button::new("undo-tracker").label("Undo").on_click(cx.listener(move |note, _, window, cx| {
+                    let urls = urls.take();
+                    if !urls.is_empty() {
+                        let _ = this.update(cx, |this, cx| this.add_trackers(urls, window, cx));
+                    }
+                    note.dismiss(window, cx);
+                }))
+            })
+            .autohide(true);
+        crate::widgets::notify(note, false, window, cx);
     }
 
     // ── Limits ──────────────────────────────────────────────────────────────
@@ -594,13 +634,9 @@ impl PropertiesView {
         eta_cell(get_effective_progress(t) >= 1.0, eta)
     }
 
-    /// Koliko ljudi deli torrent i da li povezani peer-ovi imaju sve što fali
-    fn swarm(&self) -> [Cell; 2] {
-        let with_tip = |cell: Cell, tip: &str| Cell { tooltip: Some(tip.to_string()), ..cell };
-        [
-            with_tip(cell(icon::PEOPLE, "Swarm", why::swarm_text(&self.torrent)), why::SWARM_TIP),
-            with_tip(cell(icon::VIEW_ALL, "Availability", why::availability_text(&self.torrent)), why::AVAILABILITY_TIP),
-        ]
+    /// Da li povezani peer-ovi imaju sve što fali
+    fn availability(&self) -> Cell {
+        Cell { tooltip: Some(why::AVAILABILITY_TIP.to_string()), ..cell(icon::VIEW_ALL, "Availability", why::availability_text(&self.torrent)) }
     }
 
     fn info_page(&self, f: &Fluent) -> Vec<AnyElement> {
@@ -674,7 +710,10 @@ impl PropertiesView {
                             cell(icon::CHEVRON_UP, "Total Uploaded", format_size(t.uploaded_ever)),
                         ],
                         [cell(icon::CLOCK, "Session Time", session_time), cell(icon::SYNC, "Share Ratio", format!("{:.2}", ratio))],
-                        self.swarm(),
+                        {
+                            let [_, swarm] = crate::widgets::people_cells(t);
+                            [swarm, self.availability()]
+                        },
                     ],
                 )
                 .into_any_element()],
@@ -784,7 +823,7 @@ impl PropertiesView {
     }
 
     fn trackers_page(&self, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let trackers = details::trackers(&self.torrent);
+        let trackers = self.trackers();
         let actions = group(
             f,
             "Tracker Actions",
@@ -798,21 +837,7 @@ impl PropertiesView {
             true,
         );
 
-        let selected = self.trackers_selected.len();
-        let buttons = div()
-            .flex()
-            .gap(s(8.))
-            .child(Button::new("add-tracker").label("Add Tracker").on_click(cx.listener(|this, _, window, cx| this.toggle_add_tracker(window, cx))))
-            .child(
-                Button::new("remove-tracker")
-                    .label(match &self.tracker_busy {
-                        Some(text) => text.clone(),
-                        None if selected > 0 => format!("Remove Tracker ({})", selected),
-                        None => "Remove Tracker".to_string(),
-                    })
-                    .disabled(selected == 0 || self.tracker_busy.is_some())
-                    .on_click(cx.listener(|this, _, window, cx| this.remove_trackers(window, cx))),
-            );
+        let add = Button::new("add-tracker").label("Add Tracker").on_click(cx.listener(|this, _, window, cx| this.toggle_add_tracker(window, cx)));
 
         let mut rows: Vec<AnyElement> = Vec::new();
         if self.adding_tracker {
@@ -828,7 +853,7 @@ impl PropertiesView {
                 f,
                 &format!("Tracker List ({} total)", trackers.len()),
                 Some("Tracker status, refreshed every 3 seconds"),
-                Some(buttons.into_any_element()),
+                Some(add.into_any_element()),
                 rows,
                 true,
             )
@@ -863,45 +888,36 @@ impl PropertiesView {
     /// Red trackera; `full` = i „Last announce“ i „Working / Failed“ (u bočnoj traci nema mesta)
     fn tracker_row(&self, t: &details::Tracker, full: bool, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let id = t.id;
-        let checked = self.trackers_selected.contains(&id);
-        let last = (t.last_announce_time > 0).then(|| format_time_ago(t.last_announce_time));
-        let text = if full {
-            format!(
-                "Last announce: {} • {} • Seeders: {} • Leechers: {}",
-                last.unwrap_or_else(|| "Never".to_string()),
-                if t.working { "Working" } else { "Failed" },
-                t.seeders,
-                t.leechers
-            )
-        } else {
-            format!("{} • Seeders: {} • Leechers: {}", last.unwrap_or_else(|| "Not announced yet".to_string()), t.seeders, t.leechers)
-        };
+        let (title, text) = t.texts(full);
+        let announce = t.announce.clone();
         self.row(window)
             .id(("tracker", id as u64))
-            .tip(t.announce.clone())
             .child(glyph(icon::NETWORK).text_color(f.accent).when(!t.working, |g| g.opacity(0.4)))
             .child(
                 div()
+                    .id(("tracker-text", id as u64))
+                    .tip(t.announce.clone())
                     .flex_1()
                     .min_w_0()
                     .py(s(6.))
                     .flex()
                     .flex_col()
-                    .child(div().truncate().child(format!("{} {}", if t.working { "✅" } else { "❌" }, details::tracker_domain(&t.announce))))
+                    .child(div().truncate().child(title))
                     .child(div().text_xs().text_color(f.text2).truncate().child(text)),
             )
             .child(
-                Checkbox::new(("tracker-check", id as u64))
-                    .checked(checked)
-                    .tooltip("Select for removal")
-                    .on_click(cx.listener(move |this, on: &bool, _, cx| {
-                        if *on {
-                            this.trackers_selected.insert(id);
-                        } else {
-                            this.trackers_selected.remove(&id);
-                        }
-                        cx.notify();
-                    })),
+                // Siva kanta, crvena tek pod mišem (inače bi cela kolona bila crvena)
+                Button::new(("tracker-delete", id as u64))
+                    .custom(
+                        ButtonCustomVariant::new(cx)
+                            .foreground(f.text2)
+                            .hover_foreground(f.critical)
+                            .hover(f.critical.opacity(0.12))
+                            .active(f.critical.opacity(0.2)),
+                    )
+                    .accessibility_label("Remove this tracker")
+                    .child(glyph(icon::DELETE))
+                    .on_click(cx.listener(move |this, _, window, cx| this.remove_tracker(id, announce.clone(), window, cx))),
             )
     }
 

@@ -42,23 +42,6 @@ pub fn format_duration(seconds: i64) -> String {
 /// „2h 5m • 18:42“: koliko još i kad je gotovo
 pub use torrenter_core::why::eta_text as format_eta;
 
-pub fn extract_tracker_domain(url: &str) -> String {
-    if let Some(start) = url.find("://") {
-        let after_protocol = &url[start + 3..];
-        if let Some(end) = after_protocol.find('/') {
-            after_protocol[..end].to_string()
-        } else if let Some(end) = after_protocol.find(':') {
-            after_protocol[..end].to_string()
-        } else {
-            after_protocol.to_string()
-        }
-    } else {
-        url.to_string()
-    }
-}
-
-
-
 pub fn truncate_name(name: &str, max_len: usize) -> String {
     if name.len() <= max_len {
         name.to_string()

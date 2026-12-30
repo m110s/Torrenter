@@ -171,8 +171,32 @@ pub struct Tracker {
     pub announce: String,
     pub working: bool,
     pub last_announce_time: i64,
+    /// -1 = the tracker has not told
     pub seeders: i64,
     pub leechers: i64,
+}
+
+impl Tracker {
+    /// Title and text of its row; `full` = the wide list of the Properties dialog
+    pub fn texts(&self, full: bool) -> (String, String) {
+        let count = |n: i64| if n < 0 { "–".to_string() } else { n.to_string() };
+        let people = format!("Seeders: {} • Leechers: {}", count(self.seeders), count(self.leechers));
+        let last = (self.last_announce_time > 0).then(|| crate::format_time_ago(self.last_announce_time));
+        let announce = match last {
+            Some(last) if full => format!("Last announce: {last} • {}", if self.working { "Working" } else { "Failed" }),
+            Some(last) => last,
+            None => "Not announced yet".to_string(),
+        };
+        (
+            format!("{} {}", if self.working { "✅" } else { "❌" }, tracker_domain(&self.announce)),
+            format!("{announce} • {people}"),
+        )
+    }
+}
+
+/// After "Delete" on trackers, next to the Undo button
+pub fn trackers_removed_text(count: usize) -> String {
+    if count == 1 { "Tracker removed".to_string() } else { format!("{count} trackers removed") }
 }
 
 pub fn trackers(torrent: &TorrentInfo) -> Vec<Tracker> {
@@ -184,8 +208,8 @@ pub fn trackers(torrent: &TorrentInfo) -> Vec<Tracker> {
                 announce: t.get("announce").and_then(|v| v.as_str()).unwrap_or("Unknown").to_string(),
                 working: t.get("lastAnnounceSucceeded").and_then(|v| v.as_bool()).unwrap_or(false),
                 last_announce_time: t.get("lastAnnounceTime").and_then(|v| v.as_i64()).unwrap_or(0),
-                seeders: t.get("seederCount").and_then(|v| v.as_i64()).unwrap_or(0).max(0),
-                leechers: t.get("leecherCount").and_then(|v| v.as_i64()).unwrap_or(0).max(0),
+                seeders: t.get("seederCount").and_then(|v| v.as_i64()).unwrap_or(-1),
+                leechers: t.get("leecherCount").and_then(|v| v.as_i64()).unwrap_or(-1),
             })
             .collect();
     }
@@ -199,8 +223,8 @@ pub fn trackers(torrent: &TorrentInfo) -> Vec<Tracker> {
             announce: t.get("announce").and_then(|v| v.as_str()).unwrap_or("Unknown").to_string(),
             working: false,
             last_announce_time: 0,
-            seeders: 0,
-            leechers: 0,
+            seeders: -1,
+            leechers: -1,
         })
         .collect()
 }
@@ -309,6 +333,25 @@ mod tests {
         assert_eq!(text(false, two.clone()), "1 of 2 working");
         assert_eq!(text(true, two), "Private • 1 of 2 working");
         assert_eq!(text(false, serde_json::json!([])), "No trackers");
+    }
+
+    #[test]
+    fn tracker_rows() {
+        let mut tracker = Tracker {
+            id: 1,
+            announce: "udp://tracker.example.org:1337/announce".to_string(),
+            working: true,
+            last_announce_time: crate::clock::now(),
+            seeders: 5,
+            leechers: 0,
+        };
+        assert_eq!(
+            tracker.texts(false),
+            ("✅ tracker.example.org".to_string(), "Just now • Seeders: 5 • Leechers: 0".to_string())
+        );
+        assert_eq!(tracker.texts(true).1, "Last announce: Just now • Working • Seeders: 5 • Leechers: 0");
+        tracker = Tracker { working: false, last_announce_time: 0, seeders: -1, leechers: -1, ..tracker };
+        assert_eq!(tracker.texts(true).1, "Not announced yet • Seeders: – • Leechers: –");
     }
 
     #[test]

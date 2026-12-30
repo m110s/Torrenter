@@ -1,4 +1,3 @@
-use gtk::prelude::*;
 use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -9,7 +8,7 @@ use crate::transmission::TorrentInfo;
 use crate::ui::dialogs::torrent_properties::helpers::{
     format_duration, format_eta, format_time_ago,
 };
-use crate::ui::sidebar::SidebarWidgets;
+use crate::ui::sidebar::{SelectedWidgets, SidebarWidgets};
 use crate::utils::{ensure_daemon_running, format_size, format_speed};
 use crate::TOKIO_RUNTIME;
 
@@ -468,44 +467,25 @@ fn update_sidebar(
     if let Some(id) = selected_id {
         // Find selected torrent
         if let Some(torrent) = torrents.iter().find(|t| t.id == id) {
-            update_selected_torrent_info(&widgets, torrent);
+            update_selected_torrent_info(&widgets.selected, torrent);
         } else {
             // Torrent not found (maybe removed)
-            clear_torrent_info(&widgets);
+            clear_torrent_info(&widgets.selected);
         }
     } else {
         // No torrent selected
-        clear_torrent_info(&widgets);
+        clear_torrent_info(&widgets.selected);
     }
 }
 
 /// Updates sidebar with selected torrent info
-fn update_selected_torrent_info(widgets: &SidebarWidgets, torrent: &TorrentInfo) {
-    widgets.torrent_file.show(torrent);
-    widgets.torrent_chart.show(Some(torrent.id));
+fn update_selected_torrent_info(widgets: &SelectedWidgets, torrent: &TorrentInfo) {
+    widgets.file.show(torrent);
+    widgets.chart.show(Some(torrent.id));
 
-    // Size/Progress: samo wanted fajlovi kad su neki preskočeni (✴️) — isto kao lista i Properties
-    if super::wanted_files::should_show_wanted_size(torrent) {
-        let wanted = super::wanted_files::calculate_wanted_files_stats(torrent);
-        widgets
-            .torrent_size
-            .set_subtitle(&format!("{} ✴️", format_size(wanted.wanted_total_size)));
-        widgets.torrent_size.set_tooltip_text(Some(&format!(
-            "Wanted files only\nFull torrent: {}",
-            format_size(torrent.total_size)
-        )));
-        widgets
-            .torrent_progress
-            .set_subtitle(&format!("{:.1}%", wanted.wanted_progress * 100.0));
-    } else {
-        widgets
-            .torrent_size
-            .set_subtitle(&format_size(torrent.total_size));
-        widgets.torrent_size.set_tooltip_text(None);
-        widgets
-            .torrent_progress
-            .set_subtitle(&format!("{:.1}%", torrent.percent_done * 100.0));
-    }
+    widgets.progress.set_subtitle(&torrenter_core::wanted::progress_text(torrent));
+    crate::ui::set_tile(&widgets.connected, torrenter_core::why::connected_tile(torrent));
+    crate::ui::set_tile(&widgets.swarm, torrenter_core::why::swarm_tile(torrent));
 
     // Torrent Transfer
     // Session DL/UL - calculate as delta from app start baseline (same as Session Statistics)
@@ -515,15 +495,15 @@ fn update_selected_torrent_info(widgets: &SidebarWidgets, torrent: &TorrentInfo)
     let session_dl = torrent.downloaded_ever - initial_dl;
     let session_ul = torrent.uploaded_ever - initial_ul;
 
-    widgets.torrent_session_dl.set_subtitle(&format_size(session_dl));
-    widgets.torrent_session_ul.set_subtitle(&format_size(session_ul));
+    widgets.session_dl.set_subtitle(&format_size(session_dl));
+    widgets.session_ul.set_subtitle(&format_size(session_ul));
 
     // Total DL/UL
     widgets
-        .torrent_total_dl
+        .total_dl
         .set_subtitle(&format_size(torrent.downloaded_ever));
     widgets
-        .torrent_total_ul
+        .total_ul
         .set_subtitle(&format_size(torrent.uploaded_ever));
 
     // Ratio
@@ -534,10 +514,10 @@ fn update_selected_torrent_info(widgets: &SidebarWidgets, torrent: &TorrentInfo)
     } else {
         0.0
     };
-    widgets.torrent_ratio.set_subtitle(&format!("{:.2}", ratio));
+    widgets.ratio.set_subtitle(&format!("{:.2}", ratio));
 
     widgets
-        .torrent_priority
+        .priority
         .set_subtitle(torrenter_core::details::priority_text(torrent.bandwidth_priority));
 
     // Timeline
@@ -547,7 +527,7 @@ fn update_selected_torrent_info(widgets: &SidebarWidgets, torrent: &TorrentInfo)
     } else {
         "Unknown".to_string()
     };
-    widgets.torrent_added.set_subtitle(&added_text);
+    widgets.added.set_subtitle(&added_text);
 
     // Started - show app start time if torrent was active when app started, otherwise show actual start_date
     let started_text = if torrent.status == 0 {
@@ -571,7 +551,7 @@ fn update_selected_torrent_info(widgets: &SidebarWidgets, torrent: &TorrentInfo)
             "—".to_string()
         }
     };
-    widgets.torrent_started.set_subtitle(&started_text);
+    widgets.started.set_subtitle(&started_text);
 
     // ETA
     let eta_text = if let Some(eta) = torrent.eta {
@@ -581,7 +561,9 @@ fn update_selected_torrent_info(widgets: &SidebarWidgets, torrent: &TorrentInfo)
     };
     // Status 6 = seeding, percent_done >= 1.0 = completed
     let finished = torrent.percent_done >= 1.0 || torrent.status == 6;
-    crate::ui::set_eta(&widgets.torrent_eta, finished, &eta_text);
+    crate::ui::set_eta(&widgets.eta, finished, &eta_text);
+
+    widgets.last_active.set_subtitle(&torrenter_core::details::last_active(torrent));
 
     // Active time (cumulative downloading time)
     let active_text = if let Some(seconds) = torrent.seconds_downloading {
@@ -593,7 +575,7 @@ fn update_selected_torrent_info(widgets: &SidebarWidgets, torrent: &TorrentInfo)
     } else {
         "—".to_string()
     };
-    widgets.torrent_active.set_subtitle(&active_text);
+    widgets.active_time.set_subtitle(&active_text);
 
     // Speed Limits
     {
@@ -615,31 +597,36 @@ fn update_selected_torrent_info(widgets: &SidebarWidgets, torrent: &TorrentInfo)
             "Unlimited".to_string()
         };
 
-        widgets.torrent_speed_dl.set_subtitle(&dl_text);
-        widgets.torrent_speed_ul.set_subtitle(&ul_text);
+        widgets.limit_dl.set_subtitle(&dl_text);
+        widgets.limit_ul.set_subtitle(&ul_text);
     }
 }
 
 /// Clears torrent info when no torrent is selected
-fn clear_torrent_info(widgets: &SidebarWidgets) {
-    widgets.torrent_file.clear();
-    widgets.torrent_chart.show(None);
-    widgets.torrent_size.set_subtitle("0 B");
-    widgets.torrent_progress.set_subtitle("0%");
-
-    widgets.torrent_session_dl.set_subtitle("0 B");
-    widgets.torrent_session_ul.set_subtitle("0 B");
-    widgets.torrent_total_dl.set_subtitle("0 B");
-    widgets.torrent_total_ul.set_subtitle("0 B");
-    widgets.torrent_ratio.set_subtitle("0.00");
-    widgets.torrent_priority.set_subtitle("—");
-
-    widgets.torrent_speed_dl.set_subtitle("—");
-    widgets.torrent_speed_ul.set_subtitle("—");
-
-    widgets.torrent_added.set_subtitle("—");
-    widgets.torrent_started.set_subtitle("—");
-    crate::ui::set_eta(&widgets.torrent_eta, false, "—");
-    widgets.torrent_active.set_subtitle("—");
+fn clear_torrent_info(widgets: &SelectedWidgets) {
+    widgets.file.clear();
+    widgets.chart.show(None);
+    widgets.connected.set_title("Connected");
+    widgets.swarm.set_title("Swarm");
+    crate::ui::set_eta(&widgets.eta, false, "—");
+    for row in [
+        &widgets.progress,
+        &widgets.connected,
+        &widgets.swarm,
+        &widgets.session_dl,
+        &widgets.session_ul,
+        &widgets.total_dl,
+        &widgets.total_ul,
+        &widgets.ratio,
+        &widgets.priority,
+        &widgets.limit_dl,
+        &widgets.limit_ul,
+        &widgets.added,
+        &widgets.started,
+        &widgets.last_active,
+        &widgets.active_time,
+    ] {
+        row.set_subtitle("—");
+    }
 }
 

@@ -6,9 +6,9 @@ pub struct InfoWidgets {
     pub status: libadwaita::ActionRow,
     pub status_icon: gtk::Image,
     pub progress: libadwaita::ActionRow,
-    pub size: libadwaita::ActionRow,
-    pub eta: libadwaita::ActionRow,
+    pub connected: libadwaita::ActionRow,
     pub swarm: libadwaita::ActionRow,
+    pub eta: libadwaita::ActionRow,
     pub availability: libadwaita::ActionRow,
     pub downloaded: libadwaita::ActionRow,
     pub uploaded: libadwaita::ActionRow,
@@ -36,23 +36,6 @@ pub struct PeersWidgets {
     pub peer_list_store: gtk::gio::ListStore,
     /// "list" (ListView) ili "empty" ("No active peers")
     pub peer_list_stack: gtk::Stack,
-}
-
-#[derive(Clone)]
-pub struct TrackersWidgets {
-    /// "1 of 2 working" (i "Private") u zaglavlju grupe
-    pub tracker_summary: gtk::Label,
-    // Individual tracker widget references za refresh
-    #[allow(dead_code)]
-    pub tracker_rows: Vec<libadwaita::ActionRow>,
-    pub tracker_list_container: gtk::ListBox,
-    // VRAĆENO: Polja koja se koriste u trackers.rs
-    #[allow(dead_code)]
-    pub add_button: gtk::Button,
-    #[allow(dead_code)]
-    pub remove_button: gtk::Button,
-    #[allow(dead_code)]
-    pub selected_tracker_index: std::rc::Rc<std::cell::RefCell<Option<usize>>>,
 }
 
 #[derive(Clone)]

@@ -211,7 +211,7 @@ fn few_peers(t: &TorrentInfo) -> Option<Reason> {
                 Fix::AskAgain,
             );
         }
-        if answers && trackers.iter().all(|t| t.seeders == 0) {
+        if answers && trackers.iter().all(|t| t.seeders <= 0) {
             return Reason::new(
                 Level::Warning,
                 "Nobody has the whole torrent",
@@ -243,12 +243,39 @@ fn few_peers(t: &TorrentInfo) -> Option<Reason> {
 /// count the same people, so the numbers are not added). `None` = no tracker has answered.
 pub fn swarm(t: &TorrentInfo) -> Option<(i64, i64)> {
     let trackers = trackers(t);
-    let answered = || trackers.iter().filter(|t| t.working);
-    Some((answered().map(|t| t.seeders).max()?, answered().map(|t| t.leechers).max()?))
+    let told = || trackers.iter().filter(|t| t.working && t.seeders >= 0);
+    Some((told().map(|t| t.seeders).max()?, told().map(|t| t.leechers.max(0)).max()?))
 }
 
-pub fn swarm_text(t: &TorrentInfo) -> String {
-    swarm(t).map_or_else(|| "Unknown".to_string(), |(seeders, leechers)| format!("{seeders} seed • {leechers} leech"))
+/// Half of the sidebar is narrow: "1.2k seed • 340 leech"; the title has the exact sum
+fn people_text(seeders: i64, leechers: i64) -> String {
+    let short = |n: i64| match n {
+        ..1000 => n.to_string(),
+        1000..10_000 => format!("{:.1}k", (n / 100) as f64 / 10.0),
+        _ => format!("{}k", n / 1000),
+    };
+    format!("{} seed • {} leech", short(seeders), short(leechers))
+}
+
+/// Title and text of the Swarm tile: "Swarm: 52", "50 seed • 2 leech"
+pub fn swarm_tile(t: &TorrentInfo) -> (String, String) {
+    swarm(t).map_or_else(
+        || ("Swarm".to_string(), "Unknown".to_string()),
+        |(seeders, leechers)| (format!("Swarm: {}", seeders + leechers), people_text(seeders, leechers)),
+    )
+}
+
+/// Title and text of the Connected tile, the same way: how many of them we are connected to
+pub fn connected_tile(t: &TorrentInfo) -> (String, String) {
+    let total = i64::from(t.peers_connected);
+    if total == 0 {
+        return ("Connected".to_string(), "No peers".to_string());
+    }
+    let text = crate::wanted::peer_counts(t).map_or_else(
+        || "—".to_string(),
+        |(seeders, _)| people_text(seeders as i64, (total - seeders as i64).max(0)),
+    );
+    (format!("Connected: {total}"), text)
 }
 
 /// Share (0–1) of what is still needed that the connected peers have
@@ -279,6 +306,7 @@ pub fn availability_text(t: &TorrentInfo) -> String {
     format!("{:.1} copies", *least as f64 + above as f64 / missing.len() as f64)
 }
 
+pub const CONNECTED_TIP: &str = "Peers this torrent is connected to right now";
 pub const SWARM_TIP: &str = "Everybody who shares this torrent, as the trackers count them:\nseeders have all of it, leechers are still downloading";
 pub const AVAILABILITY_TIP: &str = "How many copies of the rest of this torrent the connected peers have.\nBelow 100%, some parts cannot be downloaded right now";
 
@@ -433,7 +461,17 @@ mod tests {
         assert_eq!(text(serde_json::json!({ "desiredAvailable": 200 })), "40% found");
         assert_eq!(text(serde_json::json!({ "leftUntilDone": 0 })), "Complete");
         let two = torrent(serde_json::json!({ "trackerStats": [tracker(true, 9), tracker(false, -1), tracker(true, 12)] }));
-        assert_eq!(swarm_text(&two), "12 seed • 4 leech");
+        assert_eq!(swarm_tile(&two), ("Swarm: 16".to_string(), "12 seed • 4 leech".to_string()));
+    }
+
+    #[test]
+    fn connected_peers() {
+        assert_eq!(people_text(1290, 340), "1.2k seed • 340 leech");
+        assert_eq!(people_text(12_900, 1000), "12k seed • 1.0k leech");
+        let tile = |extra| connected_tile(&torrent(extra));
+        let peers = serde_json::json!([{ "progress": 1.0 }, { "progress": 0.4 }, { "progress": 0.0 }]);
+        assert_eq!(tile(serde_json::json!({ "peers": peers })), ("Connected: 3".to_string(), "1 seed • 2 leech".to_string()));
+        assert_eq!(tile(serde_json::json!({ "peersConnected": 0, "peers": [] })), ("Connected".to_string(), "No peers".to_string()));
     }
 
     #[test]

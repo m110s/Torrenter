@@ -7,16 +7,18 @@ use crate::density::{Density, LINE_HEIGHT, TITLE, TOTALS_CAPTION, TOTALS_GAP, TO
 use crate::fluent::{Fluent, glyph, glyph_sized, icon, s};
 use crate::layout::SidebarLayout;
 use crate::properties::panel::{TABS, chart_card};
-use crate::widgets::{Tip as _, card, cell, eta_cell, pair_row, pair_row_sized, pairs, sidebar_tabs};
+use crate::widgets::{Cell, Tip as _, card, cell, eta_cell, pair_row, pair_row_sized, pairs_sized, people_cells, sidebar_tabs};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use torrenter_core::details::{priority_text, ratio_text};
+use torrenter_core::details::{last_active, priority_text, ratio_text};
 use torrenter_core::transmission::TorrentInfo;
 use torrenter_core::wanted::*;
 use torrenter_core::{format_duration, format_size, format_speed, format_time_ago};
 
 pub use torrenter_core::live::{SPEED_SAMPLES, SpeedHistory};
 
+/// Classic: visina reda sa dva podatka; ceo izabrani torrent staje bez skrola na ~1080 px
+const CLASSIC_ROW: f32 = 54.;
 /// Classic: visina kartice Torrent Speed (Linux: `CLASSIC_HEIGHT` u speed_chart.rs)
 const CHART_CARD: f32 = 126.;
 
@@ -39,12 +41,13 @@ impl AppView {
             .flex_col()
             .gap(s(8.))
             .px(s(12.))
-            .pt(s(20.))
-            .pb(s(24.))
+            .pt(s(16.))
+            .pb(s(12.))
+            .line_height(relative(LINE_HEIGHT))
             .when(!self.show_tiles, |d| d.child(section(f, "Session Speed")).child(self.speed_card(f, down, up, None)))
             .child(section(f, "Totals"))
             .child(self.totals_card(f))
-            .child(div().my(s(12.)).h(px(1.)).bg(f.stroke))
+            .child(div().my(s(8.)).h(px(1.)).bg(f.stroke))
             .child(section(f, "Selected Torrent"));
 
         match self.selected_torrent() {
@@ -219,18 +222,6 @@ impl AppView {
     }
 
     fn selected_sections(&self, content: Div, t: &TorrentInfo, app: WeakEntity<Self>, f: &Fluent) -> Div {
-        let wanted = should_show_wanted_size(t);
-        let stats = calculate_wanted_files_stats(t);
-        let (size, progress) = if wanted {
-            (format!("{} ✴️", format_size(stats.wanted_total_size)), stats.wanted_progress)
-        } else {
-            (format_size(t.total_size), t.percent_done)
-        };
-        let mut size_cell = cell(icon::HARD_DRIVE, "Size", size);
-        if wanted {
-            size_cell.tooltip = Some(format!("Wanted files only\nFull torrent: {}", format_size(t.total_size)));
-        }
-
         let (d0, u0) = self.baseline.get(&t.id).copied().unwrap_or((t.downloaded_ever, t.uploaded_ever));
         let ratio = t.upload_ratio.unwrap_or(if t.downloaded_ever > 0 { t.uploaded_ever as f64 / t.downloaded_ever as f64 } else { 0.0 });
         let ratio = if ratio < 0.0 { 0.0 } else { ratio };
@@ -265,9 +256,9 @@ impl AppView {
             .child(section(f, "Torrent Speed"))
             .child(chart_card([&down, &up], None, true, 8., f).h(s(CHART_CARD)).p(s(12.)))
             .child(section(f, "Torrent Info"))
-            .child(pairs(f, vec![[size_cell, cell(icon::DOWNLOAD, "Progress", format!("{:.1}%", progress * 100.0))]]))
+            .child(pairs_sized(f, vec![[cell(icon::DOWNLOAD, "Progress", progress_text(t)), eta_cell(finished, eta)], people_cells(t)], s(CLASSIC_ROW)))
             .child(section(f, "Torrent Transfer"))
-            .child(pairs(
+            .child(pairs_sized(
                 f,
                 vec![
                     [
@@ -279,23 +270,24 @@ impl AppView {
                         cell(icon::SYNC, "Ratio", format!("{:.2}", ratio)),
                         cell(icon::FLAG, "Priority", priority_text(t.bandwidth_priority)),
                     ],
+                    [
+                        cell(icon::CHEVRON_DOWN, "Limit DL", limit(t.download_limit_enabled, t.download_limit)),
+                        cell(icon::CHEVRON_UP, "Limit UL", limit(t.upload_limit_enabled, t.upload_limit)),
+                    ],
                 ],
-            ))
-            .child(section(f, "Torrent Speed Limits"))
-            .child(pairs(
-                f,
-                vec![[
-                    cell(icon::CHEVRON_DOWN, "Download", limit(t.download_limit_enabled, t.download_limit)),
-                    cell(icon::CHEVRON_UP, "Upload", limit(t.upload_limit_enabled, t.upload_limit)),
-                ]],
+                s(CLASSIC_ROW),
             ))
             .child(section(f, "Torrent Timeline"))
-            .child(pairs(
+            .child(pairs_sized(
                 f,
                 vec![
                     [cell(icon::CALENDAR, "Added", added), cell(icon::PLAY, "Started", started)],
-                    [eta_cell(finished, eta), cell(icon::SETTINGS, "Active Time", active)],
+                    [
+                        Cell { tooltip: Some("When data was last downloaded or uploaded".into()), ..cell(icon::HISTORY, "Last Active", last_active(t)) },
+                        cell(icon::SETTINGS, "Active Time", active),
+                    ],
                 ],
+                s(CLASSIC_ROW),
             ))
     }
 }

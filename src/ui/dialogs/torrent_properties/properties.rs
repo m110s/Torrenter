@@ -8,7 +8,7 @@ use super::{
     widgets::{
         create_information_page_with_refs,
         create_peers_page_with_refs,
-        create_trackers_page_with_refs,
+        create_trackers_page,
         create_files_page_with_refs,
         create_limits_page_with_refs,
         create_health_page,
@@ -106,7 +106,7 @@ pub fn show_torrent_properties(
     // Kreiraj sve tabove odmah iz podataka koje već imamo
     let (info_page, info_widgets) = create_information_page_with_refs(torrent);
     let (peers_page, peers_widgets) = create_peers_page_with_refs(torrent, transmission_url);
-    let (trackers_page, trackers_widgets) = create_trackers_page_with_refs(torrent, transmission_url);
+    let (trackers_page, trackers_widgets) = create_trackers_page(torrent);
     let (files_page, files_widgets) = create_files_page_with_refs(torrent, transmission_url);
     let (limits_page, _limits_widgets) = create_limits_page_with_refs(torrent, transmission_url);
     let (health_page, health_widgets) = create_health_page(torrent, transmission_url);
@@ -201,7 +201,7 @@ fn setup_tab_change_instant_refresh(
     transmission_url: String,
     info_widgets: super::widgets::InfoWidgets,
     peers_widgets: super::widgets::PeersWidgets,
-    trackers_widgets: super::widgets::TrackersWidgets,
+    trackers_widgets: crate::ui::tracker_list::TrackerList,
     files_widgets: super::widgets::FilesWidgets,
     health_widgets: super::widgets::HealthWidgets,
 ) {

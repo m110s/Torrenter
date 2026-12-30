@@ -6,6 +6,9 @@ use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use torrenter_core::why::{CONNECTED_TIP, SWARM_TIP};
+
+use super::properties_panel::widgets::facts::{pair, tile};
 use super::properties_panel::widgets::speed_chart::TorrentSpeedChart;
 use super::dialogs::add_torrent::show_add_dialog;
 use super::inline_row_list;
@@ -109,29 +112,30 @@ pub struct SidebarWidgets {
     // Totals
     pub totals: TotalsCard,
 
-    // Torrent Info
-    pub torrent_file: super::why_row::WhyRow,
-    pub torrent_chart: TorrentSpeedChart,
-    pub torrent_size: libadwaita::ActionRow,
-    pub torrent_progress: libadwaita::ActionRow,
+    pub selected: SelectedWidgets,
+}
 
-    // Torrent Transfer
-    pub torrent_session_dl: libadwaita::ActionRow,
-    pub torrent_session_ul: libadwaita::ActionRow,
-    pub torrent_total_dl: libadwaita::ActionRow,
-    pub torrent_total_ul: libadwaita::ActionRow,
-    pub torrent_ratio: libadwaita::ActionRow,
-    pub torrent_priority: libadwaita::ActionRow,
-
-    // Torrent Speed Limits
-    pub torrent_speed_dl: libadwaita::ActionRow,
-    pub torrent_speed_ul: libadwaita::ActionRow,
-
-    // Torrent Timeline
-    pub torrent_added: libadwaita::ActionRow,
-    pub torrent_started: libadwaita::ActionRow,
-    pub torrent_eta: libadwaita::ActionRow,
-    pub torrent_active: libadwaita::ActionRow,
+/// Classic: podaci izabranog torrenta
+#[derive(Clone)]
+pub struct SelectedWidgets {
+    pub file: super::why_row::WhyRow,
+    pub chart: TorrentSpeedChart,
+    pub progress: libadwaita::ActionRow,
+    pub eta: libadwaita::ActionRow,
+    pub connected: libadwaita::ActionRow,
+    pub swarm: libadwaita::ActionRow,
+    pub session_dl: libadwaita::ActionRow,
+    pub session_ul: libadwaita::ActionRow,
+    pub total_dl: libadwaita::ActionRow,
+    pub total_ul: libadwaita::ActionRow,
+    pub ratio: libadwaita::ActionRow,
+    pub priority: libadwaita::ActionRow,
+    pub limit_dl: libadwaita::ActionRow,
+    pub limit_ul: libadwaita::ActionRow,
+    pub added: libadwaita::ActionRow,
+    pub started: libadwaita::ActionRow,
+    pub last_active: libadwaita::ActionRow,
+    pub active_time: libadwaita::ActionRow,
 }
 
 /// Bočna traka: zaglavlje i ispod njega GtkStack sa oba izgleda (Classic, Tabs).
@@ -256,32 +260,9 @@ fn create_classic_content(speed_chart: SpeedChart, tabs: TabsWidgets) -> (gtk::B
     totals_group.add(&totals.root);
     content_box.append(&totals_group);
 
-    // 3. Torrent Statistics Section
-    let (torrent_section, torrent_file, torrent_chart, torrent_size, torrent_progress) =
-        create_torrent_statistics_section();
-    content_box.append(&torrent_section);
-
-    // 4. Transfer Statistics Section (za selektovani torrent)
-    let (
-        transfer_section,
-        torrent_session_dl,
-        torrent_session_ul,
-        torrent_total_dl,
-        torrent_total_ul,
-        torrent_ratio,
-        torrent_priority,
-    ) = create_transfer_statistics_section();
-    content_box.append(&transfer_section);
-
-    // 5. Torrent Speed Limits Section
-    let (speed_limits_section, torrent_speed_dl, torrent_speed_ul) =
-        create_torrent_speed_limits_section();
-    content_box.append(&speed_limits_section);
-
-    // 6. Timeline Section (za selektovani torrent)
-    let (timeline_section, torrent_added, torrent_started, torrent_eta, torrent_active) =
-        create_timeline_section();
-    content_box.append(&timeline_section);
+    // 3. Izabrani torrent
+    let (selected_section, selected) = create_selected_torrent_section();
+    content_box.append(&selected_section);
 
     let widgets = SidebarWidgets {
         session_download_speed,
@@ -289,22 +270,7 @@ fn create_classic_content(speed_chart: SpeedChart, tabs: TabsWidgets) -> (gtk::B
         speed_chart,
         tabs,
         totals,
-        torrent_file,
-        torrent_chart,
-        torrent_size,
-        torrent_progress,
-        torrent_session_dl,
-        torrent_session_ul,
-        torrent_total_dl,
-        torrent_total_ul,
-        torrent_ratio,
-        torrent_priority,
-        torrent_speed_dl,
-        torrent_speed_ul,
-        torrent_added,
-        torrent_started,
-        torrent_eta,
-        torrent_active,
+        selected,
     };
 
     (content_box, widgets)
@@ -455,317 +421,80 @@ pub fn draw_speed_bars(
     let _ = cr.fill();
 }
 
-/// Creates Torrent Statistics section with selected torrent info
-fn create_torrent_statistics_section() -> (
-    gtk::Widget,
-    super::why_row::WhyRow,
-    TorrentSpeedChart,
-    libadwaita::ActionRow,
-    libadwaita::ActionRow,
-) {
+/// Izabrani torrent: ime, brzina i sve što bi se inače tražilo po Properties tabovima
+fn create_selected_torrent_section() -> (gtk::Box, SelectedWidgets) {
     let container = gtk::Box::new(gtk::Orientation::Vertical, 8);
-
-    // Horizontalna linija separator
     let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
     separator.set_margin_top(8);
     separator.set_margin_bottom(4);
     separator.set_opacity(0.7);
     container.append(&separator);
 
-    // 1. Torrent Name - zasebna grupa sa naslovom sekcije
-    let file_group = libadwaita::PreferencesGroup::new();
-    file_group.set_title("Selected Torrent");
+    let add_group = |title: &str, rows: &[&gtk::Widget]| {
+        let group = libadwaita::PreferencesGroup::builder().title(title).build();
+        rows.iter().for_each(|row| group.add(*row));
+        container.append(&group);
+    };
 
-    let file_info_row = super::why_row::WhyRow::new("text-x-generic-symbolic", true);
-    file_info_row.clear();
-    file_group.add(&file_info_row.row);
+    let file = super::why_row::WhyRow::new("text-x-generic-symbolic", true);
+    file.clear();
+    add_group("Selected Torrent", &[file.row.upcast_ref()]);
 
-    container.append(&file_group);
-
-    // 2. Brzina tog torrenta za poslednji minut
-    let chart_group = libadwaita::PreferencesGroup::new();
-    chart_group.set_title("Torrent Speed");
     let chart = TorrentSpeedChart::fixed();
-    chart_group.add(&chart.root);
-    container.append(&chart_group);
+    add_group("Torrent Speed", &[chart.root.upcast_ref()]);
 
-    // 3. Torrent Info - Size | Progress
-    let size_progress_group = libadwaita::PreferencesGroup::new();
-    size_progress_group.set_title("Torrent Info");
+    let progress = tile("Progress", "view-continuous-symbolic");
+    let eta = tile("ETA", "alarm-symbolic");
+    let connected = tile("Connected", "network-workgroup-symbolic");
+    connected.set_tooltip_text(Some(CONNECTED_TIP));
+    let swarm = tile("Swarm", "system-users-symbolic");
+    swarm.set_tooltip_text(Some(SWARM_TIP));
+    add_group("Torrent Info", &[pair(&progress, &eta).upcast_ref(), pair(&connected, &swarm).upcast_ref()]);
 
-    let size_progress_container = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    size_progress_container.set_homogeneous(true);
-    size_progress_container.set_margin_start(0);
-    size_progress_container.set_margin_end(0);
+    let session_dl = tile("Session DL", "go-down-symbolic");
+    let session_ul = tile("Session UL", "go-up-symbolic");
+    let total_dl = tile("Total DL", "go-down-symbolic");
+    let total_ul = tile("Total UL", "go-up-symbolic");
+    let ratio = tile("Ratio", "view-dual-symbolic");
+    let priority = tile("Priority", "torrenter-priority-symbolic");
+    let limit_dl = tile("Limit DL", "go-down-symbolic");
+    let limit_ul = tile("Limit UL", "go-up-symbolic");
+    add_group(
+        "Torrent Transfer",
+        &[
+            pair(&session_dl, &session_ul).upcast_ref(),
+            pair(&total_dl, &total_ul).upcast_ref(),
+            pair(&ratio, &priority).upcast_ref(),
+            pair(&limit_dl, &limit_ul).upcast_ref(),
+        ],
+    );
 
-    let size_row = libadwaita::ActionRow::builder()
-        .title("Size")
-        .subtitle("0 B")
-        .build();
-    let size_icon = gtk::Image::from_icon_name("drive-harddisk-symbolic");
-    size_icon.set_pixel_size(20);
-    size_icon.add_css_class("status-icon");
-    size_row.add_prefix(&size_icon);
+    let added = tile("Added", "document-new-symbolic");
+    let started = tile("Started", "media-playback-start-symbolic");
+    let last_active = tile("Last Active", "document-open-recent-symbolic");
+    last_active.set_tooltip_text(Some("When data was last downloaded or uploaded"));
+    let active_time = tile("Active Time", "applications-system-symbolic");
+    add_group("Torrent Timeline", &[pair(&added, &started).upcast_ref(), pair(&last_active, &active_time).upcast_ref()]);
 
-    let progress_row = libadwaita::ActionRow::builder()
-        .title("Progress")
-        .subtitle("0%")
-        .build();
-    let progress_icon = gtk::Image::from_icon_name("view-continuous-symbolic");
-    progress_icon.set_pixel_size(20);
-    progress_icon.add_css_class("status-icon");
-    progress_row.add_prefix(&progress_icon);
-
-    size_progress_container.append(&inline_row_list(&size_row));
-    size_progress_container.append(&inline_row_list(&progress_row));
-
-    let size_progress_main_row = libadwaita::ActionRow::new();
-    size_progress_main_row.set_child(Some(&size_progress_container));
-    size_progress_group.add(&size_progress_main_row);
-
-    container.append(&size_progress_group);
-
-    (container.upcast(), file_info_row, chart, size_row, progress_row)
-}
-
-/// Creates Transfer Statistics section for selected torrent
-#[allow(clippy::type_complexity)]
-fn create_transfer_statistics_section() -> (
-    gtk::Widget,
-    libadwaita::ActionRow,
-    libadwaita::ActionRow,
-    libadwaita::ActionRow,
-    libadwaita::ActionRow,
-    libadwaita::ActionRow,
-    libadwaita::ActionRow,
-) {
-    let transfer_group = libadwaita::PreferencesGroup::new();
-    transfer_group.set_title("Torrent Transfer");
-
-    // Red 1: Session DL | Session UL (preuzeto/poslato u tekućoj sesiji za taj torrent)
-    let session_container = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    session_container.set_homogeneous(true);
-    session_container.set_margin_start(0);
-    session_container.set_margin_end(0);
-
-    let session_dl_row = libadwaita::ActionRow::builder()
-        .title("Session DL")
-        .subtitle("0 B")
-        .build();
-    let session_dl_icon = gtk::Image::from_icon_name("go-down-symbolic");
-    session_dl_icon.set_pixel_size(20);
-    session_dl_icon.add_css_class("status-icon");
-    session_dl_row.add_prefix(&session_dl_icon);
-
-    let session_ul_row = libadwaita::ActionRow::builder()
-        .title("Session UL")
-        .subtitle("0 B")
-        .build();
-    let session_ul_icon = gtk::Image::from_icon_name("go-up-symbolic");
-    session_ul_icon.set_pixel_size(20);
-    session_ul_icon.add_css_class("status-icon");
-    session_ul_row.add_prefix(&session_ul_icon);
-
-    session_container.append(&inline_row_list(&session_dl_row));
-    session_container.append(&inline_row_list(&session_ul_row));
-
-    let session_main_row = libadwaita::ActionRow::new();
-    session_main_row.set_child(Some(&session_container));
-    transfer_group.add(&session_main_row);
-
-    // Red 2: Total DL | Total UL (ukupno preuzeto/poslato za taj torrent all-time)
-    let total_container = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    total_container.set_homogeneous(true);
-    total_container.set_margin_start(0);
-    total_container.set_margin_end(0);
-
-    let total_dl_row = libadwaita::ActionRow::builder()
-        .title("Total DL")
-        .subtitle("0 B")
-        .build();
-    let total_dl_icon = gtk::Image::from_icon_name("go-down-symbolic");
-    total_dl_icon.set_pixel_size(20);
-    total_dl_icon.add_css_class("status-icon");
-    total_dl_row.add_prefix(&total_dl_icon);
-
-    let total_ul_row = libadwaita::ActionRow::builder()
-        .title("Total UL")
-        .subtitle("0 B")
-        .build();
-    let total_ul_icon = gtk::Image::from_icon_name("go-up-symbolic");
-    total_ul_icon.set_pixel_size(20);
-    total_ul_icon.add_css_class("status-icon");
-    total_ul_row.add_prefix(&total_ul_icon);
-
-    total_container.append(&inline_row_list(&total_dl_row));
-    total_container.append(&inline_row_list(&total_ul_row));
-
-    let total_main_row = libadwaita::ActionRow::new();
-    total_main_row.set_child(Some(&total_container));
-    transfer_group.add(&total_main_row);
-
-    // Red 3: Ratio | Priority
-    let ratio_priority_container = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    ratio_priority_container.set_homogeneous(true);
-    ratio_priority_container.set_margin_start(0);
-    ratio_priority_container.set_margin_end(0);
-
-    let ratio_row = libadwaita::ActionRow::builder()
-        .title("Ratio")
-        .subtitle("0.00")
-        .build();
-    let ratio_icon = gtk::Image::from_icon_name("view-dual-symbolic");
-    ratio_icon.set_pixel_size(20);
-    ratio_icon.add_css_class("status-icon");
-    ratio_row.add_prefix(&ratio_icon);
-
-    let priority_row = libadwaita::ActionRow::builder()
-        .title("Priority")
-        .subtitle("—")
-        .build();
-    let priority_icon = gtk::Image::from_icon_name("torrenter-priority-symbolic");
-    priority_icon.set_pixel_size(20);
-    priority_icon.add_css_class("status-icon");
-    priority_row.add_prefix(&priority_icon);
-
-    ratio_priority_container.append(&inline_row_list(&ratio_row));
-    ratio_priority_container.append(&inline_row_list(&priority_row));
-
-    let ratio_priority_main_row = libadwaita::ActionRow::new();
-    ratio_priority_main_row.set_child(Some(&ratio_priority_container));
-    transfer_group.add(&ratio_priority_main_row);
-
-    (
-        transfer_group.upcast(),
-        session_dl_row,
-        session_ul_row,
-        total_dl_row,
-        total_ul_row,
-        ratio_row,
-        priority_row,
-    )
-}
-
-/// Creates Torrent Speed Limits section for selected torrent
-fn create_torrent_speed_limits_section() -> (
-    gtk::Widget,
-    libadwaita::ActionRow,
-    libadwaita::ActionRow,
-) {
-    let limits_group = libadwaita::PreferencesGroup::new();
-    limits_group.set_title("Torrent Speed Limits");
-
-    let limits_container = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    limits_container.set_homogeneous(true);
-    limits_container.set_margin_start(0);
-    limits_container.set_margin_end(0);
-
-    let dl_row = libadwaita::ActionRow::builder()
-        .title("Download")
-        .subtitle("—")
-        .build();
-    let dl_icon = gtk::Image::from_icon_name("go-down-symbolic");
-    dl_icon.set_pixel_size(20);
-    dl_icon.add_css_class("status-icon");
-    dl_row.add_prefix(&dl_icon);
-
-    let ul_row = libadwaita::ActionRow::builder()
-        .title("Upload")
-        .subtitle("—")
-        .build();
-    let ul_icon = gtk::Image::from_icon_name("go-up-symbolic");
-    ul_icon.set_pixel_size(20);
-    ul_icon.add_css_class("status-icon");
-    ul_row.add_prefix(&ul_icon);
-
-    limits_container.append(&inline_row_list(&dl_row));
-    limits_container.append(&inline_row_list(&ul_row));
-
-    let limits_main_row = libadwaita::ActionRow::new();
-    limits_main_row.set_child(Some(&limits_container));
-    limits_group.add(&limits_main_row);
-
-    (limits_group.upcast(), dl_row, ul_row)
-}
-
-/// Creates Timeline section for selected torrent (Added, Started, ETA, Active Time)
-fn create_timeline_section() -> (
-    gtk::Widget,
-    libadwaita::ActionRow,
-    libadwaita::ActionRow,
-    libadwaita::ActionRow,
-    libadwaita::ActionRow,
-) {
-    let timeline_group = libadwaita::PreferencesGroup::new();
-    timeline_group.set_title("Torrent Timeline");
-
-    // Red 1: Added | Started
-    let added_started_container = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    added_started_container.set_homogeneous(true);
-    added_started_container.set_margin_start(0);
-    added_started_container.set_margin_end(0);
-
-    let added_row = libadwaita::ActionRow::builder()
-        .title("Added")
-        .subtitle("—")
-        .build();
-    let added_icon = gtk::Image::from_icon_name("document-new-symbolic");
-    added_icon.set_pixel_size(20);
-    added_icon.add_css_class("status-icon");
-    added_row.add_prefix(&added_icon);
-
-    let started_row = libadwaita::ActionRow::builder()
-        .title("Started")
-        .subtitle("—")
-        .build();
-    let started_icon = gtk::Image::from_icon_name("media-playback-start-symbolic");
-    started_icon.set_pixel_size(20);
-    started_icon.add_css_class("status-icon");
-    started_row.add_prefix(&started_icon);
-
-    added_started_container.append(&inline_row_list(&added_row));
-    added_started_container.append(&inline_row_list(&started_row));
-
-    let added_started_main_row = libadwaita::ActionRow::new();
-    added_started_main_row.set_child(Some(&added_started_container));
-    timeline_group.add(&added_started_main_row);
-
-    // Red 2: ETA | Active Time
-    let eta_active_container = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    eta_active_container.set_homogeneous(true);
-    eta_active_container.set_margin_start(0);
-    eta_active_container.set_margin_end(0);
-
-    let eta_row = libadwaita::ActionRow::builder()
-        .title("ETA")
-        .subtitle("—")
-        .build();
-    let eta_icon = gtk::Image::from_icon_name("alarm-symbolic");
-    eta_icon.set_pixel_size(20);
-    eta_icon.add_css_class("status-icon");
-    eta_row.add_prefix(&eta_icon);
-
-    let active_row = libadwaita::ActionRow::builder()
-        .title("Active Time")
-        .subtitle("—")
-        .build();
-    let active_icon = gtk::Image::from_icon_name("applications-system-symbolic");
-    active_icon.set_pixel_size(20);
-    active_icon.add_css_class("status-icon");
-    active_row.add_prefix(&active_icon);
-
-    eta_active_container.append(&inline_row_list(&eta_row));
-    eta_active_container.append(&inline_row_list(&active_row));
-
-    let eta_active_main_row = libadwaita::ActionRow::new();
-    eta_active_main_row.set_child(Some(&eta_active_container));
-    timeline_group.add(&eta_active_main_row);
-
-    (
-        timeline_group.upcast(),
-        added_row,
-        started_row,
-        eta_row,
-        active_row,
-    )
+    let widgets = SelectedWidgets {
+        file,
+        chart,
+        progress,
+        eta,
+        connected,
+        swarm,
+        session_dl,
+        session_ul,
+        total_dl,
+        total_ul,
+        ratio,
+        priority,
+        limit_dl,
+        limit_ul,
+        added,
+        started,
+        last_active,
+        active_time,
+    };
+    (container, widgets)
 }

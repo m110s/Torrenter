@@ -13,6 +13,7 @@ pub mod sidebar_layout;
 pub mod status_bar;
 pub mod tiles;
 pub mod torrent_list;
+pub mod tracker_list;
 pub mod speed_menu;
 pub mod seed_goal;
 pub mod why_row;
@@ -31,6 +32,13 @@ pub fn inline_row_list(row: &libadwaita::ActionRow) -> gtk::ListBox {
     list.add_css_class("inline-row-list");
     list.append(row);
     list
+}
+
+/// Pločica čiji i naslov zavisi od podataka: ("Connected: 3", "2 seed • 1 leech")
+pub fn set_tile(row: &libadwaita::ActionRow, (title, text): (String, String)) {
+    use libadwaita::prelude::*;
+    row.set_title(&title);
+    row.set_subtitle(&text);
 }
 
 /// Tekst za ETA kad je preuzimanje završeno (zeleno — CSS .eta-finished)

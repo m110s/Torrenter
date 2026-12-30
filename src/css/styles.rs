@@ -239,16 +239,22 @@ progressbar.osd progress {
     background-color: alpha(#c01c28, 0.15);
 }
 
-/* Trackers tab: siva dugmad Add / Remove Tracker, boja samo u tekstu i na hover */
+/* Kanta u svakom redu trackera: siva, crvena tek na hover (inače bi cela kolona bila crvena) */
+.tracker-delete { opacity: 0.55; }
+
+.tracker-delete:hover,
+.tracker-delete:focus-visible {
+    opacity: 1;
+    color: @error_color;
+    background-color: alpha(@error_color, 0.15);
+}
+
+/* Trackers tab: sivo dugme Add Tracker, boja samo u tekstu i na hover */
 .tracker-button { background-color: alpha(@window_fg_color, 0.08); }
 
 .tracker-button.add { color: @accent_color; }
 .tracker-button.add:hover { background-color: alpha(@accent_color, 0.18); }
 .tracker-button.add:active { background-color: alpha(@accent_color, 0.28); }
-
-.tracker-button.remove { color: @error_color; }
-.tracker-button.remove:hover { background-color: alpha(@error_color, 0.18); }
-.tracker-button.remove:active { background-color: alpha(@error_color, 0.28); }
 
 /* Header indikator (filter/search) — aktivan kada je filter uključen ili
    search polje popunjeno: ikona u accent boji da se istakne */

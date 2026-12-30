@@ -77,6 +77,18 @@ pub fn get_effective_progress(torrent: &TorrentInfo) -> f64 {
     }
 }
 
+/// "12.1% of 24.0 GB" (✴️ = of the wanted files only). 99.96 % is not yet 100.
+pub fn progress_text(torrent: &TorrentInfo) -> String {
+    let wanted = should_show_wanted_size(torrent);
+    let size = if wanted { calculate_wanted_files_stats(torrent).wanted_total_size } else { torrent.total_size };
+    let progress = get_effective_progress(torrent);
+    let percent = if progress >= 1.0 { "100%".to_string() } else { format!("{:.1}%", (progress * 1000.0).floor() / 10.0) };
+    if size <= 0 {
+        return percent;
+    }
+    format!("{percent} of {}{}", crate::format_size(size), if wanted { " ✴️" } else { "" })
+}
+
 /// ETA of a completed download (shown in green); Transmission reports -1 for it
 pub const FINISHED: &str = "Finished";
 

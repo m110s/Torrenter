@@ -550,15 +550,25 @@ pub fn row_title(f: &Fluent, title: &str, subtitle: Option<&str>) -> Div {
 /// Jedna ćelija: ikonica, naslov, vrednost (Linux: ActionRow sa prefiksom)
 pub struct Cell {
     pub icon: char,
-    pub title: &'static str,
+    pub title: SharedString,
     pub value: String,
     pub tooltip: Option<String>,
     /// Vrednost zelenim slovima
     pub success: bool,
 }
 
-pub fn cell(icon: char, title: &'static str, value: impl Into<String>) -> Cell {
-    Cell { icon, title, value: value.into(), tooltip: None, success: false }
+pub fn cell(icon: char, title: impl Into<SharedString>, value: impl Into<String>) -> Cell {
+    Cell { icon, title: title.into(), value: value.into(), tooltip: None, success: false }
+}
+
+/// Koliko peer-ova je povezano, i koliko ih ukupno ima (naslov sadrži zbir)
+pub fn people_cells(t: &torrenter_core::transmission::TorrentInfo) -> [Cell; 2] {
+    use torrenter_core::why;
+    let make = |icon, (title, text): (String, String), tip: &str| Cell { tooltip: Some(tip.to_string()), ..cell(icon, title, text) };
+    [
+        make(crate::fluent::icon::NETWORK, why::connected_tile(t), why::CONNECTED_TIP),
+        make(crate::fluent::icon::PEOPLE, why::swarm_tile(t), why::SWARM_TIP),
+    ]
 }
 
 /// ETA; završeno preuzimanje = zeleno „Finished“
@@ -569,10 +579,19 @@ pub fn eta_cell(finished: bool, eta: String) -> Cell {
 
 /// Kartica sa redovima od po N ćelija (Linux: ActionRow-ovi jedan pored drugog)
 pub fn pairs<const N: usize>(f: &Fluent, rows: Vec<[Cell; N]>) -> Div {
+    pair_rows(f, rows.into_iter().map(|row| pair_row(f, row)).collect())
+}
+
+/// Isto, sa zadatom visinom reda
+pub fn pairs_sized<const N: usize>(f: &Fluent, rows: Vec<[Cell; N]>, height: Rems) -> Div {
+    pair_rows(f, rows.into_iter().map(|row| pair_row_sized(f, row, height)).collect())
+}
+
+fn pair_rows(f: &Fluent, rows: Vec<Div>) -> Div {
     let count = rows.len();
     card(f)
         .overflow_hidden()
-        .children(rows.into_iter().enumerate().map(|(i, row)| pair_row(f, row).when(i + 1 < count, |d| d.border_b_1().border_color(f.divider))))
+        .children(rows.into_iter().enumerate().map(|(i, row)| row.when(i + 1 < count, |d| d.border_b_1().border_color(f.divider))))
 }
 
 /// Jedan red ćelija (ikonica, naslov, vrednost) bez kartice oko njega

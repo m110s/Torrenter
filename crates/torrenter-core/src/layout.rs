@@ -58,7 +58,7 @@ impl SidebarLayout {
     /// In a window this wide or narrower the sidebar and the list do not fit side by side
     pub fn collapse_width(self) -> f32 {
         match self {
-            SidebarLayout::Classic => 932.,
+            SidebarLayout::Classic => 972.,
             SidebarLayout::Tabs => 1000.,
         }
     }

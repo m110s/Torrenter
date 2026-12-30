@@ -39,6 +39,8 @@ fn series(id: i32, upload: bool) -> Vec<i64> {
 const BIG_SPEED_HEIGHT: f64 = 58.0;
 /// Razmak između krupne brzine i stubića
 const BIG_SPEED_GAP: f64 = 6.0;
+/// Najmanji razmak između natpisa i vrednosti u zaglavlju kolone
+const HEADER_GAP: i32 = 6;
 /// Classic: visina krupne brzine i stubića zajedno
 const CLASSIC_HEIGHT: i32 = 66;
 
@@ -49,6 +51,7 @@ const LIMIT_HEADROOM: i64 = 8;
 #[derive(Clone)]
 struct Column {
     root: gtk::Box,
+    title: gtk::Label,
     value: gtk::Label,
     /// Trenutna brzina krupnim slovima (`BIG_SPEED_HEIGHT`)
     speed: gtk::Label,
@@ -61,11 +64,11 @@ impl Column {
     fn new(title: &str, torrent_id: Rc<Cell<i32>>, upload: bool) -> Self {
         let title = gtk::Label::builder().label(title).xalign(0.0).hexpand(true).build();
         title.add_css_class("caption-heading");
-        let value = gtk::Label::new(None);
+        let value = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).xalign(1.0).build();
         value.add_css_class("caption");
         value.add_css_class("dim-label");
         value.add_css_class("numeric");
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let header = gtk::Box::new(gtk::Orientation::Horizontal, HEADER_GAP);
         header.append(&title);
         header.append(&value);
 
@@ -120,7 +123,16 @@ impl Column {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
         root.append(&header);
         root.append(&chart);
-        Self { root, value, speed, area, limit }
+        Self { root, title, value, speed, area, limit }
+    }
+
+    /// Bez reči „Peak“ kad nema mesta: inače bi natpis širio bočnu traku čim krene prenos
+    fn show_peak(&self, peak: i64) {
+        let number = format_speed(peak);
+        let text = format!("Peak {number}");
+        let width = |label: &gtk::Label, text: &str| label.create_pango_layout(Some(text)).pixel_size().0;
+        let needed = width(&self.title, &self.title.text()) + HEADER_GAP + width(&self.value, &text);
+        self.value.set_label(if self.area.width() > 0 && needed > self.area.width() { &number } else { &text });
     }
 }
 
@@ -188,7 +200,7 @@ impl TorrentSpeedChart {
     pub fn update_peak(&self) {
         for (column, upload) in [(&self.down, false), (&self.up, true)] {
             let peak = series(self.torrent_id.get(), upload).into_iter().max().unwrap_or(0);
-            column.value.set_label(&format!("Peak {}", format_speed(peak)));
+            column.show_peak(peak);
         }
         self.update_speed();
     }

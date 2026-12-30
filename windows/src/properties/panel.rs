@@ -7,7 +7,7 @@ use super::*;
 use crate::fluent::glyph_sized;
 use crate::sidebar::{SpeedHistory, speed_bars};
 use crate::density::{LINE_HEIGHT, TITLE};
-use crate::widgets::{Cell, pair_row_sized, sidebar_tabs};
+use crate::widgets::{Cell, pair_row_sized, people_cells, sidebar_tabs};
 use torrenter_core::overview::speed_text;
 use torrenter_core::transmission::AltSpeed;
 use torrenter_core::why::Reason;
@@ -331,21 +331,14 @@ impl PropertiesView {
                             f,
                             [
                                 cell(status_icon(t.status), "Status", details::status_text(t.status)),
-                                cell(icon::DOWNLOAD, "Progress", format!("{:.1}% complete", progress * 100.0)),
+                                cell(icon::DOWNLOAD, "Progress", progress_text(t)),
                             ],
                             d.row(),
                         ),
                         f,
                     ))
-                    .child(divided(
-                        pair_row_sized(
-                            f,
-                            [cell(icon::HARD_DRIVE, "Size", size(stats.wanted_total_size, t.total_size)), self.eta()],
-                            d.row(),
-                        ),
-                        f,
-                    ))
-                    .child(pair_row_sized(f, self.swarm(), d.row())),
+                    .child(divided(pair_row_sized(f, people_cells(t), d.row()), f))
+                    .child(pair_row_sized(f, [self.eta(), self.availability()], d.row())),
             ),
             section(
                 d,
@@ -541,16 +534,11 @@ impl PropertiesView {
     }
 
     fn panel_trackers(&self, d: &Density, f: &Fluent, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let trackers = details::trackers(&self.torrent);
-        let summary = match &self.tracker_busy {
-            Some(text) => text.clone(),
-            None => details::tracker_summary(&self.torrent),
-        };
-        let selected = trackers.iter().filter(|t| self.trackers_selected.contains(&t.id)).count();
+        let trackers = self.trackers();
+        let summary = details::tracker_summary(&self.torrent);
         let tool = |id: &'static str, symbol: char, color: Hsla, tip: &'static str| {
             Button::new(id).ghost().tooltip(tip).child(glyph(symbol).text_color(color))
         };
-        let can_remove = selected > 0 && self.tracker_busy.is_none();
         let suffix = div()
             .flex()
             .items_center()
@@ -562,11 +550,6 @@ impl PropertiesView {
             .child(
                 tool("panel-add-tracker", icon::ADD, f.accent, "Add tracker")
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_add_tracker(window, cx))),
-            )
-            .child(
-                tool("panel-remove-tracker", icon::DELETE, if can_remove { f.critical } else { f.critical.opacity(0.35) }, "Remove selected trackers")
-                    .disabled(!can_remove)
-                    .on_click(cx.listener(|this, _, window, cx| this.remove_trackers(window, cx))),
             );
 
         let count = trackers.len();

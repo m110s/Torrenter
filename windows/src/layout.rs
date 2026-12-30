@@ -29,10 +29,10 @@ impl Fitting {
 }
 
 impl AppView {
-    /// Classic kao Linux: najmanje 320 px. Tabs: dve kolone u Info tabu.
+    /// Classic kao Linux: najmanje 372 px. Tabs: dve kolone u Info tabu.
     pub fn sidebar_width(&self, window: &Window) -> Pixels {
         match self.layout {
-            SidebarLayout::Classic => px((f32::from(window.viewport_size().width) * 0.27).clamp(320., 420.)),
+            SidebarLayout::Classic => px((f32::from(window.viewport_size().width) * 0.27).clamp(372., 420.)),
             SidebarLayout::Tabs => px(400.),
         }
     }

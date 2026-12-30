@@ -53,23 +53,6 @@ pub struct PeersWidgets {
 }
 
 #[derive(Clone)]
-pub struct TrackersWidgets {
-    // DODANO: Reference za title row koji treba ažurirati
-    pub tracker_list_title_row: libadwaita::ActionRow,
-    // Individual tracker widget references za refresh
-    #[allow(dead_code)]
-    pub tracker_rows: Vec<libadwaita::ActionRow>,
-    pub tracker_list_container: gtk::ListBox,
-    // VRAĆENO: Polja koja se koriste u trackers.rs
-    #[allow(dead_code)]
-    pub add_button: gtk::Button,
-    #[allow(dead_code)]
-    pub remove_button: gtk::Button,
-    #[allow(dead_code)]
-    pub selected_tracker_index: std::rc::Rc<std::cell::RefCell<Option<usize>>>,
-}
-
-#[derive(Clone)]
 pub struct FilesWidgets {
     pub file_info_row: libadwaita::ActionRow,
     pub file_info_progress_bar: gtk::ProgressBar,

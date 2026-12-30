@@ -424,7 +424,7 @@ pub fn create_information_page_with_refs(
 
     // Koliko ljudi deli torrent i da li povezani peer-ovi imaju sve što fali
     let swarm = tile("Swarm", "system-users-symbolic");
-    swarm.set_subtitle(&why::swarm_text(torrent));
+    crate::ui::set_tile(&swarm, why::swarm_tile(torrent));
     swarm.set_tooltip_text(Some(why::SWARM_TIP));
     let availability = tile("Availability", "view-grid-symbolic");
     availability.set_subtitle(&why::availability_text(torrent));

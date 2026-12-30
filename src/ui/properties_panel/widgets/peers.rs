@@ -13,8 +13,9 @@ use crate::utils::safe_peer_client_name;
 use torrenter_core::details;
 
 use super::facts::count_card;
-use super::structs::{PeersWidgets, TrackersWidgets};
-use super::trackers::create_trackers_group_with_refs;
+use super::structs::PeersWidgets;
+use crate::ui::tracker_list::TrackerList;
+use super::trackers::create_trackers_group;
 use crate::ui::dialogs::torrent_properties::helpers::get_country_flag;
 
 /// Lista peer-ova se ne smanjuje ispod četiri reda; u niskom prozoru skroluje ceo tab
@@ -24,8 +25,7 @@ const PEER_LIST_MIN_ROWS: usize = 4;
 /// Brojevi, lista peer-ova (rasteže se) i ispod nje trackeri
 pub fn create_peers_page_with_refs(
     torrent: &TorrentInfo,
-    transmission_url: &str,
-) -> (libadwaita::PreferencesPage, PeersWidgets, TrackersWidgets) {
+) -> (libadwaita::PreferencesPage, PeersWidgets, TrackerList) {
     let page = libadwaita::PreferencesPage::new();
 
     // Brojevi: ko je povezan, i kako teče razmena
@@ -122,7 +122,7 @@ pub fn create_peers_page_with_refs(
     details_group.add(&main_container);
     page.add(&details_group);
 
-    let (trackers_group, trackers) = create_trackers_group_with_refs(torrent, transmission_url);
+    let (trackers_group, trackers) = create_trackers_group(torrent);
     page.add(&trackers_group);
 
     let [connected, seeders, leechers, encrypted, downloading, choking, via_dht, via_pex] =

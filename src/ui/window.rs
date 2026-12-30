@@ -409,12 +409,17 @@ pub fn show_toast(_window: &libadwaita::ApplicationWindow, message: &str) {
 /// Iz pozadinskog threada: `gtk::glib::MainContext::default().invoke(move || show_app_toast(&msg))`
 pub fn show_app_toast(message: &str) {
     println!("🔔 {}", message);
+    let toast = libadwaita::Toast::new(message);
+    toast.set_timeout(3);
+    // Nova poruka odmah zamenjuje prethodnu (npr. "Reconnecting…" → "Connected")
+    toast.set_priority(libadwaita::ToastPriority::High);
+    add_app_toast(toast);
+}
+
+/// Gotov toast (npr. sa dugmetom Undo) na dnu glavnog prozora
+pub fn add_app_toast(toast: libadwaita::Toast) {
     TOAST_OVERLAY.with(|t| {
         if let Some(overlay) = t.borrow().as_ref() {
-            let toast = libadwaita::Toast::new(message);
-            toast.set_timeout(3);
-            // Nova poruka odmah zamenjuje prethodnu (npr. "Reconnecting…" → "Connected")
-            toast.set_priority(libadwaita::ToastPriority::High);
             overlay.add_toast(toast);
         }
     });
