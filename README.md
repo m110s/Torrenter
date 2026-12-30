@@ -30,7 +30,7 @@ and shows your torrents grouped by what they are doing: downloading, waiting and
 - **Properties** — information, peers (with countries), trackers, files (select, skip, priorities),
   speed limits and torrent health.
 - **Speed limits** — global, per torrent (marked in the list with a gauge icon) and a second set
-  for a while (*Turtle*). The status bar says which one is in force; a click changes them, a right click switches the turtle.
+  for a while (*Turtle*). The status bar says which one is in force; a click changes them, a right click goes to the next one. The turtle is never faster than *Limited*.
 - **Seeding goal** — stop at a share ratio, for all torrents or for one.
 - **Download Later** — a torrent steps aside and starts by itself when another download finishes.
 - **Magnet links** from the clipboard, `.torrent` files and magnet links opened from other apps.

@@ -67,7 +67,7 @@ For testing: `TT_THEME=dark|light` overrides the theme.
 - [x] Add Torrent (link, magnet, `.torrent` file — Browse or drag and drop), Remove Torrent, Keyboard Shortcuts, About
 - [x] Two sidebar layouts switched in Settings or from the title bar (the button can be hidden): Classic, and Tabs with the properties of the
       selected torrent in the sidebar
-- [x] Speed menu: No limit, Limited or Turtle, and their limits; a right click on the button switches the turtle
+- [x] Speed menu: No limit, Limited or Turtle, and their limits; a right click on the button goes to the next one; the turtle is never faster than Limited
 - [x] Properties (Info, Peers, Trackers, Files with folders, Limits, Health): double click, Enter,
       right-click menu, or the speed limit icon (opens Limits); Ctrl+PageUp / PageDown
 - [x] Files: Play and "Download in order" (`play.rs`), what the torrent is made of
