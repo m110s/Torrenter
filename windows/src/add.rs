@@ -31,6 +31,12 @@ pub struct AddForm {
     choose: bool,
 }
 
+/// Dimenzije kao na Linuxu: kartica 520 px, sve (polje, isprekidani okvir, Cancel / Add)
+/// na istim ivicama 40 px od kraja, sva dugmad 36 px
+const WIDTH: f32 = 520.;
+const SIDE: f32 = 40.;
+const BUTTON: f32 = 36.;
+
 impl AddForm {
     fn pick_file(this: Entity<Self>, window: &mut Window, cx: &mut App) {
         let start = torrenter_core::config::AppConfig::load().ok().map(|c| c.download_dir);
@@ -66,14 +72,14 @@ impl AddForm {
         };
         div()
             .id("torrent-drop-area")
-            .m(s(4.))
-            .min_h(s(120.))
-            .p(s(16.))
+            .mt(s(8.))
+            .h(s(225.))
+            .px(s(16.))
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(s(8.))
+            .gap(s(12.))
             .rounded(px(12.))
             .bg(f.card)
             .border(px(3.))
@@ -88,18 +94,21 @@ impl AddForm {
                     cx.notify();
                 }
             }))
-            .child(glyph(icon::DOCUMENT).text_size(s(32.)).text_color(f.text2))
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Drag .torrent file here"))
-            .child(div().text_sm().text_color(f.text2).child("or"))
+            .child(glyph(icon::DOCUMENT).h(s(38.)).line_height(s(38.)).text_size(s(32.)).text_color(f.text2))
+            .child(div().h(s(24.)).line_height(s(24.)).text_size(s(16.)).font_weight(FontWeight::SEMIBOLD).child("Drag .torrent file here"))
+            .child(div().h(s(20.)).line_height(s(20.)).text_sm().text_color(f.text2).child("or"))
             .child(
                 Button::new("browse")
                     .primary()
-                    .label("Browse files…")
+                    .label("Browse files")
+                    .w(s(180.))
+                    .h(s(BUTTON))
                     .on_click(move |_, window, cx| AddForm::pick_file(this.clone(), window, cx)),
             )
             .child(
                 div()
                     .max_w_full()
+                    .h(s(18.))
                     .flex()
                     .items_center()
                     .gap(s(4.))
@@ -133,8 +142,10 @@ impl AddForm {
         let focused = self.link.read(cx).focus_handle(cx).is_focused(window);
         crate::widgets::card(f)
             .when(focused, |d| d.border_color(f.accent))
+            .h(s(54.))
             .px(s(12.))
-            .py(s(10.))
+            .flex()
+            .items_center()
             .child(Input::new(&self.link).appearance(false).cleanable(true).prefix(glyph(icon::LINK).text_color(f.text2)))
     }
 }
@@ -147,7 +158,8 @@ impl Render for AddForm {
             .flex()
             .flex_col()
             .gap(s(24.))
-            .pt(s(8.))
+            .pt(s(22.))
+            .pb(s(20.))
             .child(group(
                 &f,
                 "From URL or Magnet Link",
@@ -165,7 +177,7 @@ impl Render for AddForm {
                 false,
             ))
             .child(
-                Checkbox::new("add-choose-files")
+                div().pt(s(4.)).child(Checkbox::new("add-choose-files")
                     .label("Choose files before downloading")
                     .tooltip("See what is in the torrent and pick its files and folder first; Cancel removes it.")
                     .checked(self.choose)
@@ -176,7 +188,7 @@ impl Render for AddForm {
                             let _ = cfg.save();
                         }
                         cx.notify();
-                    })),
+                    }))),
             )
     }
 }
@@ -220,24 +232,39 @@ pub fn open(view: WeakEntity<AppView>, initial: Initial, window: &mut Window, cx
         dialog
             // Kao Properties / Preferences: siva podloga, svetlije površine (Windows Settings)
             .bg(f.chrome_solid)
-            .title("Add Torrent")
-            .w(px(520.))
+            // Kao Linux: naslov u sredini, bez X (Cancel, Esc ili klik pored)
+            .title(
+                div()
+                    .w_full()
+                    .h(s(40.))
+                    .line_height(s(40.))
+                    .text_center()
+                    .text_size(s(20.))
+                    .font_weight(FontWeight::BOLD)
+                    .child("Add Torrent"),
+            )
+            .close_button(false)
+            .centered()
+            .w(px(WIDTH))
+            .px(px(SIDE))
+            .py(s(24.))
             .child(form.clone())
             .footer(
                 div()
                     .w_full()
                     .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(Button::new("add-cancel").label("Cancel").min_w(px(96.)).on_click(|_, window, cx| window.close_dialog(cx)))
+                    .gap(s(12.))
+                    .child(div().flex_1().child(
+                        Button::new("add-cancel").label("Cancel").w_full().h(s(BUTTON)).on_click(|_, window, cx| window.close_dialog(cx)),
+                    ))
                     .child({
                         let view = view.clone();
                         let form = form_ok.clone();
-                        Button::new("add-ok").label("Add").primary().min_w(px(96.)).on_click(move |_, window, cx| {
+                        div().flex_1().child(Button::new("add-ok").label("Add").primary().w_full().h(s(BUTTON)).on_click(move |_, window, cx| {
                             if submit(&view, &form, window, cx) {
                                 window.close_dialog(cx);
                             }
-                        })
+                        }))
                     }),
             )
             .on_ok(move |_, window, cx| submit(&view, &form_ok, window, cx))
