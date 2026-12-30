@@ -100,18 +100,18 @@ pub struct Content {
 }
 
 impl Content {
-    /// All four slices have one item per file
+    /// All four slices have one item per file. With nothing selected it shows the whole torrent.
     pub fn new(names: &[String], lengths: &[i64], completed: &[i64], wanted: &[bool]) -> Self {
         let mut sums = [(0i64, 0i64); KINDS];
         let mut content = Self { files: names.len(), ..Self::default() };
+        content.wanted = wanted.iter().filter(|w| **w).count();
         for (i, name) in names.iter().enumerate() {
-            if !wanted[i] {
+            if !wanted[i] && content.wanted > 0 {
                 continue;
             }
             let sum = &mut sums[Kind::of(name) as usize];
             sum.0 += lengths[i];
             sum.1 += completed[i].min(lengths[i]);
-            content.wanted += 1;
             content.size += lengths[i];
             content.done += completed[i].min(lengths[i]);
         }
@@ -232,7 +232,8 @@ mod tests {
 
     #[test]
     fn nothing_selected_and_no_files() {
-        assert!(content(&[("a.mkv", 10, 0, false)]).parts.is_empty());
+        let c = content(&[("a.mkv", 10, 10, false)]);
+        assert_eq!((c.title().as_str(), c.files_text().as_str(), c.parts.len()), ("Nothing selected", "0 of 1 file ✴️", 1));
         assert!(content(&[]).parts.is_empty());
     }
 }

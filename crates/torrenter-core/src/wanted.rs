@@ -89,6 +89,9 @@ pub fn star_tip(torrent: &TorrentInfo) -> Option<String> {
 }
 
 pub fn star_text(selected: usize, files: usize) -> String {
+    if selected == 0 {
+        return "✴️ No files selected: nothing more is downloaded.".to_string();
+    }
     format!("✴️ {selected} of {files} files selected.\nSize and progress count only those.")
 }
 

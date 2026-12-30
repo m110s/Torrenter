@@ -1171,12 +1171,12 @@ impl PropertiesView {
             let check = tree.check(&indices);
             let count = format!("{} file{}", st.file_count, if st.file_count == 1 { "" } else { "s" });
             let about = if st.wanted_count == 0 {
-                format!("{count}  •  skipped")
+                format!("{count}  •  {}  •  {:.1}%  •  skipped", format_size(st.size), st.downloaded() * 100.0)
             } else {
                 let files = if st.wanted_count == st.file_count { count } else { format!("{} of {} files", st.wanted_count, st.file_count) };
                 format!("{}  •  {}  •  {:.1}%", files, format_size(st.wanted_size), st.progress() * 100.0)
             };
-            let progress = if st.wanted_count == 0 { 0. } else { st.progress() as f32 };
+            let progress = if st.wanted_count == 0 { st.downloaded() } else { st.progress() } as f32;
             rows.push(
                 self.row(window)
                     .relative()

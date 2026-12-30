@@ -80,9 +80,17 @@ struct FolderStats {
     wanted_count: usize,
     wanted_size: i64,
     wanted_completed: i64,
+    /// All files, also the skipped ones
+    size: i64,
+    completed: i64,
 }
 
 impl FolderStats {
+    /// How much of a skipped folder was downloaded before it was skipped
+    fn downloaded(&self) -> f64 {
+        if self.size > 0 { self.completed as f64 / self.size as f64 } else { 1.0 }
+    }
+
     fn progress(&self) -> f64 {
         if self.wanted_size > 0 {
             self.wanted_completed as f64 / self.wanted_size as f64
@@ -210,8 +218,10 @@ impl FileTreeState {
     fn stats(&self, indices: &[usize]) -> FolderStats {
         let wanted = self.wanted.borrow();
         let completed = self.completed.borrow();
-        let mut s = FolderStats { file_count: indices.len(), wanted_count: 0, wanted_size: 0, wanted_completed: 0 };
+        let mut s = FolderStats { file_count: indices.len(), wanted_count: 0, wanted_size: 0, wanted_completed: 0, size: 0, completed: 0 };
         for &i in indices {
+            s.size += self.lengths[i];
+            s.completed += completed[i].min(self.lengths[i]);
             if wanted[i] {
                 s.wanted_count += 1;
                 s.wanted_size += self.lengths[i];
@@ -708,7 +718,12 @@ fn create_folder_row(state: &Rc<FileTreeState>, id: FolderId) -> ProgressRow {
         if state.place == TreePlace::Choosing {
             row.set_subtitle(&format!("{}  •  {}", files_text, format_size(s.wanted_size)));
         } else if s.wanted_count == 0 {
-            row.set_subtitle(&format!("{}  •  skipped", files_word(s.file_count)));
+            row.set_subtitle(&format!(
+                "{}  •  {}  •  {:.1}%  •  skipped",
+                files_word(s.file_count),
+                format_size(s.size),
+                s.downloaded() * 100.0
+            ));
         } else {
             row.set_subtitle(&format!(
                 "{}  •  {}  •  {:.1}%",
@@ -718,7 +733,7 @@ fn create_folder_row(state: &Rc<FileTreeState>, id: FolderId) -> ProgressRow {
             ));
         }
         if state.place == TreePlace::Panel {
-            row.set_progress(if s.wanted_count == 0 { 0.0 } else { s.progress() }, s.wanted_count == 0);
+            row.set_progress(if s.wanted_count == 0 { s.downloaded() } else { s.progress() }, s.wanted_count == 0);
         }
         true
     }));

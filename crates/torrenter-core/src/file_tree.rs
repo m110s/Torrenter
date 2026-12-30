@@ -62,9 +62,17 @@ pub struct FolderStats {
     pub wanted_count: usize,
     pub wanted_size: i64,
     pub wanted_completed: i64,
+    /// All files, also the skipped ones
+    pub size: i64,
+    pub completed: i64,
 }
 
 impl FolderStats {
+    /// How much of a skipped folder was downloaded before it was skipped
+    pub fn downloaded(&self) -> f64 {
+        if self.size > 0 { self.completed as f64 / self.size as f64 } else { 1.0 }
+    }
+
     pub fn progress(&self) -> f64 {
         if self.wanted_size > 0 { self.wanted_completed as f64 / self.wanted_size as f64 } else { 1.0 }
     }
@@ -174,8 +182,10 @@ impl FileTree {
     }
 
     pub fn stats(&self, indices: &[usize]) -> FolderStats {
-        let mut s = FolderStats { file_count: indices.len(), wanted_count: 0, wanted_size: 0, wanted_completed: 0 };
+        let mut s = FolderStats { file_count: indices.len(), wanted_count: 0, wanted_size: 0, wanted_completed: 0, size: 0, completed: 0 };
         for &i in indices {
+            s.size += self.lengths[i];
+            s.completed += self.completed[i].min(self.lengths[i]);
             if self.wanted[i] {
                 s.wanted_count += 1;
                 s.wanted_size += self.lengths[i];

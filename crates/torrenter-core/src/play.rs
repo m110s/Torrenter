@@ -46,6 +46,8 @@ pub struct Playable {
     pub size: i64,
     /// Bytes from the beginning without a hole
     pub ready: i64,
+    /// Not selected for download; what was downloaded before that can still be played
+    pub skipped: bool,
 }
 
 impl Playable {
@@ -78,6 +80,8 @@ impl Playable {
             format!("Ready to {}", self.verb())
         } else if self.can_start() {
             format!("Ready to {}: first {}%", self.verb(), self.ready_percent().max(1))
+        } else if self.skipped {
+            "Not selected for download".to_string()
         } else if torrent.sequential_download == Some(true) {
             "Waiting for the beginning".to_string()
         } else {
@@ -101,9 +105,10 @@ pub fn in_list(torrent: &TorrentInfo) -> Option<&Playable> {
     torrent.play.as_ref().filter(|p| torrent.sequential_download == Some(true) && p.can_start())
 }
 
-/// "Download in order" makes sense: there is a film or music, it is not done, Transmission knows how
+/// "Download in order" makes sense: there is a film or music, something is still to be downloaded,
+/// Transmission knows how
 pub fn can_order(torrent: &TorrentInfo) -> bool {
-    torrent.sequential_download.is_some() && torrent.play.as_ref().is_some_and(|p| !p.done())
+    torrent.sequential_download.is_some() && torrent.play.is_some() && torrent.left_until_done > 0
 }
 
 /// "E2" before "E10"
@@ -279,10 +284,19 @@ pub fn attach(torrents: &mut [TorrentInfo]) {
 }
 
 fn playable(f: &Files, wanted: Option<&[i32]>) -> Option<Playable> {
-    let (index, media) = f.pick(wanted)?;
-    let offset = f.offset(index);
-    let size = f.lengths[index];
-    Some(Playable { index, path: f.names[index].clone(), media, size, ready: ready_bytes(&f.pieces, f.piece_size, offset, size) })
+    let ready = |index| ready_bytes(&f.pieces, f.piece_size, f.offset(index), f.lengths[index]);
+    let wanted = |index: usize| wanted.and_then(|w| w.get(index)).is_none_or(|w| *w != 0);
+    // Whether a file can be played depends on what is downloaded, not on what is selected now
+    let (index, media) =
+        pick(&f.names, &f.lengths, |i| wanted(i) || ready(i) >= f.lengths[i]).or_else(|| pick(&f.names, &f.lengths, |_| true))?;
+    Some(Playable {
+        index,
+        path: f.names[index].clone(),
+        media,
+        size: f.lengths[index],
+        ready: ready(index),
+        skipped: !wanted(index),
+    })
 }
 
 /// The file on this computer, also while it is not finished: another folder (`incomplete-dir`),
@@ -356,8 +370,29 @@ mod tests {
     }
 
     #[test]
+    fn downloaded_files_can_be_played_when_not_selected() {
+        // Pieces of 10 bytes: e1 is downloaded, e2 is not
+        let f = Files {
+            names: vec!["S/e1.mkv".into(), "S/e2.mkv".into()],
+            lengths: vec![40, 40],
+            piece_size: 10,
+            pieces: vec![0b1111_0000],
+            left: 0,
+            first_piece: None,
+        };
+        let picked = |wanted: &[i32]| playable(&f, Some(wanted)).map(|p| (p.index, p.done(), p.skipped)).unwrap();
+        assert_eq!(picked(&[1, 1]), (0, true, false));
+        assert_eq!(picked(&[0, 1]), (0, true, true));
+        assert_eq!(picked(&[0, 0]), (0, true, true));
+        let empty = Files { pieces: Vec::new(), ..f };
+        let p = playable(&empty, Some(&[0, 0])).unwrap();
+        assert!(!p.can_start() && p.skipped);
+        assert_eq!(playable(&empty, Some(&[0, 1])).unwrap().index, 1);
+    }
+
+    #[test]
     fn small_files_and_long_films() {
-        let p = |size, ready| Playable { index: 0, path: "a/b.mkv".into(), media: Media::Video, size, ready };
+        let p = |size, ready| Playable { index: 0, path: "a/b.mkv".into(), media: Media::Video, size, ready, skipped: false };
         assert!(!p(1_000_000, 999_999).can_start());
         assert!(p(1_000_000, 1_000_000).can_start());
         assert!(!p(1_000_000_000, 19_000_000).can_start());
