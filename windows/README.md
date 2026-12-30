@@ -70,6 +70,9 @@ For testing: `TT_THEME=dark|light` overrides the theme.
 - [x] Turtle mode: the arrow next to the turtle or a right click sets its limits
 - [x] Properties (Info, Peers, Trackers, Files with folders, Limits, Health): double click, Enter,
       right-click menu, or the speed limit icon (opens Limits); Ctrl+PageUp / PageDown
+- [x] Files: Play and "Download in order" (`play.rs`), what the torrent is made of
+      (`content_card.rs`), Select All / None / Invert in the menu of the list, a double click opens
+      a finished file
 - [x] Own daemon (start, Reconnect, close on exit); installer with the daemon (GitHub Actions)
 - [x] Settings as a page of the window (`settings.rs`, building blocks in `settings_ui.rs`), with search: theme, single click, daemon address and
       connection test, DHT / PEX, download folder, speed limits, alternative limits, queue,

@@ -17,6 +17,8 @@ and shows your torrents grouped by what they are doing: downloading, waiting and
   with search, filters and sorting; progress, speeds, peers and ETA at a glance; a small label marks
   errors, verifying, fetching metadata and stalled torrents.
 - **Choose files before downloading** — see what is in a new torrent, pick its files in a folder tree and choose the folder. Works for magnet links too: Torrenter gets the file list from peers first, usually in about a second.
+- **Play while it downloads** — with *Download in order* the beginning of a film or an album comes first; Play opens it in your player as soon as enough of it is there. For one torrent or for all new ones.
+- **What is inside** — video, audio, subtitles… of a torrent in one bar, with the size and progress of each.
 - **Two sidebar layouts**, switched live in the settings or with a button in the header, which can be hidden: **Classic** — session speeds and totals and a summary
   of the selected torrent, with its properties in a dialog; **Tabs** — the properties of the selected torrent always at hand
   in the sidebar (Info, Peers with trackers, Files, Limits), next to the list, with the session below them.
