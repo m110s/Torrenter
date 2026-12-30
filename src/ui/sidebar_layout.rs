@@ -1,4 +1,4 @@
-//! Dva izgleda bočne trake, menjaju se uživo dugmetom u zaglavlju iznad liste:
+//! Dva izgleda bočne trake, menjaju se uživo u Preferences ili dugmetom u zaglavlju iznad liste:
 //!
 //! - **Classic** — pregled sesije i izabranog torrenta; Properties se otvaraju u dijalogu
 //!   (`dialogs/torrent_properties`)
@@ -51,6 +51,8 @@ thread_local! {
     static PARTS: RefCell<Option<Parts>> = const { RefCell::new(None) };
     /// Dugme postoji u oba zaglavlja (običnom i sklopljenom)
     static BUTTONS: RefCell<Vec<gtk::Button>> = const { RefCell::new(Vec::new()) };
+    /// Preferences › Layout button in the header bar
+    static BUTTON_SHOWN: Cell<bool> = const { Cell::new(true) };
 }
 
 /// Trenutni izgled (samo sa GTK main threada)
@@ -59,8 +61,15 @@ pub fn current() -> SidebarLayout {
 }
 
 /// Izgled iz config-a — pre pravljenja prozora
-pub fn init(config_value: &str) {
-    CURRENT.set(SidebarLayout::from_config(config_value));
+pub fn init(config: &torrenter_core::config::AppConfig) {
+    CURRENT.set(SidebarLayout::from_config(&config.sidebar_layout));
+    BUTTON_SHOWN.set(config.show_layout_button);
+}
+
+/// Prikaži ili sakrij dugme u oba zaglavlja
+pub fn set_button_shown(shown: bool) {
+    BUTTON_SHOWN.set(shown);
+    BUTTONS.with(|b| b.borrow().iter().for_each(|button| button.set_visible(shown)));
 }
 
 /// Delovi prozora koje prebacivanje menja (window.rs, jednom)
@@ -87,9 +96,10 @@ pub fn switch_button() -> gtk::Button {
     let button = gtk::Button::builder()
         .child(&label)
         .focus_on_click(false)
+        .visible(BUTTON_SHOWN.get())
         .build();
     button.add_css_class("layout-switch");
-    button.connect_clicked(|_| switch());
+    button.connect_clicked(|_| set_layout(current().other()));
     update_button(&button);
     BUTTONS.with(|b| b.borrow_mut().push(button.clone()));
     button
@@ -103,9 +113,11 @@ fn update_button(button: &gtk::Button) {
     button.set_tooltip_text(Some(&layout.tooltip()));
 }
 
-/// Prebaci na drugi izgled; važi odmah i pamti se
-fn switch() {
-    let layout = current().other();
+/// Prebaci na ovaj izgled; važi odmah i pamti se
+pub fn set_layout(layout: SidebarLayout) {
+    if layout == current() {
+        return;
+    }
     CURRENT.set(layout);
     println!("🔄 Sidebar layout → {}", layout.key());
 

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use torrenter_core::why::SeedGoal;
 
 use crate::config::AppConfig;
+use crate::ui::sidebar_layout::{self, SidebarLayout};
 use crate::{
     apply_speed_limits_to_transmission, get_transmission_client, update_client_session_id,
 };
@@ -160,6 +161,52 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     }));
     general_page.add(&appearance_group);
 
+    // Izgled Tabs nema Properties dijalog — tabovi u sidebar-u prate izbor u listi
+    let single_click_row = libadwaita::SwitchRow::builder()
+        .title("Open properties with single click")
+        .active(config.borrow().single_click_open)
+        .build();
+    let update_single_click = |row: &libadwaita::SwitchRow, layout: SidebarLayout| {
+        let classic = layout == SidebarLayout::Classic;
+        row.set_sensitive(classic);
+        row.set_subtitle(if classic {
+            "Off: double click opens properties (default)"
+        } else {
+            "Only for the Classic sidebar — Tabs always shows the selected torrent"
+        });
+    };
+    update_single_click(&single_click_row, sidebar_layout::current());
+
+    // Izgled bočne trake (ui/sidebar_layout.rs): slike i dugme u zaglavlju
+    let sidebar_group = libadwaita::PreferencesGroup::new();
+    sidebar_group.set_title("Sidebar");
+    sidebar_group.set_description(Some(
+        "Classic: overview of the session and the torrent. Tabs: properties of the selected torrent, always there.",
+    ));
+    sidebar_group.add(&crate::ui::layout_picker::layout_picker(sidebar_layout::current(), {
+        let row = single_click_row.downgrade();
+        move |layout| {
+            sidebar_layout::set_layout(layout);
+            if let Some(row) = row.upgrade() {
+                update_single_click(&row, layout);
+            }
+        }
+    }));
+    general_page.add(&sidebar_group);
+
+    let layout_button_row = libadwaita::SwitchRow::builder()
+        .title("Layout button in the header bar")
+        .subtitle("Classic / Tabs with one click. Off: the layout is changed only here")
+        .active(config.borrow().show_layout_button)
+        .build();
+    layout_button_row.connect_active_notify({
+        let config = config.clone();
+        move |row| {
+            config.borrow_mut().show_layout_button = row.is_active();
+            sidebar_layout::set_button_shown(row.is_active());
+        }
+    });
+
     // Pločice iznad liste (ui/tiles.rs)
     let tiles_row = libadwaita::SwitchRow::builder()
         .title("Overview above the list")
@@ -174,6 +221,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
         }
     });
     let overview_group = libadwaita::PreferencesGroup::new();
+    overview_group.add(&layout_button_row);
     overview_group.add(&tiles_row);
 
     // Trackeri i port sakriveni u „What to fix“ (ui/fixes.rs)
@@ -204,22 +252,6 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     let interaction_group = libadwaita::PreferencesGroup::new();
     interaction_group.set_title("Interaction");
     interaction_group.set_description(Some("How the torrent list responds to clicks"));
-
-    let single_click_row = libadwaita::SwitchRow::builder()
-        .title("Open properties with single click")
-        .subtitle("Off: double click opens properties (default)")
-        .build();
-
-    {
-        let config_borrow = config.borrow();
-        single_click_row.set_active(config_borrow.single_click_open);
-    }
-
-    // Izgled Tabs nema Properties dijalog — tabovi u sidebar-u prate izbor u listi
-    if crate::ui::sidebar_layout::current() == crate::ui::sidebar_layout::SidebarLayout::Tabs {
-        single_click_row.set_sensitive(false);
-        single_click_row.set_subtitle("Only for the Classic sidebar — Tabs always shows the selected torrent");
-    }
 
     single_click_row.connect_active_notify({
         let config = config.clone();

@@ -1,12 +1,13 @@
 //! System / Light / Dark as three small pictures of a window, like GNOME Settings › Appearance.
-//! The same file is in Torrenter, Flacsmith, gSubtitler and MKV Processor (only the `use` lines differ).
+//! Flacsmith, gSubtitler, MKV Processor and Recast have the same choice of the style; here the
+//! pictures are also used for the sidebar layout (`layout_picker.rs`).
 
 use gtk::cairo;
 use gtk::prelude::*;
 use libadwaita as adw;
 use std::rc::Rc;
 
-const HEIGHT: f64 = 82.0;
+pub const HEIGHT: f64 = 82.0;
 
 const CSS: &str = "
 .theme-choices { padding: 16px 12px 10px 12px; }
@@ -28,35 +29,50 @@ const CSS: &str = "
 ";
 
 #[derive(Clone, Copy)]
-struct Colors {
-    window: u32,
-    sidebar: u32,
-    line: u32,
-    text: u32,
-    card: u32,
+pub struct Colors {
+    pub window: u32,
+    pub sidebar: u32,
+    pub line: u32,
+    pub text: u32,
+    pub card: u32,
 }
 
-const LIGHT: Colors = Colors { window: 0xfafafb, sidebar: 0xebebed, line: 0xc4c4c8, text: 0x77777c, card: 0xffffff };
-const DARK: Colors = Colors { window: 0x222226, sidebar: 0x2e2e32, line: 0x5e5e64, text: 0xc0c0c4, card: 0x1d1d20 };
+/// Draws the picture of the choice with this name: width, name, accent colour
+type Draw = fn(&cairo::Context, f64, &str, &gtk::gdk::RGBA);
+
+pub const LIGHT: Colors = Colors { window: 0xfafafb, sidebar: 0xebebed, line: 0xc4c4c8, text: 0x77777c, card: 0xffffff };
+pub const DARK: Colors = Colors { window: 0x222226, sidebar: 0x2e2e32, line: 0x5e5e64, text: 0xc0c0c4, card: 0x1d1d20 };
 
 /// A card for a `PreferencesGroup`. `active` and the argument of `on_change` are "auto", "light" or "dark".
 pub fn theme_picker(active: &str, on_change: impl Fn(&str) + 'static) -> gtk::Box {
+    let choices = [
+        ("auto", "System", "Follow the system style"),
+        ("light", "Light", "Always light"),
+        ("dark", "Dark", "Always dark"),
+    ];
+    let active = if matches!(active, "light" | "dark") { active } else { "auto" };
+    picture_choices(&choices, active, draw_theme, on_change)
+}
+
+/// A card with pictures to choose from: name, label, tooltip
+pub fn picture_choices(
+    choices: &[(&'static str, &'static str, &'static str)],
+    active: &str,
+    draw: Draw,
+    on_change: impl Fn(&str) + 'static,
+) -> gtk::Box {
     load_css();
     let row = gtk::Box::builder().spacing(4).homogeneous(true).build();
     let on_change = Rc::new(on_change);
     let mut first: Option<gtk::ToggleButton> = None;
-    for (name, label, tooltip) in [
-        ("auto", "System", "Follow the system style"),
-        ("light", "Light", "Always light"),
-        ("dark", "Dark", "Always dark"),
-    ] {
+    for &(name, label, tooltip) in choices {
         let choice = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        choice.append(&picture(name));
+        choice.append(&picture(name, draw));
         choice.append(&gtk::Label::new(Some(label)));
         let button = gtk::ToggleButton::builder()
             .child(&choice)
             .tooltip_text(tooltip)
-            .active(name == active || (name == "auto" && active != "light" && active != "dark"))
+            .active(name == active)
             .css_classes(["flat", "theme-choice"])
             .build();
         button.update_property(&[gtk::accessible::Property::Label(label)]);
@@ -73,7 +89,8 @@ pub fn theme_picker(active: &str, on_change: impl Fn(&str) + 'static) -> gtk::Bo
         row.append(&button);
     }
 
-    let clamp = adw::Clamp::builder().maximum_size(440).child(&row).hexpand(true).build();
+    // Three pictures: 440; the same size of one picture for any number of them
+    let clamp = adw::Clamp::builder().maximum_size(440 * choices.len() as i32 / 3).child(&row).hexpand(true).build();
     let card = gtk::Box::builder().css_classes(["card", "theme-choices"]).build();
     card.append(&clamp);
     card
@@ -89,7 +106,7 @@ fn load_css() {
     });
 }
 
-fn picture(name: &'static str) -> gtk::DrawingArea {
+fn picture(name: &'static str, draw: Draw) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::builder()
         .content_width(76)
         .content_height(HEIGHT as i32)
@@ -99,26 +116,31 @@ fn picture(name: &'static str) -> gtk::DrawingArea {
         .css_classes(["theme-picture", "accent"])
         .build();
     area.set_draw_func(move |area, cr, width, _| {
-        let (width, accent) = (f64::from(width), area.color());
-        draw_window(cr, width, if name == "dark" { DARK } else { LIGHT }, &accent);
-        if name == "auto" {
-            cr.move_to(width * 0.62, 0.0);
-            cr.line_to(width, 0.0);
-            cr.line_to(width, HEIGHT);
-            cr.line_to(width * 0.38, HEIGHT);
-            cr.close_path();
-            cr.clip();
-            draw_window(cr, width, DARK, &accent);
-        }
+        draw(cr, f64::from(width), name, &area.color());
     });
     area
 }
 
+fn draw_theme(cr: &cairo::Context, width: f64, name: &str, accent: &gtk::gdk::RGBA) {
+    draw_window(cr, width, if name == "dark" { DARK } else { LIGHT }, accent);
+    if name == "auto" {
+        cr.move_to(width * 0.62, 0.0);
+        cr.line_to(width, 0.0);
+        cr.line_to(width, HEIGHT);
+        cr.line_to(width * 0.38, HEIGHT);
+        cr.close_path();
+        cr.clip();
+        draw_window(cr, width, DARK, accent);
+    }
+}
+
+pub fn set_color(cr: &cairo::Context, color: u32) {
+    let part = |shift: u32| f64::from((color >> shift) & 0xff) / 255.0;
+    cr.set_source_rgb(part(16), part(8), part(0));
+}
+
 fn draw_window(cr: &cairo::Context, width: f64, colors: Colors, accent: &gtk::gdk::RGBA) {
-    let fill = |color: u32| {
-        let part = |shift: u32| f64::from((color >> shift) & 0xff) / 255.0;
-        cr.set_source_rgb(part(16), part(8), part(0));
-    };
+    let fill = |color: u32| set_color(cr, color);
     let bar = |x: f64, y: f64, length: f64| {
         rounded(cr, x, y, length, 3.0, 1.5);
         let _ = cr.fill();
@@ -158,7 +180,7 @@ fn draw_window(cr: &cairo::Context, width: f64, colors: Colors, accent: &gtk::gd
     }
 }
 
-fn rounded(cr: &cairo::Context, x: f64, y: f64, width: f64, height: f64, radius: f64) {
+pub fn rounded(cr: &cairo::Context, x: f64, y: f64, width: f64, height: f64, radius: f64) {
     use std::f64::consts::{FRAC_PI_2, PI};
     cr.new_sub_path();
     cr.arc(x + width - radius, y + radius, radius, -FRAC_PI_2, 0.0);

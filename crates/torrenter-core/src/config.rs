@@ -42,6 +42,10 @@ pub struct AppConfig {
     #[serde(default = "default_sidebar_layout")]
     pub sidebar_layout: String,
 
+    /// Dugme Classic / Tabs u zaglavlju; bez njega se izgled menja samo u podešavanjima
+    #[serde(default = "default_true")]
+    pub show_layout_button: bool,
+
     /// Pločice iznad liste: brzine, kad je sve gotovo, danas (umesto Session Speed u traci)
     #[serde(default = "default_true")]
     pub show_tiles: bool,
@@ -129,6 +133,7 @@ impl Default for AppConfig {
             sort_direction: "asc".to_string(),
             single_click_open: false, // Default: properties na dupli klik
             sidebar_layout: default_sidebar_layout(),
+            show_layout_button: true,
             show_tiles: true,
             hidden_problems: Vec::new(),
             close_to_tray: false,

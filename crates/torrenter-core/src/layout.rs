@@ -1,4 +1,5 @@
-//! The two sidebar layouts, switched live with the button in the header above the list
+//! The two sidebar layouts, switched live in the settings or with the button in the header
+//! above the list, which can be hidden (`AppConfig::show_layout_button`)
 //! (the same in the GTK and the Windows version).
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

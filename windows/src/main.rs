@@ -121,6 +121,8 @@ pub struct AppView {
     pub speed_hist: crate::sidebar::SpeedHistory,
     /// Pločice iznad liste (tiles.rs)
     pub show_tiles: bool,
+    /// Dugme Classic / Tabs u title bar-u (Settings › Appearance)
+    pub show_layout_button: bool,
     /// „What to fix“ (fixes.rs)
     pub problems: Vec<torrenter_core::fixes::Problem>,
     /// Isto za svaki torrent (grafikon u tabovima Info i Limits)
@@ -226,6 +228,7 @@ impl AppView {
             single_click_open: cfg.single_click_open,
             speed_hist: Default::default(),
             show_tiles: cfg.show_tiles,
+            show_layout_button: cfg.show_layout_button,
             problems: Vec::new(),
             torrent_hist: HashMap::new(),
             waiting: Default::default(),
@@ -895,7 +898,9 @@ impl AppView {
     fn render_title_bar(&self, f: &Fluent, sidebar_w: Pixels, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let search_active = !self.search.read(cx).value().is_empty();
         let collapsed = self.split_view.is_collapsed();
-        let title_offset = COLLAPSED_TITLE_OFFSET + if self.problems.is_empty() { 0. } else { fixes::BUTTON_WIDTH };
+        let title_offset = COLLAPSED_TITLE_OFFSET
+            + if self.problems.is_empty() { 0. } else { fixes::BUTTON_WIDTH }
+            + if self.show_layout_button { 0. } else { layout::BUTTON_WIDTH + 6. };
         // Izgled Tabs: naslov i tabovi su jedna površina, linija bi je prekinula
         let tabs = !collapsed && self.layout == layout::SidebarLayout::Tabs;
         let bar = TitleBar::new().pl_0().bg(f.layer).h(s(HEADER_HEIGHT)).when(tabs, |d| d.border_b_0());
@@ -915,7 +920,7 @@ impl AppView {
                     ))
                     .child(self.add_button(cx))
                     .child(self.piece_map_button(f, cx))
-                    .child(div().ml(s(6.)).child(self.layout_button(f, cx))),
+                    .children(self.show_layout_button.then(|| div().ml(s(6.)).child(self.layout_button(f, cx)))),
             )
             .child(
                 // Naslov na sredini prozora: desno ima jedno dugme više i dugmad prozora, pa
@@ -950,7 +955,7 @@ impl AppView {
                 .gap(s(4.))
                 .px(s(8.))
                 // Leva ivica u ravni sa kornjačom u statusnoj traci
-                .when(!collapsed, |d| d.pl(s(24.)).child(self.layout_button(f, cx)).child(div().flex_1()))
+                .when(!collapsed, |d| d.pl(s(24.)).children(self.show_layout_button.then(|| self.layout_button(f, cx))).child(div().flex_1()))
                 .children(self.render_fix_button(f, cx))
                 .child(title_bar_button(
                     "search",

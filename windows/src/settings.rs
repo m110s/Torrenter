@@ -624,7 +624,19 @@ impl SettingsView {
                     Card::new(glyph(icon::DOCK_LEFT), "Sidebar")
                         .about("Classic: overview of the session and the torrent. Tabs: properties of the selected torrent, always there.")
                         .keywords("layout classic tabs")
-                        .below(layouts),
+                        .below(layouts)
+                        .sub(
+                            Card::plain("Layout button in the title bar")
+                                .about("Classic / Tabs with one click. Off: the layout is changed only here.")
+                                .keywords("header switch hide")
+                                .control(self.switch("layout-button", self.cfg.show_layout_button, true, f, cx, |this, on, _, cx| {
+                                    this.save(|c| c.show_layout_button = on);
+                                    let _ = this.app.update(cx, |app, cx| {
+                                        app.show_layout_button = on;
+                                        cx.notify();
+                                    });
+                                })),
+                        ),
                     Card::new(glyph(icon::TILES), "Overview above the list")
                         .about("Speeds, time left and today's transfer of all torrents. Off: speeds are in the sidebar and the status bar.")
                         .keywords("tiles statistics today")

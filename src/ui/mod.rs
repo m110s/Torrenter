@@ -11,6 +11,7 @@ pub mod sidebar_tabs;
 pub mod totals_card;
 pub mod sidebar_layout;
 pub mod status_bar;
+pub mod layout_picker;
 pub mod theme_picker;
 pub mod tiles;
 pub mod torrent_list;

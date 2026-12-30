@@ -1,4 +1,5 @@
-//! Dva izgleda bočne trake (Linux: sidebar_layout.rs), menjaju se dugmetom u title bar-u:
+//! Dva izgleda bočne trake (Linux: sidebar_layout.rs), menjaju se u Settings › Appearance
+//! ili dugmetom u title bar-u (može da se sakrije):
 //! Classic (pregled, Properties u dijalogu) i Tabs (Properties izabranog torrenta stalno u
 //! tabovima, `properties/panel.rs`). Lista, veza i ostatak prozora su isti.
 
@@ -13,6 +14,9 @@ pub use torrenter_core::layout::SidebarLayout;
 
 /// Koliko se čeka da se prozor proširi pre nego što se bočna traka ipak sklopi
 const RESIZE_TIMEOUT: Duration = Duration::from_millis(400);
+
+/// Dugme Classic / Tabs
+pub const BUTTON_WIDTH: f32 = 82.;
 
 /// Prebacivanje izgleda u toku: nova širina prozora stiže tek posle nekoliko frejmova
 pub struct Fitting {
@@ -44,7 +48,7 @@ impl AppView {
         div()
             .id("layout-switch")
             .flex_none()
-            .w(s(82.))
+            .w(s(BUTTON_WIDTH))
             .h(s(30.))
             .flex()
             .items_center()

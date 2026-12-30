@@ -38,7 +38,7 @@ pub fn build_ui(app: &libadwaita::Application) {
     super::torrent_list::types::set_single_click_open(config.borrow().single_click_open);
 
     // Izgled bočne trake (Classic / Tabs) — pre pravljenja zaglavlja i trake
-    sidebar_layout::init(&config.borrow().sidebar_layout);
+    sidebar_layout::init(&config.borrow());
 
     let window = libadwaita::ApplicationWindow::builder()
         .application(app)
