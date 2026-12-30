@@ -456,8 +456,8 @@ impl AppView {
         let mode = Mode::of(limits, self.alt);
         let (svg, color) = match mode {
             Mode::NoLimit => (Svg::SpeedLimit, f.text3),
-            Mode::Limited => (Svg::SpeedLimit, f.critical),
-            Mode::Turtle => (Svg::Turtle, f.accent),
+            Mode::Limited => (Svg::SpeedLimit, f.accent),
+            Mode::Turtle => (Svg::Turtle, f.critical),
         };
         Button::new("speed-limits").ghost().px(s(8.)).tooltip(speed_limit::button_tip(limits, self.alt)).child(
             div()

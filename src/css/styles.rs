@@ -345,11 +345,11 @@ menubutton.header-indicator-active > button {
 }
 
 .speed-menu .limited {
-    color: @error_color;
+    color: @accent_color;
 }
 
 .speed-menu .turtle {
-    color: @accent_color;
+    color: @error_color;
 }
 
 /* Normal | Turtle: ime i ispod njega limiti */
