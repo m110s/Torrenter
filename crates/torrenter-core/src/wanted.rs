@@ -89,7 +89,7 @@ pub fn star_tip(torrent: &TorrentInfo) -> Option<String> {
 }
 
 pub fn star_text(selected: usize, files: usize) -> String {
-    format!("✴️ Only {selected} of {files} files are selected.\nSize and progress are counted just for them.")
+    format!("✴️ {selected} of {files} files selected.\nSize and progress count only those.")
 }
 
 /// "12.1% of 24.0 GB" (✴️ = of the wanted files only)
