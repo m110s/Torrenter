@@ -2,7 +2,7 @@
 
 use crate::history::Day;
 use crate::transmission::TorrentInfo;
-use crate::wanted::format_eta;
+use crate::wanted::{LONG_ETA, format_eta};
 use crate::{clock, format_size, format_size_short, format_speed, format_time_ago_short};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -97,6 +97,9 @@ fn all_done(torrents: &[TorrentInfo]) -> Tile {
 }
 
 fn at(seconds: i64) -> String {
+    if seconds >= LONG_ETA {
+        return "in over a year".to_string();
+    }
     let end = clock::finish(clock::now(), seconds);
     if seconds < 24 * 3600 { format!("at {end}") } else { format!("on {end}") }
 }

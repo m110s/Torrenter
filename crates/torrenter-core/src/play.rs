@@ -27,7 +27,7 @@ pub const ORDER_ABOUT: &str = "Watch or listen before it is done";
 pub const ORDER_TIP: &str =
     "Downloads the beginning first. About as fast as usual: pieces that few peers have still come first.";
 /// Preferences: the choice for new torrents
-pub const ORDER_ALL_ABOUT: &str = "New torrents can be watched before they are done. Each torrent has its own switch in Files.";
+pub const ORDER_ALL_ABOUT: &str = "New torrents can be watched before they are done";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Media {

@@ -1,27 +1,24 @@
-//! Kornjača i meni za brzinu u statusnoj traci (Linux: status_bar.rs + speed_menu.rs). Klik na
-//! kornjaču uključuje / isključuje spore limite. Dugme pored nje pokazuje limite koji sada
-//! važe, a popover ih menja klizačem ili kucanjem ("3 MB/s", "500 KB", prazno = bez limita).
-//!
-//! Klizači uvek menjaju limite koji su na snazi: kornjača isključena = limiti za sve torrente
-//! (config.json + daemon), uključena = limiti kornjače (samo u daemonu).
+//! Limiti brzine za sve torrente (Linux: speed_menu.rs): jedno dugme u statusnoj traci i njegov
+//! popover. Dugme kaže samo šta važi (No limit / Limited / Turtle), bez cifara. Popover bira
+//! između običnih limita (config.json + daemon) i kornjače (samo u daemonu) — uvek važi tačno
+//! jedan par — i menja izabrani klizačem ili kucanjem ("3 MB/s", "500 KB", prazno = bez limita).
 
 use crate::AppView;
-use crate::fluent::{Fluent, fluent, glyph_sized, icon, s};
+use crate::fluent::{Fluent, fluent, s};
 use crate::icons::{self, Svg};
 use crate::rpc;
-use crate::widgets::{Tip as _, card, row_title, text_input};
+use crate::widgets::{card, text_input};
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     input::{InputEvent, InputState},
     popover::Popover,
     slider::{Slider, SliderEvent, SliderState},
-    switch::Switch,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::time::Duration;
 use torrenter_core::config::AppConfig;
-use torrenter_core::speed_limit::{self, Scale};
+use torrenter_core::speed_limit::{self, Mode, Scale};
 
 /// Posle poslednje izmene se čeka ovoliko, da povlačenje klizača ne šalje svaki korak
 const SEND_DELAY: Duration = Duration::from_millis(400);
@@ -196,6 +193,48 @@ impl SpeedMenu {
         }
     }
 
+    fn app_limits(&self, cx: &App) -> Limits {
+        self.app.upgrade().map(|app| app.read(cx).global_limits).unwrap_or_default()
+    }
+
+    /// Normal ili Turtle sa svojim limitima; izabrani važi
+    fn choice(&self, turtle: bool, limits: Limits, enabled: bool, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let chosen = self.turtle == turtle;
+        let (svg, title) = if turtle { (Svg::Turtle, speed_limit::TURTLE_TITLE) } else { (Svg::SpeedLimit, speed_limit::NORMAL_TITLE) };
+        card(f)
+            .id(title)
+            .flex_1()
+            .min_w_0()
+            .px(s(8.))
+            .py(s(7.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(s(2.))
+            .rounded(px(8.))
+            .when(chosen, |d| d.border_color(f.accent).bg(f.accent.opacity(0.1)))
+            .when(!chosen && enabled, |d| {
+                d.cursor_pointer().hover(|s| s.bg(f.subtle_hover)).on_click(cx.listener(move |this, _, window, cx| {
+                    this.finish(window, cx);
+                    let app = this.app.clone();
+                    // Posle `send`, koji je takođe odložen: stari limiti pa izbor
+                    window.defer(cx, move |window, cx| {
+                        let _ = app.update(cx, |app, cx| app.set_alt_speed(turtle, window, cx));
+                    });
+                }))
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(s(6.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(img(icons::image(svg, if chosen { f.accent } else { f.text2 })).size(s(16.)))
+                    .child(title),
+            )
+            .child(div().max_w_full().truncate().text_xs().text_color(f.text2).child(speed_limit::pair_text(limits)))
+    }
+
     fn render_direction(&self, direction: &Direction, now: i64, f: &Fluent, window: &Window, cx: &App) -> Div {
         let labels = direction.scale.labels();
         let last = labels.len() - 1;
@@ -251,7 +290,6 @@ impl Render for SpeedMenu {
                 (app.alt, app.session_speeds())
             })
             .unwrap_or_default();
-        let on = alt.is_some_and(|a| a.enabled);
         div()
             .w(s(348.))
             .flex()
@@ -260,35 +298,13 @@ impl Render for SpeedMenu {
             .font_family(crate::fluent::ui_font())
             .text_color(f.text1)
             .child(
-                card(&f)
-                    .px(s(12.))
-                    .min_h(s(52.))
-                    .flex()
-                    .items_center()
-                    .gap(s(12.))
-                    .child(img(icons::image(Svg::Turtle, if on { f.accent } else { f.text2 })).size(s(16.)))
-                    .child(row_title(
-                        &f,
-                        "Turtle Mode",
-                        alt.map(|a| format!("↓ {} · ↑ {}", speed_limit::text(a.down), speed_limit::text(a.up))).as_deref(),
-                    ))
-                    .child(Switch::new("turtle-switch").checked(on).on_click(cx.listener(|this, on: &bool, window, cx| {
-                        let on = *on;
-                        this.finish(window, cx);
-                        let app = this.app.clone();
-                        // Posle `send`, koji je takođe odložen: stari limiti pa kornjača
-                        window.defer(cx, move |window, cx| {
-                            let _ = app.update(cx, |app, cx| app.set_alt_speed(on, window, cx));
-                        });
-                    }))),
-            )
-            .child(
                 div()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(f.text2)
-                    .child(if self.turtle { "Turtle limits" } else { "Limits for all torrents" }),
+                    .flex()
+                    .gap(s(8.))
+                    .child(self.choice(false, self.app_limits(cx), alt.is_some(), &f, cx))
+                    .child(self.choice(true, alt.map(|a| (Some(a.down), Some(a.up))).unwrap_or_default(), alt.is_some(), &f, cx)),
             )
+            .child(div().text_xs().text_color(f.text2).child(speed_limit::about(self.turtle)))
             .child(self.render_direction(&self.down, down, &f, window, cx))
             .child(self.render_direction(&self.up, up, &f, window, cx))
     }
@@ -348,7 +364,7 @@ impl AppView {
     fn send_alt_speed(&mut self, arguments: serde_json::Value, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         self.run_action(
-            "Alternative speed limits",
+            "Turtle limits",
             rpc::call(move |mut c| async move {
                 let r = c.session_set(arguments).await;
                 (c, r)
@@ -386,94 +402,45 @@ impl AppView {
         cx.notify();
     }
 
-    /// Kornjača i dugme sa limitima pored nje
-    pub fn render_turtle(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
-        let alt = self.alt;
-        let on = alt.is_some_and(|a| a.enabled);
-        let tooltip = match alt {
-            Some(a) => {
-                let limits = format!("↓ {} · ↑ {}", speed_limit::text(a.down), speed_limit::text(a.up));
-                if on {
-                    format!("Alternative speed limits are on: {limits}\nClick to turn them off, right-click to change them")
-                } else {
-                    format!("Turn on alternative speed limits ({limits})\nRight-click to change them")
-                }
-            }
-            None => "Alternative speed limits".to_string(),
-        };
-        let view = cx.weak_entity();
-        let content = self.speed_menu.clone();
+    /// Dugme u statusnoj traci: šta važi. Klik otvara meni, desni klik odmah menja kornjaču.
+    pub fn render_speed_button(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
+        let (view, content) = (cx.weak_entity(), self.speed_menu.clone());
         div()
-            .flex()
+            .id("speed-limits-area")
             .flex_none()
-            .items_center()
-            .gap(s(4.))
-            .child(
-                div()
-                    .id("turtle")
-                    .size(s(32.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
-                    .tip(tooltip)
-                    .when(on, |d| d.bg(f.accent.opacity(0.12)))
-                    .when(alt.is_some(), |d| {
-                        d.cursor_pointer()
-                            .hover(|s| s.bg(f.subtle_hover))
-                            .on_click(cx.listener(move |this, _, window, cx| this.set_alt_speed(!on, window, cx)))
-                            .on_mouse_down(MouseButton::Right, cx.listener(|this, _, window, cx| this.show_speed_menu(true, window, cx)))
-                    })
-                    .when(alt.is_none(), |d| d.opacity(0.5))
-                    .child(img(icons::image(Svg::Turtle, if on { f.accent } else { f.text3 })).size(s(16.))),
-            )
-            .when(alt.is_some(), |d| {
-                d.child(
-                    Popover::new("speed-menu")
-                        .anchor(Anchor::BottomLeft)
-                        .shadow(crate::widgets::menu_shadow(f))
-                        .open(self.speed_menu.is_some())
-                        .on_open_change(move |open, window, cx| {
-                            let open = *open;
-                            let _ = view.update(cx, |this, cx| this.show_speed_menu(open, window, cx));
-                        })
-                        .trigger(self.limits_button(f))
-                        .content(move |_, _, _| div().children(content.clone())),
-                )
+            .when_some(self.alt, |d, alt| {
+                d.on_mouse_down(MouseButton::Right, cx.listener(move |this, _, window, cx| this.set_alt_speed(!alt.enabled, window, cx)))
             })
+            .child(
+                Popover::new("speed-menu")
+                    .anchor(Anchor::BottomLeft)
+                    .shadow(crate::widgets::menu_shadow(f))
+                    .open(self.speed_menu.is_some())
+                    .on_open_change(move |open, window, cx| {
+                        let open = *open;
+                        let _ = view.update(cx, |this, cx| this.show_speed_menu(open, window, cx));
+                    })
+                    .trigger(self.speed_button(f))
+                    .content(move |_, _, _| div().children(content.clone())),
+            )
     }
 
-    fn limits_button(&self, f: &Fluent) -> Button {
+    fn speed_button(&self, f: &Fluent) -> Button {
         let limits = self.limits_in_force();
-        let limited = limits != (None, None);
-        let color: Hsla = if limited { rgb(crate::list::LIMIT_COLOR).into() } else { f.text3 };
-        let text = if limited {
-            [("↓", limits.0), ("↑", limits.1)]
-                .into_iter()
-                .filter_map(|(arrow, limit)| limit.map(|l| format!("{arrow} {}", speed_limit::text(l))))
-                .collect::<Vec<_>>()
-                .join(" ")
-        } else {
-            "No limit".to_string()
+        let mode = Mode::of(limits, self.alt);
+        let (svg, color) = match mode {
+            Mode::NoLimit => (Svg::SpeedLimit, f.text3),
+            Mode::Limited => (Svg::SpeedLimit, f.critical),
+            Mode::Turtle => (Svg::Turtle, f.accent),
         };
-        Button::new("speed-limits")
-            .ghost()
-            .px(s(8.))
-            .tooltip(format!(
-                "Speed limits for all torrents\nDownload: {}\nUpload: {}",
-                speed_limit::text_or_none(limits.0),
-                speed_limit::text_or_none(limits.1)
-            ))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(s(6.))
-                    // Samo ikonica je narandžasta; tekst je siv kao i ostatak statusne trake
-                    .text_color(f.text3)
-                    .child(img(icons::image(Svg::SpeedLimit, color)).size(s(16.)))
-                    .child(div().text_size(s(14.)).whitespace_nowrap().child(text))
-                    .child(glyph_sized(icon::CHEVRON_UP, 10.).text_color(f.text2)),
-            )
+        Button::new("speed-limits").ghost().px(s(8.)).tooltip(speed_limit::button_tip(limits, self.alt)).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(s(6.))
+                .text_color(color)
+                .child(img(icons::image(svg, color)).size(s(16.)))
+                .child(div().text_size(s(14.)).whitespace_nowrap().child(mode.text())),
+        )
     }
 }

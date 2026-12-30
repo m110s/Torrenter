@@ -393,11 +393,11 @@ impl SettingsView {
             }
             Field::AltDown => {
                 self.with_daemon(|s| s.alt_speed_down = value);
-                self.session_set("Alternative speed limit", serde_json::json!({ "alt-speed-down": value }), window, cx);
+                self.session_set("Turtle limits", serde_json::json!({ "alt-speed-down": value }), window, cx);
             }
             Field::AltUp => {
                 self.with_daemon(|s| s.alt_speed_up = value);
-                self.session_set("Alternative speed limit", serde_json::json!({ "alt-speed-up": value }), window, cx);
+                self.session_set("Turtle limits", serde_json::json!({ "alt-speed-up": value }), window, cx);
             }
             Field::QueueSize => {
                 self.with_daemon(|s| s.download_queue_size = value);
@@ -744,7 +744,7 @@ impl SettingsView {
                 "Temporary limits",
                 vec![
                     Card::new(turtle_icon, "Turtle limits")
-                        .about("Other limits for a while, e.g. while you watch something. Also the turtle in the status bar.")
+                        .about("Other limits for a while, e.g. while you watch something. Also in the speed menu of the status bar.")
                         .keywords("alternative temporary bandwidth slow")
                         .enabled(loaded)
                         .control(self.switch("turtle-now", turtle == Some(true), loaded && turtle.is_some(), f, cx, |this, on, window, cx| {

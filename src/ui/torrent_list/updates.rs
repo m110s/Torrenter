@@ -308,7 +308,7 @@ pub async fn update_torrent_list(
             }
 
             crate::ui::why_row::update_session(&torrents);
-            crate::ui::status_bar::sync_turtle();
+            crate::ui::speed_menu::sync_speed_menu();
             crate::ui::speed_menu::show_current_speeds(total_download_speed, total_upload_speed);
 
             crate::tray::update(

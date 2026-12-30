@@ -153,7 +153,7 @@ mod imp {
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         item(ID_RESUME, "Resume All", 0);
         item(ID_PAUSE, "Pause All", 0);
-        item(ID_ALT, "Alternative Speed Limits", if alt { MF_CHECKED } else { 0 });
+        item(ID_ALT, "Turtle Limits", if alt { MF_CHECKED } else { 0 });
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         item(ID_QUIT, "Quit", 0);
         SetMenuDefaultItem(menu, ID_SHOW as UINT, 0);

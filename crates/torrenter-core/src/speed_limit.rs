@@ -171,6 +171,66 @@ pub fn in_force(config: &AppConfig, turtle: Option<AltSpeed>) -> (Option<u32>, O
     }
 }
 
+/// What the status bar says about the limits for all torrents
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    NoLimit,
+    Limited,
+    Turtle,
+}
+
+impl Mode {
+    pub const ALL: [Mode; 3] = [Mode::NoLimit, Mode::Limited, Mode::Turtle];
+
+    pub fn of(limits: (Option<u32>, Option<u32>), turtle: Option<AltSpeed>) -> Self {
+        if turtle.is_some_and(|t| t.enabled) {
+            Mode::Turtle
+        } else if limits != (None, None) {
+            Mode::Limited
+        } else {
+            Mode::NoLimit
+        }
+    }
+
+    pub fn text(self) -> &'static str {
+        match self {
+            Mode::NoLimit => "No limit",
+            Mode::Limited => "Limited",
+            Mode::Turtle => "Turtle",
+        }
+    }
+}
+
+/// Tooltip of the button in the status bar; `limits` are the ones in force
+pub fn button_tip(limits: (Option<u32>, Option<u32>), turtle: Option<AltSpeed>) -> String {
+    let on = turtle.is_some_and(|t| t.enabled);
+    format!(
+        "{}\nDownload: {}\nUpload: {}\nRight-click turns the turtle {}",
+        if on { "Turtle limits for all torrents" } else { "Speed limits for all torrents" },
+        text_or_none(limits.0),
+        text_or_none(limits.1),
+        if on { "off" } else { "on" }
+    )
+}
+
+/// The two sets of limits in the speed menu; one of them is always in force
+pub const NORMAL_TITLE: &str = "Normal";
+pub const TURTLE_TITLE: &str = "Turtle";
+
+/// Under the choice: what the chosen set is for
+pub fn about(turtle: bool) -> &'static str {
+    if turtle { "Used instead of the normal limits, for a while" } else { "Used while the turtle is off" }
+}
+
+/// "↓ 4.2 MB/s  ↑ 400 KB/s", "↓ 4.2 MB/s  ↑ ∞", "No limit"
+pub fn pair_text(limits: (Option<u32>, Option<u32>)) -> String {
+    if limits == (None, None) {
+        return "No limit".to_string();
+    }
+    let one = |limit: Option<u32>| limit.map_or_else(|| "∞".to_string(), text);
+    format!("↓ {}  ↑ {}", one(limits.0), one(limits.1))
+}
+
 /// Writes a limit into the settings; without a limit the old value stays for the next time
 pub fn store(config: &mut AppConfig, down: Option<u32>, up: Option<u32>) {
     config.download_speed_enabled = down.is_some();
@@ -237,6 +297,17 @@ mod tests {
         assert_eq!(text(2500), "2.5 MB/s");
         assert_eq!(text(10_000), "10 MB/s");
         assert_eq!(text_or_none(None), "No limit");
+    }
+
+    #[test]
+    fn one_word_for_the_status_bar() {
+        let turtle = |enabled| Some(AltSpeed { enabled, down: 3200, up: 400 });
+        assert_eq!(Mode::of((None, None), turtle(false)), Mode::NoLimit);
+        assert_eq!(Mode::of((None, Some(400)), None), Mode::Limited);
+        assert_eq!(Mode::of((Some(3200), Some(400)), turtle(true)), Mode::Turtle);
+        assert_eq!(pair_text((Some(4200), Some(400))), "↓ 4.2 MB/s  ↑ 400 KB/s");
+        assert_eq!(pair_text((Some(4200), None)), "↓ 4.2 MB/s  ↑ ∞");
+        assert_eq!(pair_text((None, None)), "No limit");
     }
 
     #[test]

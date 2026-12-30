@@ -338,20 +338,23 @@ menubutton.header-indicator-active > button {
     color: #e66100;
 }
 
-/* Kornjača u statusnoj traci: uključena = akcentna boja */
-.turtle-button:checked {
-    color: @accent_color;
-    background-color: alpha(@accent_color, 0.12);
-}
-
-/* Limiti brzine pored kornjače: ikonica je narandžasta dok neki važi */
+/* Limiti brzine u statusnoj traci: reč i ikonica u boji onoga što važi */
 .speed-menu > button {
     padding-left: 8px;
-    padding-right: 6px;
+    padding-right: 8px;
 }
 
 .speed-menu .limited {
-    color: #e66100;
+    color: @error_color;
+}
+
+.speed-menu .turtle {
+    color: @accent_color;
+}
+
+/* Normal | Turtle: ime i ispod njega limiti */
+.limit-choice toggle {
+    padding: 6px 8px;
 }
 
 .speed-popover > contents {

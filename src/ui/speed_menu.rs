@@ -1,21 +1,25 @@
-//! Meni za brzinu u statusnoj traci: dugme pored kornjače pokazuje limite koji sada važe, a
-//! popover ih menja klizačem ili kucanjem ("3 MB/s", "500 KB", prazno = bez limita).
-//!
-//! Klizači uvek menjaju limite koji su na snazi: kornjača isključena = limiti za sve torrente
-//! (config.json + daemon), uključena = limiti kornjače (alt-speed-down / -up, samo u daemonu).
+//! Limiti brzine za sve torrente: jedno dugme u statusnoj traci i njegov popover. Dugme kaže samo
+//! šta važi (No limit / Limited / Turtle), bez cifara. Popover bira između običnih limita
+//! (config.json + daemon) i kornjače (alt-speed-*, samo u daemonu) — uvek važi tačno jedan par —
+//! i menja izabrani klizačem ili kucanjem ("3 MB/s", "500 KB", prazno = bez limita).
 
 use gtk::prelude::*;
-use libadwaita::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use torrenter_core::speed_limit::{self, Scale};
+use torrenter_core::details::global_limits;
+use torrenter_core::speed_limit::{self, Mode, Scale};
 
-use super::status_bar::{alt_speed, set_alt_limits};
+use super::status_bar::{alt_speed, set_alt_limits, set_turtle};
 
 /// Posle poslednje izmene se čeka ovoliko, da povlačenje klizača ne šalje svaki korak
 const SEND_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
 
 const LIMIT_ICON: &str = "torrenter-speed-limit-symbolic";
+const TURTLE_ICON: &str = "torrenter-turtle-symbolic";
+
+/// Imena izbora u popover-u
+const NORMAL: &str = "normal";
+const TURTLE: &str = "turtle";
 
 thread_local! {
     static MENU: RefCell<Option<Rc<SpeedMenu>>> = const { RefCell::new(None) };
@@ -106,10 +110,13 @@ impl Direction {
 struct SpeedMenu {
     popover: gtk::Popover,
     button: gtk::MenuButton,
-    icon: gtk::Image,
-    label: gtk::Label,
-    turtle_row: libadwaita::SwitchRow,
-    heading: gtk::Label,
+    /// Ikonica i reč za svako stanje; sve su iste širine, da se popover ne pomera ispod miša
+    face: gtk::Stack,
+    /// Normal | Turtle
+    choice: libadwaita::ToggleGroup,
+    normal_text: gtk::Label,
+    turtle_text: gtk::Label,
+    about: gtk::Label,
     down: Direction,
     up: Direction,
     /// Limiti u popover-u su kornjačini
@@ -136,7 +143,8 @@ impl SpeedMenu {
         let (down, up) = Self::limits();
         self.loading.set(true);
         self.turtle.set(turtle);
-        self.heading.set_text(if turtle { "Turtle limits" } else { "Limits for all torrents" });
+        self.choice.set_active_name(Some(if turtle { TURTLE } else { NORMAL }));
+        self.about.set_text(speed_limit::about(turtle));
         self.down.base.set(if turtle { speed_limit::TURTLE } else { speed_limit::DOWNLOAD });
         self.up.base.set(if turtle { speed_limit::TURTLE } else { speed_limit::UPLOAD });
         self.down.show(down, true);
@@ -144,32 +152,21 @@ impl SpeedMenu {
         self.loading.set(false);
     }
 
-    /// Dugme u statusnoj traci i red kornjače
+    /// Dugme u statusnoj traci i oba para limita u izboru
     fn update_button(&self) {
-        let limits = Self::limits();
-        let text = match limits {
-            (None, None) => "No limit".to_string(),
-            (down, up) => [("↓", down), ("↑", up)]
-                .into_iter()
-                .filter_map(|(arrow, limit)| limit.map(|l| format!("{arrow} {}", speed_limit::text(l))))
-                .collect::<Vec<_>>()
-                .join(" "),
-        };
-        // Otvoren popover stoji nad dugmetom: nova širina teksta bi ga pomerila ispod miša
-        if !self.popover.is_visible() {
-            self.label.set_text(&text);
+        let (limits, alt) = (Self::limits(), alt_speed());
+        self.face.set_visible_child_name(Mode::of(limits, alt).text());
+        // Otvoren popover stoji nad dugmetom: tooltip bi ga prekrio
+        let tip = (!self.popover.is_visible()).then(|| speed_limit::button_tip(limits, alt));
+        self.button.set_tooltip_text(tip.as_deref());
+        if let Some(config) = super::window::app_config() {
+            self.normal_text.set_text(&speed_limit::pair_text(global_limits(&config.borrow())));
         }
-        let limited = limits != (None, None);
-        // Samo ikonica je narandžasta; tekst je siv kao i ostatak statusne trake
-        self.icon.set_css_classes(&[if limited { "limited" } else { "dim-label" }]);
-        self.button.set_tooltip_text(Some(&format!(
-            "Speed limits for all torrents\nDownload: {}\nUpload: {}",
-            speed_limit::text_or_none(limits.0),
-            speed_limit::text_or_none(limits.1)
-        )));
-        if let Some(alt) = alt_speed() {
-            self.turtle_row.set_subtitle(&format!("↓ {} · ↑ {}", speed_limit::text(alt.down), speed_limit::text(alt.up)));
+        if let Some(alt) = alt {
+            self.turtle_text.set_text(&speed_limit::pair_text((Some(alt.down), Some(alt.up))));
         }
+        // Dok daemon ne javi limite kornjače nema između čega da se bira
+        self.choice.set_sensitive(alt.is_some());
     }
 
     fn slider_moved(self: &Rc<Self>, direction: &Direction) {
@@ -230,22 +227,54 @@ impl SpeedMenu {
     }
 }
 
-/// Dugme sa limitima (desno od kornjače) i njegov popover
-pub fn create_speed_menu(turtle: &gtk::ToggleButton) -> gtk::MenuButton {
-    let turtle_row = libadwaita::SwitchRow::builder().title("Turtle Mode").build();
-    turtle_row.add_prefix(&gtk::Image::from_icon_name("torrenter-turtle-symbolic"));
-    let turtle_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
-    turtle_list.add_css_class("boxed-list");
-    turtle_list.append(&turtle_row);
+/// Ikonica i reč na dugmetu za jedno stanje
+fn face(mode: Mode) -> gtk::Box {
+    let icon = gtk::Image::from_icon_name(if mode == Mode::Turtle { TURTLE_ICON } else { LIMIT_ICON });
+    let label = gtk::Label::new(Some(mode.text()));
+    label.add_css_class("status-bar-text");
+    let face = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    face.append(&icon);
+    face.append(&label);
+    face.add_css_class(match mode {
+        Mode::NoLimit => "dim-label",
+        Mode::Limited => "limited",
+        Mode::Turtle => "turtle",
+    });
+    face
+}
 
-    let heading = gtk::Label::builder().xalign(0.0).build();
-    heading.add_css_class("dim-label");
-    heading.add_css_class("caption-heading");
+/// Jedan izbor: ikonica, ime i njegovi limiti ispod
+fn choice(name: &str, icon: &str, title: &str) -> (libadwaita::Toggle, gtk::Label) {
+    let heading = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    heading.set_halign(gtk::Align::Center);
+    heading.append(&gtk::Image::from_icon_name(icon));
+    heading.append(&gtk::Label::new(Some(title)));
+    let limits = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).build();
+    limits.add_css_class("caption");
+    limits.add_css_class("dim-label");
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    content.append(&heading);
+    content.append(&limits);
+    (libadwaita::Toggle::builder().name(name).child(&content).build(), limits)
+}
+
+/// Dugme sa limitima i njegov popover
+pub fn create_speed_menu() -> gtk::MenuButton {
+    let (normal, normal_text) = choice(NORMAL, LIMIT_ICON, speed_limit::NORMAL_TITLE);
+    let (turtle, turtle_text) = choice(TURTLE, TURTLE_ICON, speed_limit::TURTLE_TITLE);
+    let group = libadwaita::ToggleGroup::builder().homogeneous(true).build();
+    group.add_css_class("limit-choice");
+    group.add(normal);
+    group.add(turtle);
+
+    let about = gtk::Label::builder().xalign(0.0).build();
+    about.add_css_class("dim-label");
+    about.add_css_class("caption");
 
     let (down, up) = (Direction::new("Download"), Direction::new("Upload"));
     let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    content.append(&turtle_list);
-    content.append(&heading);
+    content.append(&group);
+    content.append(&about);
     content.append(&down.root);
     content.append(&up.root);
 
@@ -256,16 +285,12 @@ pub fn create_speed_menu(turtle: &gtk::ToggleButton) -> gtk::MenuButton {
         .build();
     popover.add_css_class("speed-popover");
 
-    let icon = gtk::Image::from_icon_name(LIMIT_ICON);
-    let label = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).build();
-    label.add_css_class("status-bar-text");
-    label.add_css_class("dim-label");
-    let face = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    face.append(&icon);
-    face.append(&label);
+    let stack = gtk::Stack::builder().hhomogeneous(true).build();
+    for mode in Mode::ALL {
+        stack.add_named(&face(mode), Some(mode.text()));
+    }
     let button = gtk::MenuButton::builder()
-        .child(&face)
-        .always_show_arrow(true)
+        .child(&stack)
         .direction(gtk::ArrowType::Up)
         .valign(gtk::Align::Center)
         .popover(&popover)
@@ -276,10 +301,11 @@ pub fn create_speed_menu(turtle: &gtk::ToggleButton) -> gtk::MenuButton {
     let menu = Rc::new(SpeedMenu {
         popover: popover.clone(),
         button: button.clone(),
-        icon,
-        label,
-        turtle_row: turtle_row.clone(),
-        heading,
+        face: stack,
+        choice: group.clone(),
+        normal_text,
+        turtle_text,
+        about,
         down,
         up,
         turtle: Cell::new(false),
@@ -289,12 +315,17 @@ pub fn create_speed_menu(turtle: &gtk::ToggleButton) -> gtk::MenuButton {
     menu.load();
     menu.update_button();
 
-    // Dugme kornjače šalje izmenu daemonu i prati ga; prekidač samo prati dugme
-    turtle
-        .bind_property("active", &turtle_row, "active")
-        .flags(gtk::glib::BindingFlags::BIDIRECTIONAL | gtk::glib::BindingFlags::SYNC_CREATE)
-        .build();
-    turtle.bind_property("sensitive", &turtle_row, "sensitive").flags(gtk::glib::BindingFlags::SYNC_CREATE).build();
+    group.connect_active_name_notify({
+        let menu = Rc::downgrade(&menu);
+        move |group| {
+            if let Some(menu) = menu.upgrade().filter(|m| !m.loading.get()) {
+                // I ono što je otkucano bez Enter-a pripada starom izboru
+                menu.entry_done(&menu.down);
+                menu.entry_done(&menu.up);
+                set_turtle(group.active_name().as_deref() == Some(TURTLE));
+            }
+        }
+    });
 
     fn direction(menu: &SpeedMenu, download: bool) -> &Direction {
         if download { &menu.down } else { &menu.up }
@@ -358,6 +389,7 @@ pub fn create_speed_menu(turtle: &gtk::ToggleButton) -> gtk::MenuButton {
         move |_| {
             if let Some(menu) = menu.upgrade() {
                 menu.load();
+                menu.update_button();
                 // Fokus na klizač: u polju bi tekst bio odmah označen
                 menu.down.slider.grab_focus();
             }
@@ -375,19 +407,22 @@ pub fn create_speed_menu(turtle: &gtk::ToggleButton) -> gtk::MenuButton {
         }
     });
 
-    // Desni klik na kornjaču otvara isti popover
+    // Desni klik: kornjača odmah, bez otvaranja menija
     let right_click = gtk::GestureClick::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
+    right_click.set_propagation_phase(gtk::PropagationPhase::Capture);
     right_click.connect_pressed(|gesture, _, _, _| {
         gesture.set_state(gtk::EventSequenceState::Claimed);
-        open_speed_menu();
+        if let Some(alt) = alt_speed() {
+            set_turtle(!alt.enabled);
+        }
     });
-    turtle.add_controller(right_click);
+    button.add_controller(right_click);
 
     MENU.with(|m| *m.borrow_mut() = Some(menu));
     button
 }
 
-/// Otvori meni (desni klik na kornjaču, „Change“ kod razloga zašto je torrent spor)
+/// Otvori meni („Change“ kod razloga zašto je torrent spor)
 pub fn open_speed_menu() {
     if let Some(menu) = MENU.with(|m| m.borrow().clone()) {
         menu.button.popup();

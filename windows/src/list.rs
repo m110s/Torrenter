@@ -646,7 +646,7 @@ impl AppView {
 
     // ── Statusna traka ──────────────────────────────────────────────────────
 
-    /// Kornjača, ↓ / ↑ cele sesije, broj torrenta, veza (Linux: status_bar.rs)
+    /// Limiti za sve torrente, ↓ / ↑ cele sesije, broj torrenta, veza (Linux: status_bar.rs)
     pub fn render_status_bar(&self, f: &Fluent, cx: &mut Context<Self>) -> impl IntoElement {
         let (down, up) = self.session_speeds();
         let count = self.torrents.len();
@@ -666,7 +666,7 @@ impl AppView {
             .items_center()
             .gap(s(24.))
             .text_color(f.text3)
-            .child(self.render_turtle(f, cx))
+            .child(self.render_speed_button(f, cx))
             // Pločice iznad liste već prikazuju brzine
             .when(!self.show_tiles, |d| {
                 d.child(div().child(format!("↓ {}", speed(down)))).child(div().child(format!("↑ {}", speed(up))))

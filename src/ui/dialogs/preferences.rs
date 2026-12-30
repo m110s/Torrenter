@@ -619,20 +619,20 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     // umesto da GTK čeka dva sinhrona session-get-a (ranije: `.join()`, bez timeout-a).
     // Dok vrednosti ne stignu grupe su neaktivne (vidi `loading`).
 
-    // Alternative Speed Limits (kornjača) — vrednosti su u daemonu (alt-speed-down / -up),
-    // uključuje se dugmetom kornjače u statusnoj traci
+    // Turtle Limits (kornjača) — vrednosti su u daemonu (alt-speed-down / -up),
+    // uključuje se u meniju brzina u statusnoj traci
     let alt_group = libadwaita::PreferencesGroup::new();
-    alt_group.set_title("Alternative Speed Limits");
+    alt_group.set_title("Turtle Limits");
     alt_group.set_description(Some(
-        "Used while the turtle button in the status bar is on — e.g. while you watch something",
+        "Used instead of the limits above while Turtle is on",
     ));
     alt_group.set_sensitive(false);
     let alt_down_row = libadwaita::EntryRow::builder()
-        .title("Alternative download limit (KB/s)")
+        .title("Turtle download limit (KB/s)")
         .input_purpose(gtk::InputPurpose::Digits)
         .build();
     let alt_up_row = libadwaita::EntryRow::builder()
-        .title("Alternative upload limit (KB/s)")
+        .title("Turtle upload limit (KB/s)")
         .input_purpose(gtk::InputPurpose::Digits)
         .build();
     for (row, key) in [(&alt_down_row, "alt-speed-down"), (&alt_up_row, "alt-speed-up")] {

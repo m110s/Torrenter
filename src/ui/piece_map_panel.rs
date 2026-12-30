@@ -466,20 +466,7 @@ fn status_str(status: i32) -> &'static str {
 }
 
 fn format_eta(eta: Option<i64>) -> String {
-    match eta {
-        Some(secs) if secs > 0 => {
-            if secs < 60 {
-                format!("{}s", secs)
-            } else if secs < 3600 {
-                format!("{}m {}s", secs / 60, secs % 60)
-            } else if secs < 86400 {
-                format!("{}h {}m", secs / 3600, (secs % 3600) / 60)
-            } else {
-                format!("{}d {}h", secs / 86400, (secs % 86400) / 3600)
-            }
-        }
-        _ => "—".to_string(),
-    }
+    eta.filter(|secs| *secs > 0).map_or_else(|| "—".to_string(), torrenter_core::wanted::format_eta)
 }
 
 // ── Pieces background refresh ─────────────────────────────────────────────────

@@ -144,7 +144,7 @@ fn apply_fix(button: &gtk::Button, id: i32, fix: Fix) {
             }
         }
         Fix::SpeedMenu => crate::ui::speed_menu::open_speed_menu(),
-        Fix::TurtleOff => crate::ui::status_bar::turn_turtle_off(),
+        Fix::TurtleOff => crate::ui::status_bar::set_turtle(false),
         Fix::StartNow | Fix::TryAgain | Fix::AskAgain => {
             let Some(method) = fix.method() else { return };
             let done = (fix == Fix::AskAgain).then_some("Asked the trackers for more peers");

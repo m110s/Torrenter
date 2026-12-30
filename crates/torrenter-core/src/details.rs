@@ -159,7 +159,7 @@ pub fn problem(torrent: &TorrentInfo) -> Option<(&'static str, String, bool)> {
 
 /// Tooltips of the legend in the Limits tab
 pub const LEGEND_LIMIT: &str = "Shown in the list when a torrent has its own speed limit";
-pub const LEGEND_TURTLE: &str = "Slower limits for all torrents, turned on in the status bar";
+pub const LEGEND_TURTLE: &str = "Other limits for all torrents, turned on in the speed menu of the status bar";
 
 /// Limits (KB/s) from Preferences: (download, upload)
 pub fn global_limits(config: &AppConfig) -> (Option<u32>, Option<u32>) {

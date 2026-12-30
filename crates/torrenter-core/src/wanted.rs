@@ -131,8 +131,13 @@ pub fn get_eta_info_with_wanted_support(torrent: &TorrentInfo) -> String {
 }
 
 // HELPER: Format ETA
+/// A longer time means that almost nothing arrives; the number of days would say nothing
+pub const LONG_ETA: i64 = 365 * 86_400;
+
 pub fn format_eta(eta_seconds: i64) -> String {
-    if eta_seconds < 0 {
+    if eta_seconds >= LONG_ETA {
+        "Over a year".to_string()
+    } else if eta_seconds < 0 {
         "Unknown".to_string()
     } else if eta_seconds == 0 {
         "Complete".to_string()

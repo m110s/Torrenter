@@ -1,5 +1,5 @@
 //! Tray ikonica (StatusNotifierItem preko `ksni`): levi klik prikazuje prozor, desni
-//! daje meni (Show, Resume All, Pause All, Alternative Speed Limits, Quit). Radi samo kad
+//! daje meni (Show, Resume All, Pause All, Turtle Limits, Quit). Radi samo kad
 //! sistem ima tray — na GNOME-u AppIndicator ekstenzija (`org.kde.StatusNotifierWatcher`).
 //! Uključuje se opcijom Preferences › General › „Keep running in the tray“.
 
@@ -106,7 +106,7 @@ impl ksni::Tray for TorrenterTray {
             }
             .into(),
             CheckmarkItem {
-                label: "Alternative Speed Limits".into(),
+                label: "Turtle Limits".into(),
                 checked: self.alt_speed,
                 activate: Box::new(|tray: &mut Self| {
                     tray.alt_speed = !tray.alt_speed;

@@ -313,7 +313,7 @@ pub const AVAILABILITY_TIP: &str = "How many copies of the rest of this torrent 
 /// "2h 5m • 18:42": how long, and when that is
 pub fn eta_text(eta: i64) -> String {
     let text = crate::wanted::format_eta(eta);
-    if eta > 0 { format!("{} • {}", text, crate::clock::finish(crate::clock::now(), eta)) } else { text }
+    if (1..crate::wanted::LONG_ETA).contains(&eta) { format!("{} • {}", text, crate::clock::finish(crate::clock::now(), eta)) } else { text }
 }
 
 // ── Seeding goal ────────────────────────────────────────────────────────────
@@ -386,6 +386,14 @@ impl SeedGoal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_date_for_a_download_that_almost_stands_still() {
+        assert_eq!(eta_text(4_083_004_800), "Over a year");
+        assert!(eta_text(200 * 86_400).starts_with("200d 0h • "));
+        assert_eq!(eta_text(0), "Complete");
+        assert_eq!(eta_text(-1), "Unknown");
+    }
 
     fn torrent(extra: serde_json::Value) -> TorrentInfo {
         let mut json = serde_json::json!({

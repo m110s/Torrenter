@@ -358,7 +358,7 @@ fn transfer(t: &TorrentInfo, pieces: Option<&Pieces>, f: &Fluent) -> Div {
 
 fn eta(eta: Option<i64>) -> String {
     match eta {
-        Some(secs) if secs > 0 => torrenter_core::format_duration(secs),
+        Some(secs) if secs > 0 => torrenter_core::wanted::format_eta(secs),
         _ => "—".to_string(),
     }
 }
