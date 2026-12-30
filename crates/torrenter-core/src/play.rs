@@ -20,7 +20,7 @@ const START_MAX: i64 = 64_000_000;
 /// A file at least this large next to the largest one is an episode, not a trailer or a sample
 const EPISODE_PART: i64 = 2;
 /// File lists of new torrents read in one refresh (all torrents need theirs after the start)
-const LISTS_AT_ONCE: usize = 10;
+const LISTS_AT_ONCE: usize = 20;
 
 pub const ORDER_TITLE: &str = "Download in order";
 pub const ORDER_ABOUT: &str = "Watch or listen before it is done";
@@ -99,10 +99,10 @@ impl Playable {
     }
 }
 
-/// The torrent's list row and its menu have Play: it downloads (or was downloaded) in order and
-/// there is something to see
+/// The torrent's list row and its menu have Play: the file is downloaded, or it downloads in
+/// order and there is enough to begin with
 pub fn in_list(torrent: &TorrentInfo) -> Option<&Playable> {
-    torrent.play.as_ref().filter(|p| torrent.sequential_download == Some(true) && p.can_start())
+    torrent.play.as_ref().filter(|p| p.done() || (torrent.sequential_download == Some(true) && p.can_start()))
 }
 
 /// "Download in order" makes sense: there is a film or music, something is still to be downloaded,
@@ -223,7 +223,7 @@ pub fn plan(torrents: &[TorrentInfo], selected: Option<i32>) -> Plan {
     let mut plan = Plan { lists: Vec::new(), pieces: Vec::new(), starts: Vec::new() };
     for t in torrents {
         let Some(hash) = &t.hash_string else { continue };
-        if (t.sequential_download != Some(true) && Some(t.id) != selected) || t.metadata_percent_complete < 1.0 {
+        if t.metadata_percent_complete < 1.0 {
             continue;
         }
         let Some(f) = files.get(hash) else {
@@ -238,7 +238,7 @@ pub fn plan(torrents: &[TorrentInfo], selected: Option<i32>) -> Plan {
             plan.starts.extend(piece.filter(|p| f.first_piece != Some(*p)).map(|p| (t.id, hash.clone(), p)));
         }
     }
-    // The selected torrent first, the rest in the next refreshes
+    // The selected torrent first, then in the order of the daemon, the rest in the next refreshes
     plan.lists.sort_by_key(|id| Some(*id) != selected);
     plan.lists.truncate(LISTS_AT_ONCE);
     plan
@@ -388,6 +388,23 @@ mod tests {
         let p = playable(&empty, Some(&[0, 0])).unwrap();
         assert!(!p.can_start() && p.skipped);
         assert_eq!(playable(&empty, Some(&[0, 1])).unwrap().index, 1);
+    }
+
+    #[test]
+    fn list_has_play_for_what_is_downloaded() {
+        let shown = |ready: i64, in_order: bool| {
+            let mut t: TorrentInfo = serde_json::from_value(serde_json::json!({
+                "id": 1, "name": "a", "status": 6, "percentDone": 1.0, "rateDownload": 0, "rateUpload": 0, "eta": -1, "totalSize": 1,
+                "downloadedEver": 0, "uploadedEver": 0,
+            }))
+            .unwrap();
+            t.sequential_download = Some(in_order);
+            t.play = Some(Playable { index: 0, path: "a.mkv".into(), media: Media::Video, size: 1_000_000_000, ready, skipped: false });
+            in_list(&t).is_some()
+        };
+        assert!(shown(1_000_000_000, false) && shown(1_000_000_000, true));
+        assert!(shown(500_000_000, true) && !shown(500_000_000, false));
+        assert!(!shown(0, true));
     }
 
     #[test]

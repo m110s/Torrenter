@@ -343,7 +343,7 @@ impl AppView {
             .bg(f.layer_solid)
             .shadow(vec![BoxShadow::new(px(0.), px(1.), hsla(0., 0., 0., if f.dark { 0.4 } else { 0.18 })).blur_radius(px(4.))])
             .when(limited, |d| d.child(self.limit_button("limit-action", t, tips, cx)))
-            // Film koji se preuzima redom i može već da se gleda
+            // Skinut film, ili onaj koji se preuzima redom i može već da se gleda
             .when_some(torrenter_core::play::in_list(t).map(|p| p.tooltip()), |d, tip| {
                 let torrent = t.clone();
                 d.child(
