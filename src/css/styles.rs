@@ -391,8 +391,19 @@ menubutton.header-indicator-active > button {
 
 /* Cancel / Add iste širine kao isprekidani okvir (margina content_box-a u add_torrent.rs) */
 .add-torrent-dialog .response-area {
-    margin-left: 32px;
-    margin-right: 32px;
+    margin-left: 16px;
+    margin-right: 16px;
+}
+
+/* Iste visine kao Browse files (36 px) */
+.add-torrent-dialog .response-area > button {
+    padding-top: 6px;
+    padding-bottom: 6px;
+    border-radius: 9px;
+}
+
+.add-torrent-dialog checkbutton {
+    padding-left: 0;
 }
 
 .drop-icon {

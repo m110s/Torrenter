@@ -45,12 +45,12 @@ fn build_add_dialog(
         .build();
 
     let content_box = gtk::Box::new(gtk::Orientation::Vertical, 20);
-    content_box.set_margin_top(32);
-    content_box.set_margin_bottom(32);
-    content_box.set_margin_start(32);
-    content_box.set_margin_end(32);
+    content_box.set_margin_top(16);
+    content_box.set_margin_bottom(16);
+    content_box.set_margin_start(16);
+    content_box.set_margin_end(16);
     // Postavimo minimalnu širinu da imamo dovoljno prostora
-    content_box.set_size_request(450, -1);
+    content_box.set_size_request(440, -1);
 
     // Group za URL/Magnet link
     let url_group = libadwaita::PreferencesGroup::new();
@@ -83,8 +83,8 @@ fn build_add_dialog(
 
     // Drag & drop area - uklanjamo margine da bude iste širine kao magnet polje
     let drop_area = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    drop_area.set_margin_top(16);
-    drop_area.set_margin_bottom(16);
+    drop_area.set_margin_top(8);
+    drop_area.set_margin_bottom(4);
     // Uklanjamo start/end margine da drop area bude iste širine kao magnet entry
     drop_area.set_margin_start(0);
     drop_area.set_margin_end(0);
