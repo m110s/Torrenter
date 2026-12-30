@@ -144,58 +144,20 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     general_page.set_title("General");
     general_page.set_icon_name(Some("preferences-system-symbolic"));
 
-    // Appearance Group - IDENTIČNA KOPIJA File Controls Group
     let appearance_group = libadwaita::PreferencesGroup::new();
     appearance_group.set_title("Appearance");
-    appearance_group.set_description(Some("Choose application theme"));
-
-    // AdwToggleGroup (kao Sort panel): jedan izbor, bez ručnog prebacivanja CSS klasa.
-    // Direktno u grupi, bez kartice (ActionRow) oko njega; malo viši od podrazumevanog.
-    let theme_group = libadwaita::ToggleGroup::builder()
-        .homogeneous(true)
-        .hexpand(true)
-        .height_request(40)
-        .build();
-    for (name, label, tooltip) in [
-        ("light", "Light", "Light theme"),
-        ("auto", "Auto", "Follow system theme"),
-        ("dark", "Dark", "Dark theme"),
-    ] {
-        theme_group.add(
-            libadwaita::Toggle::builder()
-                .name(name)
-                .label(label)
-                .tooltip(tooltip)
-                .build(),
-        );
-    }
-    {
-        let theme = config.borrow().theme.clone();
-        let active = if theme == "light" || theme == "dark" { theme } else { "auto".to_string() };
-        theme_group.set_active_name(Some(&active));
-    }
-
-    theme_group.connect_active_name_notify({
+    let theme = config.borrow().theme.clone();
+    appearance_group.add(&crate::ui::theme_picker::theme_picker(&theme, {
         let config = config.clone();
-        move |group| {
-            let Some(theme) = group.active_name() else {
-                return;
-            };
+        move |theme| {
             config.borrow_mut().theme = theme.to_string();
-
-            // Primeni odmah
-            let color_scheme = match theme.as_str() {
+            libadwaita::StyleManager::default().set_color_scheme(match theme {
                 "light" => libadwaita::ColorScheme::ForceLight,
                 "dark" => libadwaita::ColorScheme::ForceDark,
                 _ => libadwaita::ColorScheme::Default,
-            };
-            libadwaita::StyleManager::default().set_color_scheme(color_scheme);
-
-            println!("✅ Theme changed to: {}", theme);
+            });
         }
-    });
-
-    appearance_group.add(&theme_group);
+    }));
     general_page.add(&appearance_group);
 
     // Pločice iznad liste (ui/tiles.rs)
