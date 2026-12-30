@@ -432,9 +432,13 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     downloading_page.set_title("Downloads");
     downloading_page.set_icon_name(Some("folder-download-symbolic"));
 
+    // Dok vrednosti ne stignu od daemona (session-get na kraju), `loading` sprečava da
+    // programsko postavljanje vrednosti pošalje RPC nazad
+    let loading = Rc::new(std::cell::Cell::new(true));
+
     // Download Location Group
     let location_group = libadwaita::PreferencesGroup::new();
-    location_group.set_title("Location");
+    location_group.set_title("New Torrents");
 
     let download_dir_row = libadwaita::ActionRow::builder()
         .title("Download Directory")
@@ -504,6 +508,23 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
 
     download_dir_row.add_suffix(&dir_button);
     location_group.add(&download_dir_row);
+
+    // Bez veze, ili uz Transmission stariji od 4.1, red ostaje neaktivan
+    let order_row = libadwaita::SwitchRow::builder()
+        .title(torrenter_core::play::ORDER_TITLE)
+        .subtitle(torrenter_core::play::ORDER_ALL_ABOUT)
+        .tooltip_text(torrenter_core::play::ORDER_TIP)
+        .sensitive(false)
+        .build();
+    order_row.connect_active_notify({
+        let loading = loading.clone();
+        move |row| {
+            if !loading.get() {
+                session_set("download in order", serde_json::json!({ "sequential_download": row.is_active() }));
+            }
+        }
+    });
+    location_group.add(&order_row);
     downloading_page.add(&location_group);
 
     // Speed Limits Group
@@ -596,9 +617,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     // ===== QUEUE & NETWORK SETTINGS (iz daemona) =====
     // Vrednosti stižu async (session-get na TOKIO_RUNTIME) — dijalog se otvara odmah,
     // umesto da GTK čeka dva sinhrona session-get-a (ranije: `.join()`, bez timeout-a).
-    // Dok vrednosti ne stignu grupe su neaktivne, a `loading` sprečava da programsko
-    // postavljanje vrednosti pošalje RPC nazad daemonu.
-    let loading = Rc::new(std::cell::Cell::new(true));
+    // Dok vrednosti ne stignu grupe su neaktivne (vidi `loading`).
 
     // Alternative Speed Limits (kornjača) — vrednosti su u daemonu (alt-speed-down / -up),
     // uključuje se dugmetom kornjače u statusnoj traci
@@ -938,6 +957,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
             port_group.clone(),
             peer_group.clone(),
         ];
+        let order_row = order_row.clone();
         let dl_queue_switch_row = dl_queue_switch_row.clone();
         let dl_queue_size_row = dl_queue_size_row.clone();
         let encryption_row = encryption_row.clone();
@@ -968,6 +988,8 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
 
             match result {
                 Ok(settings) => {
+                    order_row.set_active(settings.sequential_download == Some(true));
+                    order_row.set_sensitive(settings.sequential_download.is_some());
                     dl_queue_switch_row.set_active(settings.download_queue_enabled);
                     dl_queue_size_row.set_text(&settings.download_queue_size.to_string());
                     dl_queue_size_row.set_sensitive(settings.download_queue_enabled);

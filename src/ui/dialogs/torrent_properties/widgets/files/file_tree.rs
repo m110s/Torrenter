@@ -105,6 +105,7 @@ enum TreePlace {
 
 pub struct FileTreeState {
     torrent_id: i32,
+    download_dir: String,
     transmission_url: String,
     names: Vec<String>,
     lengths: Vec<i64>,
@@ -146,6 +147,7 @@ impl FileTreeState {
 
         let state = Rc::new(Self {
             torrent_id: torrent.id,
+            download_dir: torrent.download_dir.clone().unwrap_or_default(),
             transmission_url: transmission_url.to_string(),
             completed: RefCell::new(vec![0; names.len()]),
             wanted: RefCell::new(vec![true; names.len()]),
@@ -288,6 +290,11 @@ impl FileTreeState {
         (s.wanted_count, s.file_count, s.wanted_size)
     }
 
+    /// Od čega se sastoji (kartica Content)
+    fn content(&self) -> torrenter_core::content::Content {
+        torrenter_core::content::Content::new(&self.names, &self.lengths, &self.completed.borrow(), &self.wanted.borrow())
+    }
+
     /// Indeksi fajlova koji se NE preuzimaju
     pub(crate) fn skipped(&self) -> Vec<usize> {
         self.wanted.borrow().iter().enumerate().filter(|(_, &w)| !w).map(|(i, _)| i).collect()
@@ -403,12 +410,60 @@ fn build_file_tree_group(
     }
     group.add(&list);
 
-    // Checkbox za ceo prikazani koren (kad je koren jedan glavni folder)
-    if !root.name.is_empty() && state.file_count() > 1 {
-        group.set_header_suffix(Some(&create_header_checkbox(&state, folder_id(&state, root))));
+    // Zaglavlje: meni ⋯ i checkbox za ceo prikazani koren (kad je koren jedan glavni folder)
+    if state.file_count() > 1 {
+        let suffix = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        if place != TreePlace::Choosing {
+            suffix.append(&create_select_menu(&state));
+        }
+        if !root.name.is_empty() {
+            suffix.append(&create_header_checkbox(&state, folder_id(&state, root)));
+        }
+        group.set_header_suffix(Some(&suffix));
     }
 
     (group, state)
+}
+
+/// Kartica Content: odmah prati izbor fajlova, a napredak pri osvežavanju
+pub fn create_content_group(state: &FileTreeState) -> libadwaita::PreferencesGroup {
+    let group = libadwaita::PreferencesGroup::builder().title("Content").visible(state.file_count() > 0).build();
+    let card = crate::ui::content_card::ContentCard::new();
+    group.add(&card.root);
+    let weak = group.downgrade();
+    state.register(Box::new(move |state| {
+        card.update(state.content());
+        weak.upgrade().is_some()
+    }));
+    group
+}
+
+/// Select All / Select None / Invert
+fn create_select_menu(state: &Rc<FileTreeState>) -> gtk::MenuButton {
+    let menu = gtk::gio::Menu::new();
+    let actions = gtk::gio::SimpleActionGroup::new();
+    let items: [(&str, &str, fn(&FileTreeState)); 3] = [
+        ("Select All", "all", FileTreeState::select_all),
+        ("Select None", "none", FileTreeState::select_none),
+        ("Invert Selection", "invert", FileTreeState::invert),
+    ];
+    for (label, name, run) in items {
+        menu.append(Some(label), Some(&format!("files.{name}")));
+        let action = gtk::gio::SimpleAction::new(name, None);
+        let state = state.clone();
+        action.connect_activate(move |_, _| run(&state));
+        actions.add_action(&action);
+    }
+    let button = gtk::MenuButton::builder()
+        .icon_name("view-more-symbolic")
+        .menu_model(&menu)
+        .valign(gtk::Align::Center)
+        .tooltip_text("Select files")
+        .build();
+    button.add_css_class("flat");
+    button.add_css_class("select-menu");
+    button.insert_action_group("files", Some(&actions));
+    button
 }
 
 /// Pozvati iz Properties refresh-a sa svežim podacima
@@ -634,6 +689,8 @@ fn create_folder_row(state: &Rc<FileTreeState>, id: FolderId) -> ProgressRow {
         };
         if state.place == TreePlace::Choosing {
             row.set_subtitle(&format!("{}  •  {}", files_text, format_size(s.wanted_size)));
+        } else if s.wanted_count == 0 {
+            row.set_subtitle(&format!("{}  •  skipped", files_word(s.file_count)));
         } else {
             row.set_subtitle(&format!(
                 "{}  •  {}  •  {:.1}%",
@@ -643,7 +700,7 @@ fn create_folder_row(state: &Rc<FileTreeState>, id: FolderId) -> ProgressRow {
             ));
         }
         if state.place == TreePlace::Panel {
-            row.set_progress(s.progress(), s.wanted_count == 0);
+            row.set_progress(if s.wanted_count == 0 { 0.0 } else { s.progress() }, s.wanted_count == 0);
         }
         true
     }));
@@ -693,6 +750,22 @@ fn create_file_row(state: &Rc<FileTreeState>, index: usize) -> ProgressRow {
     }
     row.add_suffix(&checkbox);
 
+    // Dupli klik otvara završen fajl
+    if state.place != TreePlace::Choosing {
+        let click = gtk::GestureClick::new();
+        let weak_state = Rc::downgrade(state);
+        click.connect_released(move |gesture, presses, x, y| {
+            let (Some(state), Some(row)) = (weak_state.upgrade(), gesture.widget()) else { return };
+            let on_checkbox = row
+                .pick(x, y, gtk::PickFlags::DEFAULT)
+                .is_some_and(|w| w.is::<gtk::CheckButton>() || w.ancestor(gtk::CheckButton::static_type()).is_some());
+            if presses == 2 && !on_checkbox && state.file_progress(index) >= 1.0 {
+                crate::ui::play::open(&row, state.download_dir.clone(), state.names[index].clone());
+            }
+        });
+        row.add_controller(click);
+    }
+
     let row_weak = row.downgrade();
     let bar_weak = progress_bar.downgrade();
     let cb_weak = checkbox.downgrade();
@@ -716,6 +789,9 @@ fn create_file_row(state: &Rc<FileTreeState>, index: usize) -> ProgressRow {
         if state.place == TreePlace::Panel {
             row.set_progress(progress, !wanted);
         }
+        let name = file_name(&state.names[index]);
+        let tooltip = if progress >= 1.0 { format!("{name}\nDouble-click to open") } else { name.to_string() };
+        crate::ui::set_tooltip(&row, Some(&tooltip));
         bar.set_fraction(progress);
         for class in ["seeding", "downloading", "paused"] {
             bar.remove_css_class(class);

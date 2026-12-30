@@ -35,6 +35,7 @@ pub struct TorrentRow {
     badge: gtk::Label,
     subtitle_label: gtk::Label,
     progress_bar: gtk::ProgressBar,
+    play_button: gtk::Button,
     action_button: gtk::Button,
     later_button: gtk::Button,
     /// Limit brzine u redu i isto dugme u boksiću (koji ga prekrije)
@@ -186,6 +187,15 @@ impl TorrentRow {
         let limit_action = limit_button(&current);
         actions.append(&limit_action);
 
+        // Play: film koji se preuzima redom može da se gleda čim početak stigne
+        let play_button = small_round_button(crate::ui::play::PLAY_ICON, "action-button");
+        let current_play = current.clone();
+        play_button.connect_clicked(move |button| {
+            let Some(torrent) = current_play.borrow().clone() else { return };
+            crate::ui::play::play_torrent(button, &torrent);
+        });
+        actions.append(&play_button);
+
         // Start / Stop
         let action_button = small_round_button("media-playback-pause-symbolic", "action-button");
         let current_action = current.clone();
@@ -304,6 +314,7 @@ impl TorrentRow {
             badge,
             subtitle_label,
             progress_bar,
+            play_button,
             action_button,
             later_button,
             limit_buttons: [limit_icon, limit_action],
@@ -412,6 +423,11 @@ impl TorrentRow {
         }
 
         self.later_button.set_visible(can_download_later(torrent));
+        let playable = torrenter_core::play::in_list(torrent);
+        self.play_button.set_visible(playable.is_some());
+        if let Some(playable) = playable {
+            crate::ui::set_tooltip(&self.play_button, Some(&playable.tooltip()));
+        }
 
         // Ikonica limita brzine
         let limited = has_speed_limit(torrent);

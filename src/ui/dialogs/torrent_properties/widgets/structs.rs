@@ -54,15 +54,7 @@ pub struct PeersWidgets {
 
 #[derive(Clone)]
 pub struct FilesWidgets {
-    pub file_info_row: libadwaita::ActionRow,
-    pub file_info_progress_bar: gtk::ProgressBar,
+    pub play: crate::ui::play::PlayCard,
     // Model stabla fajlova (wanted stanje + napredak po indeksu) i registar prikazanih redova
     pub file_tree: std::rc::Rc<super::files::file_tree::FileTreeState>,
-    // Bulk control dugmad (povezana u page_layout)
-    #[allow(dead_code)]
-    pub select_all_btn: gtk::Button,
-    #[allow(dead_code)]
-    pub select_none_btn: gtk::Button,
-    #[allow(dead_code)]
-    pub invert_btn: gtk::Button,
 }

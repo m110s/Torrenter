@@ -458,6 +458,7 @@ fn update_selected_torrent_info(widgets: &SelectedWidgets, torrent: &TorrentInfo
     widgets.chart.show(Some(torrent.id));
 
     widgets.progress.set_subtitle(&torrenter_core::wanted::progress_text(torrent));
+    crate::ui::set_tooltip(&widgets.progress, torrenter_core::wanted::star_tip(torrent).as_deref());
     crate::ui::set_tile(&widgets.connected, torrenter_core::why::connected_tile(torrent));
     crate::ui::set_tile(&widgets.swarm, torrenter_core::why::swarm_tile(torrent));
 

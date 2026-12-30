@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- Play on a screen: next to Start / Stop in the list, which is a plain triangle -->
+  <path fill="#2e3436" fill-rule="evenodd" d="M3 2h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM3.4 3.8a.6.6 0 0 0-.6.6v7.2a.6.6 0 0 0 .6.6h9.2a.6.6 0 0 0 .6-.6V4.4a.6.6 0 0 0-.6-.6z"/>
+  <path fill="#2e3436" d="M6.3 5.75a.5.5 0 0 1 .76-.43l3.6 2.25a.5.5 0 0 1 0 .86l-3.6 2.25a.5.5 0 0 1-.76-.43z"/>
+</svg>

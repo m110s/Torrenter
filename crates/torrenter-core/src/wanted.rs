@@ -77,12 +77,26 @@ pub fn get_effective_progress(torrent: &TorrentInfo) -> f64 {
     }
 }
 
-/// "12.1% of 24.0 GB" (✴️ = of the wanted files only). 99.96 % is not yet 100.
+/// 99.96 % is not yet 100
+pub fn percent(progress: f64) -> String {
+    if progress >= 1.0 { "100%".to_string() } else { format!("{:.1}%", (progress * 1000.0).floor() / 10.0) }
+}
+
+/// What ✴️ means, when the torrent has it (tooltip in Info and Files)
+pub fn star_tip(torrent: &TorrentInfo) -> Option<String> {
+    let wanted = torrent.wanted.as_ref().filter(|w| w.contains(&0))?;
+    Some(star_text(wanted.iter().filter(|w| **w != 0).count(), wanted.len()))
+}
+
+pub fn star_text(selected: usize, files: usize) -> String {
+    format!("✴️ Only {selected} of {files} files are selected.\nSize and progress are counted just for them.")
+}
+
+/// "12.1% of 24.0 GB" (✴️ = of the wanted files only)
 pub fn progress_text(torrent: &TorrentInfo) -> String {
     let wanted = should_show_wanted_size(torrent);
     let size = if wanted { calculate_wanted_files_stats(torrent).wanted_total_size } else { torrent.total_size };
-    let progress = get_effective_progress(torrent);
-    let percent = if progress >= 1.0 { "100%".to_string() } else { format!("{:.1}%", (progress * 1000.0).floor() / 10.0) };
+    let percent = percent(get_effective_progress(torrent));
     if size <= 0 {
         return percent;
     }

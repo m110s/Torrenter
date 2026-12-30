@@ -1,8 +1,10 @@
 pub mod progress_row;
+pub mod content_card;
 pub mod data_object;
 pub mod dialogs;
 pub mod header;
 pub mod piece_map_panel;
+pub mod play;
 pub mod fixes;
 pub mod port_status;
 pub mod properties_panel;
@@ -39,6 +41,14 @@ pub fn inline_row_list(row: &libadwaita::ActionRow) -> gtk::ListBox {
     list.add_css_class("inline-row-list");
     list.append(row);
     list
+}
+
+/// Tooltip samo kad se tekst promeni: inače bi osvežavanje na 2 s diralo otvoren tooltip
+pub fn set_tooltip(widget: &impl gtk::prelude::IsA<gtk::Widget>, text: Option<&str>) {
+    use gtk::prelude::*;
+    if widget.tooltip_text().as_deref() != text {
+        widget.set_tooltip_text(text);
+    }
 }
 
 /// Tačkica stanja ispred teksta (trackeri, port, Health); `None` = bez nje.

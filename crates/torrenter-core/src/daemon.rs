@@ -255,6 +255,7 @@ fn ensure_running() -> anyhow::Result<()> {
                         pid,
                         started.elapsed().as_millis()
                     );
+                    keep_file_names();
                 }
                 _ => println!("✅ Another transmission-daemon is responding, using it"),
             }
@@ -342,11 +343,11 @@ fn is_own_bundled_daemon() -> bool {
         && rpc_url_string() == crate::config::default_transmission_url()
 }
 
-/// Ugasi daemon preko RPC-a (`session-close`) — ne zavisi od PID-a
-fn close_daemon_via_rpc() {
+/// Jedan RPC bez Tokio-a (daemon se pokreće i gasi iz obične niti)
+fn send_rpc(method: &str, arguments: serde_json::Value) {
     let http = http_client(PATIENT_TIMEOUT);
     let url = rpc_url_string();
-    let body = serde_json::json!({ "method": "session-close", "arguments": {}, "tag": 2 });
+    let body = serde_json::json!({ "method": method, "arguments": arguments, "tag": 2 });
     let Ok(first) = http.post(&url).json(&body).send() else { return };
     // Prvi zahtev obično dobije 409 + session ID
     let sid = first
@@ -359,7 +360,21 @@ fn close_daemon_via_rpc() {
             let _ = http.post(&url).header("X-Transmission-Session-Id", sid).json(&body).send();
         }
     }
+}
+
+/// Ugasi daemon preko RPC-a (`session-close`) — ne zavisi od PID-a
+fn close_daemon_via_rpc() {
+    send_rpc("session-close", serde_json::json!({}));
     println!("🛑 Asked transmission-daemon to close (session-close)");
+}
+
+/// Nedovršeni fajlovi bez „.part“ u imenu: na Windows-u i iz Flatpak-a sistem bira plejer po
+/// imenu fajla, pa Play ne bi mogao da pusti film koji se još preuzima. Na Linuxu izvan
+/// Flatpak-a plejer biramo sami, pa se podešavanja korisnikovog daemona ne diraju.
+fn keep_file_names() {
+    if is_own_bundled_daemon() {
+        send_rpc("session-set", serde_json::json!({ "rename-partial-files": false }));
+    }
 }
 
 /// Pozvati pri izlazu iz aplikacije. Gasi samo naš daemon i NE čeka —

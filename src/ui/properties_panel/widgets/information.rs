@@ -123,6 +123,9 @@ pub fn update_info_widgets(widgets: &InfoWidgets, torrent: &TorrentInfo) {
         format_size(torrent.downloaded_ever)
     });
     widgets.uploaded.set_subtitle(&format_size(torrent.uploaded_ever));
+    let star = torrenter_core::wanted::star_tip(torrent);
+    crate::ui::set_tooltip(&widgets.progress, star.as_deref());
+    crate::ui::set_tooltip(&widgets.downloaded, star.as_deref());
 
     let ratio = match torrent.upload_ratio {
         Some(ratio) => ratio,

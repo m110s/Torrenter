@@ -40,7 +40,6 @@ pub struct PeersWidgets {
 
 #[derive(Clone)]
 pub struct FilesWidgets {
-    /// Zbir svih fajlova; napredak je linija ispod imena
-    pub file_info_row: crate::ui::progress_row::ProgressRow,
+    pub play: crate::ui::play::PlayCard,
     pub file_tree: std::rc::Rc<crate::ui::dialogs::torrent_properties::widgets::files::file_tree::FileTreeState>,
 }

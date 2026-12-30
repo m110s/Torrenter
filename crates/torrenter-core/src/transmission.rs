@@ -155,6 +155,13 @@ pub struct TorrentInfo {
     pub piece_count: i64,
     #[serde(rename = "pieceSize", default)]
     pub piece_size: i64,
+
+    /// Download in order (Transmission 4.1+; `None` = the daemon does not know it)
+    #[serde(default)]
+    pub sequential_download: Option<bool>,
+    /// The film or song Play opens; not from the daemon, see `play::attach`
+    #[serde(skip)]
+    pub play: Option<crate::play::Playable>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -220,6 +227,9 @@ pub struct SessionSettings {
     pub seed_ratio_limited: bool,
     #[serde(rename = "seedRatioLimit", default)]
     pub seed_ratio_limit: f64,
+    /// New torrents download in order (`None` = Transmission older than 4.1)
+    #[serde(default)]
+    pub sequential_download: Option<bool>,
 }
 
 /// Stanje kornjače (alternativni limiti brzine) — čita se pri svakom osvežavanju liste
@@ -289,6 +299,7 @@ const TORRENT_DETAIL_FIELDS: &[&str] = &[
     "queuePosition",
     "desiredAvailable",
     "availability",
+    "sequential_download",
 ];
 
 /// Polja za listu torrenta (bez teških nizova: peers, trackers, files, …)
@@ -337,6 +348,7 @@ const TORRENT_LIGHT_FIELDS: &[&str] = &[
     "recheckProgress",
     "metadataPercentComplete",
     "queuePosition",
+    "sequential_download",
 ];
 
 /// What `add_paused` adds
@@ -563,11 +575,10 @@ impl TransmissionClient {
         &mut self,
         torrent_id: i32,
     ) -> anyhow::Result<Option<TorrentInfo>> {
-        Ok(self
-            .torrent_get(TORRENT_DETAIL_FIELDS, Some(&[torrent_id]))
-            .await?
-            .into_iter()
-            .next())
+        let mut torrents = self.torrent_get(TORRENT_DETAIL_FIELDS, Some(&[torrent_id])).await?;
+        crate::play::load(self, crate::play::plan(&torrents, Some(torrent_id))).await;
+        crate::play::attach(&mut torrents);
+        Ok(torrents.into_iter().next())
     }
 
     /// torrent-get sa datim poljima; `ids = None` → svi torrenti
@@ -605,6 +616,28 @@ impl TransmissionClient {
             return Ok(vec![]);
         }
         self.torrent_get(TORRENT_DETAIL_FIELDS, Some(ids)).await
+    }
+
+    /// Any fields of the given torrents as JSON
+    pub async fn get_raw(&mut self, ids: &[i32], fields: &[&str]) -> anyhow::Result<Vec<serde_json::Value>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let response = self.make_request("torrent-get", serde_json::json!({ "ids": ids, "fields": fields })).await?;
+        let torrents = response.arguments.as_ref().and_then(|a| a.get("torrents")).and_then(|t| t.as_array());
+        Ok(torrents.cloned().unwrap_or_default())
+    }
+
+    /// Download the pieces of a torrent from the first to the last
+    pub async fn set_sequential(&mut self, id: i32, on: bool) -> anyhow::Result<()> {
+        self.make_request("torrent-set", serde_json::json!({ "ids": [id], "sequential_download": on })).await?;
+        Ok(())
+    }
+
+    /// The piece that "download in order" begins with
+    pub async fn set_first_piece(&mut self, id: i32, piece: i64) -> anyhow::Result<()> {
+        self.make_request("torrent-set", serde_json::json!({ "ids": [id], "sequential_download_from_piece": piece })).await?;
+        Ok(())
     }
 
     /// Jedno polje-niz (npr. "peers", "files", "fileStats") za date torrente: id → niz

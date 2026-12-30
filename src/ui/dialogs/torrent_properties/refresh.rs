@@ -1,4 +1,3 @@
-use gtk::prelude::*;
 use libadwaita::prelude::*;
 
 use crate::utils::{format_size, format_speed};
@@ -231,6 +230,8 @@ pub fn update_info_widgets(widgets: &InfoWidgets, torrent: &crate::transmission:
         format_size(torrent.total_size)
     };
     widgets.size_label.set_subtitle(&size_text);
+    let star = torrenter_core::wanted::star_tip(torrent);
+    crate::ui::set_tooltip(&widgets.size_label, star.as_deref());
 
     // Progress - KORISTI WANTED PROGRESS - SADA SAMO TEKST!
     widgets
@@ -267,6 +268,7 @@ pub fn update_info_widgets(widgets: &InfoWidgets, torrent: &crate::transmission:
         format_size(torrent.downloaded_ever)
     };
     widgets.downloaded_label.set_subtitle(&downloaded_text);
+    crate::ui::set_tooltip(&widgets.downloaded_label, star.as_deref());
 
     // Uploaded
     widgets
@@ -440,62 +442,8 @@ pub fn update_peers_widgets(widgets: &PeersWidgets, torrent: &crate::transmissio
     }
 }
 
-// ENHANCED FILES REFRESH FUNKCIJA - Ažurira wanted stanje i recalculate progress
 pub fn update_files_widgets(widgets: &FilesWidgets, torrent: &crate::transmission::TorrentInfo) {
-    // Stablo fajlova: napredak po fajlu uvek, wanted samo prvi put (posle ga menja korisnik)
+    widgets.play.update(torrent);
+    // Stablo i Content: napredak uvek, wanted samo prvi put (posle ga menja korisnik)
     crate::ui::dialogs::torrent_properties::widgets::files::file_tree::update_file_tree(&widgets.file_tree, torrent);
-
-    // === IZRAČUNAJ PROGRESS NA OSNOVU WANTED FILES SA WANTED SUPPORT ===
-    let wanted_stats = calculate_wanted_files_stats_refresh(torrent);
-    let show_wanted = should_show_wanted_size_refresh(torrent);
-    let effective_progress = get_effective_progress_refresh(torrent);
-
-    // Ažuriraj file info summary sa WANTED files progress
-    let size_text = if show_wanted {
-        format!("{} ✴️", format_size(wanted_stats.wanted_total_size))
-    } else {
-        format_size(torrent.total_size)
-    };
-
-    widgets.file_info_row.set_title(&format!(
-        "Total Size: {} • {:.1}% complete",
-        size_text,
-        effective_progress * 100.0
-    ));
-
-    let downloaded_text = if show_wanted {
-        format!(
-            "Downloaded: {} of wanted files",
-            format_size(wanted_stats.wanted_downloaded)
-        )
-    } else {
-        format!("Downloaded: {}", format_size(torrent.downloaded_ever))
-    };
-    widgets.file_info_row.set_subtitle(&downloaded_text);
-
-    // Ažuriraj total progress bar sa WANTED progress
-    widgets
-        .file_info_progress_bar
-        .set_fraction(effective_progress);
-
-    // Ažuriraj progress bar CSS klase na osnovu statusa
-    widgets
-        .file_info_progress_bar
-        .remove_css_class("downloading");
-    widgets.file_info_progress_bar.remove_css_class("seeding");
-    widgets.file_info_progress_bar.remove_css_class("paused");
-
-    // ISPRAVKA: Proveri da li je wanted torrent completed
-    let is_wanted_complete = effective_progress >= 1.0;
-    if is_wanted_complete {
-        widgets.file_info_progress_bar.add_css_class("seeding");
-    } else {
-        match torrent.status {
-            4 => widgets.file_info_progress_bar.add_css_class("downloading"),
-            6 => widgets.file_info_progress_bar.add_css_class("seeding"),
-            0 => widgets.file_info_progress_bar.add_css_class("paused"),
-            _ => {}
-        }
-    }
-
 }

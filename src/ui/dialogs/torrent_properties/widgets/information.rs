@@ -219,6 +219,7 @@ pub fn create_information_page_with_refs(
         .title("Total Size")
         .subtitle(&size_text)
         .build();
+    size_row.set_tooltip_text(torrenter_core::wanted::star_tip(torrent).as_deref());
 
     let size_icon = gtk::Image::from_icon_name("drive-harddisk-symbolic");
     size_icon.set_pixel_size(20);
@@ -312,6 +313,7 @@ pub fn create_information_page_with_refs(
         .title("Total Downloaded")
         .subtitle(&downloaded_text)
         .build();
+    total_downloaded_row.set_tooltip_text(torrenter_core::wanted::star_tip(torrent).as_deref());
 
     let total_dl_icon = gtk::Image::from_icon_name("go-down-symbolic");
     total_dl_icon.set_pixel_size(20);

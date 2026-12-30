@@ -316,6 +316,14 @@ menubutton.header-indicator-active > button {
     padding: 0;
 }
 
+/* Dugme Play u Files tabu: veće od ikonica ispod, a tekst ostaje u istoj koloni */
+.play-button {
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+    margin: 0 -5px;
+}
+
 .action-button {
     color: @accent_color;
     transition: all 0.2s ease;
@@ -586,17 +594,20 @@ button.layout-switch:active {
 
 /* Select All / Select None / Invert: sa podrazumevanim GNOME fontom bi inače bili širi od
    bočne trake, pa bi se ona pomerala pri prelasku na Files tab */
-.properties-pages .file-controls > button {
-    padding-left: 8px;
-    padding-right: 8px;
-}
-
 /* Port u zaglavlju Peers taba: red ostaje iste visine kao naslov */
 button.port-status {
     min-height: 0;
     padding: 0 6px;
     margin: -2px 0;
     font-weight: normal;
+}
+
+/* Meni ⋯ u zaglavlju spiska fajlova: isto */
+menubutton.select-menu > button {
+    min-height: 24px;
+    min-width: 24px;
+    padding: 0;
+    margin: -2px 0;
 }
 
 /* Tačkica stanja ispred teksta (set_status_dot): na samom label-u, u naslovu reda, ili u

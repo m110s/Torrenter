@@ -17,14 +17,15 @@ const LINE_BOTTOM: f32 = 4.0;
 
 #[derive(Default)]
 struct Progress {
-    fraction: Cell<f64>,
+    /// `None` = bez linije (Properties dijalog ima traku u redu, izbor fajlova nema napredak)
+    fraction: Cell<Option<f64>>,
     /// Preskočen fajl: siva umesto akcentne
     dimmed: Cell<bool>,
 }
 
 impl Progress {
     fn set(&self, widget: &impl IsA<gtk::Widget>, fraction: f64, dimmed: bool) {
-        let fraction = fraction.clamp(0.0, 1.0);
+        let fraction = Some(fraction.clamp(0.0, 1.0));
         if self.fraction.replace(fraction) != fraction || self.dimmed.replace(dimmed) != dimmed {
             widget.queue_draw();
         }
@@ -32,7 +33,7 @@ impl Progress {
 
     /// `row` = ceo red, u koordinatama widgeta koji crta
     fn draw(&self, widget: &impl IsA<gtk::Widget>, snapshot: &gtk::Snapshot, row: &Rect) {
-        let fraction = self.fraction.get() as f32;
+        let Some(fraction) = self.fraction.get().map(|f| f as f32) else { return };
         let mut color = if self.dimmed.get() {
             widget.color()
         } else {

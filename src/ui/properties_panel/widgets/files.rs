@@ -2,14 +2,13 @@ use gtk::prelude::*;
 use libadwaita::prelude::*;
 
 use crate::transmission::TorrentInfo;
-use crate::ui::progress_row::ProgressRow;
+use crate::ui::play::PlayCard;
 use crate::utils::format_size;
 
 use super::structs::FilesWidgets;
 use crate::ui::dialogs::torrent_properties::widgets::files::{
-    file_tree::create_panel_file_tree_group,
-    page_layout::{create_file_controls_group, get_free_space},
-    wanted_stats::*,
+    file_tree::{create_content_group, create_panel_file_tree_group},
+    page_layout::get_free_space,
 };
 
 // === MAIN PAGE CREATION ===
@@ -23,38 +22,16 @@ pub fn create_files_page_with_refs(torrent: &TorrentInfo, transmission_url: &str
     // Download Location + Open Folder grupa
     page.add(&create_download_location_group(torrent));
 
-    // File Controls grupa
-    let (controls_group, select_all_btn, select_none_btn, invert_btn) = create_file_controls_group(torrent);
-    page.add(&controls_group);
-
-    // File Summary grupa - SA WANTED FILES SUPPORT
-    let (summary_group, file_info_row) = create_file_summary_group(torrent);
-    page.add(&summary_group);
+    // Play: film ili muzika, i „Download in order“
+    let play = PlayCard::new(torrent);
+    page.add(&play.group);
 
     // File List — stablo sa ulaskom u foldere (model + podstrane)
     let (files_group, file_tree) = create_panel_file_tree_group(torrent, transmission_url);
+    page.add(&create_content_group(&file_tree));
     page.add(&files_group);
 
-    // Bulk operacije rade nad modelom (ne pretražuju widgete)
-    if file_tree.file_count() > 1 {
-        select_all_btn.connect_clicked({
-            let tree = file_tree.clone();
-            move |_| tree.select_all()
-        });
-        select_none_btn.connect_clicked({
-            let tree = file_tree.clone();
-            move |_| tree.select_none()
-        });
-        invert_btn.connect_clicked({
-            let tree = file_tree.clone();
-            move |_| tree.invert()
-        });
-    }
-
-    let widgets = FilesWidgets {
-        file_info_row,
-        file_tree,
-    };
+    let widgets = FilesWidgets { play, file_tree };
 
     (page, widgets)
 }
@@ -119,43 +96,4 @@ fn create_download_location_group(torrent: &TorrentInfo) -> libadwaita::Preferen
     location_group.add(&location_row);
 
     location_group
-}
-
-fn create_file_summary_group(torrent: &TorrentInfo) -> (libadwaita::PreferencesGroup, ProgressRow) {
-    let summary_group = libadwaita::PreferencesGroup::new();
-    summary_group.set_title("File Summary");
-
-    // === WANTED FILES CALCULATION ZA INICIJALNO KREIRANJE ===
-    let wanted_stats = calculate_wanted_files_stats_initial(torrent);
-    let show_wanted = should_show_wanted_size_initial(torrent);
-    let effective_progress = get_effective_progress_initial(torrent);
-
-    // File info summary sa wanted files support
-    let size_text = if show_wanted {
-        format!("{} ✴️", format_size(wanted_stats.wanted_total_size))
-    } else {
-        format_size(torrent.total_size)
-    };
-
-    let downloaded_text = if show_wanted {
-        format!("Downloaded: {} of wanted files", format_size(wanted_stats.wanted_downloaded))
-    } else {
-        format!("Downloaded: {}", format_size(torrent.downloaded_ever))
-    };
-
-    let file_info_row = ProgressRow::new();
-    file_info_row.set_title(&format!("Size: {} • {:.1}% complete", size_text, effective_progress * 100.0));
-    file_info_row.set_title_lines(1);
-    file_info_row.set_subtitle(&downloaded_text);
-    file_info_row.set_subtitle_lines(1);
-
-    let file_icon = gtk::Image::from_icon_name("folder-symbolic");
-    file_icon.set_pixel_size(20);
-    file_icon.add_css_class("status-icon");
-    file_info_row.add_prefix(&file_icon);
-
-    file_info_row.set_progress(effective_progress, false);
-    summary_group.add(&file_info_row);
-
-    (summary_group, file_info_row)
 }

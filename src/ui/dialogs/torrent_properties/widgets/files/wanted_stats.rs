@@ -75,9 +75,3 @@ pub fn get_effective_progress_initial(torrent: &TorrentInfo) -> f64 {
         torrent.percent_done
     }
 }
-
-// NOVA FUNKCIJA: Proveri da li je wanted torrent completed
-pub fn is_wanted_torrent_completed(torrent: &TorrentInfo) -> bool {
-    let effective_progress = get_effective_progress_initial(torrent);
-    effective_progress >= 1.0
-}

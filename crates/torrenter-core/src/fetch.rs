@@ -56,13 +56,15 @@ pub async fn fetch_snapshot(url: &str, selected: Option<i32>) -> Result<Snapshot
     };
 
     // Copies of the client share its connections
-    let [mut c1, mut c2, mut c3, mut c4, mut c5] = std::array::from_fn(|_| client.clone());
-    let (details, peers, files, file_stats, stats, alt_speed) = tokio::join!(
+    let play = crate::play::plan(&torrents, selected);
+    let [mut c1, mut c2, mut c3, mut c4, mut c5, mut c6] = std::array::from_fn(|_| client.clone());
+    let (details, peers, files, file_stats, stats, (), alt_speed) = tokio::join!(
         c1.get_torrents_details_by_ids(&details_ids),
         c2.get_torrents_array_field(&peer_ids, "peers"),
         c3.get_torrents_array_field(&missing, "files"),
         c4.get_torrents_array_field(&partial_ids, "fileStats"),
         c5.get_session_stats(),
+        crate::play::load(&mut c6, play),
         client.get_alt_speed(),
     );
 
@@ -106,6 +108,8 @@ pub async fn fetch_snapshot(url: &str, selected: Option<i32>) -> Result<Snapshot
             t.files = Some(files);
         }
     }
+
+    crate::play::attach(&mut torrents);
 
     let stats = stats.ok();
     if let Some(all_time) = stats.as_ref().and_then(|s| s.cumulative_stats.as_ref()) {

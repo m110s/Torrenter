@@ -42,6 +42,11 @@ pub fn show_torrent_context_menu(
     // === GRUPA 2: Open Folder + Set Priority ===
     let group2 = gtk::gio::Menu::new();
 
+    // Play: isto kad i dugme u redu
+    if torrenter_core::play::in_list(torrent_info).is_some() {
+        group2.append(Some("Play"), Some("torrent.play"));
+    }
+
     // Open folder opcija
     group2.append(Some("Open Folder"), Some("torrent.open-folder"));
 
@@ -248,6 +253,19 @@ pub fn show_torrent_context_menu(
         });
     });
     action_group.add_action(&priority_low_action);
+
+    let play_action = gtk::gio::SimpleAction::new("play", None);
+    play_action.connect_activate({
+        let widget = widget.clone();
+        let torrent = torrent_info.clone();
+        move |_, _| {
+            if let Ok(mut menu_open) = CONTEXT_MENU_OPEN.lock() {
+                *menu_open = false;
+            }
+            crate::ui::play::play_torrent(&widget, &torrent);
+        }
+    });
+    action_group.add_action(&play_action);
 
     // ISPRAVKA: Open folder action - koristi torrent download directory umesto hardkodovanog
     let open_folder_action = gtk::gio::SimpleAction::new("open-folder", None);

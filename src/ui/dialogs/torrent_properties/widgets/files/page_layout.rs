@@ -7,8 +7,8 @@ use crate::transmission::TorrentInfo;
 use crate::utils::format_size;
 
 use crate::ui::dialogs::torrent_properties::widgets::structs::FilesWidgets;
-use super::wanted_stats::*;
-use super::file_tree::create_file_tree_group;
+use super::file_tree::{create_content_group, create_file_tree_group};
+use crate::ui::play::PlayCard;
 
 // === MAIN PAGE CREATION ===
 
@@ -21,42 +21,16 @@ pub fn create_files_page_with_refs(torrent: &TorrentInfo, transmission_url: &str
     // Download Location + Open Folder grupa
     page.add(&create_download_location_group(torrent));
 
-    // File Controls grupa
-    let (controls_group, select_all_btn, select_none_btn, invert_btn) = create_file_controls_group(torrent);
-    page.add(&controls_group);
-
-    // File Summary grupa - SA WANTED FILES SUPPORT
-    let (summary_group, file_info_row, file_info_progress_bar) = create_file_summary_group(torrent);
-    page.add(&summary_group);
+    // Play: film ili muzika, i „Download in order“
+    let play = PlayCard::new(torrent);
+    page.add(&play.group);
 
     // File List — stablo sa ulaskom u foldere (model + podstrane)
     let (files_group, file_tree) = create_file_tree_group(torrent, transmission_url);
+    page.add(&create_content_group(&file_tree));
     page.add(&files_group);
 
-    // Bulk operacije rade nad modelom (ne pretražuju widgete)
-    if file_tree.file_count() > 1 {
-        select_all_btn.connect_clicked({
-            let tree = file_tree.clone();
-            move |_| tree.select_all()
-        });
-        select_none_btn.connect_clicked({
-            let tree = file_tree.clone();
-            move |_| tree.select_none()
-        });
-        invert_btn.connect_clicked({
-            let tree = file_tree.clone();
-            move |_| tree.invert()
-        });
-    }
-
-    let widgets = FilesWidgets {
-        file_info_row,
-        file_info_progress_bar,
-        file_tree,
-        select_all_btn,
-        select_none_btn,
-        invert_btn,
-    };
+    let widgets = FilesWidgets { play, file_tree };
 
     (page, widgets)
 }
@@ -113,150 +87,6 @@ fn create_download_location_group(torrent: &TorrentInfo) -> libadwaita::Preferen
     location_group.add(&location_row);
 
     location_group
-}
-
-pub fn create_file_controls_group(torrent: &TorrentInfo) -> (libadwaita::PreferencesGroup, gtk::Button, gtk::Button, gtk::Button) {
-    let controls_group = libadwaita::PreferencesGroup::new();
-    controls_group.set_title("File Controls");
-
-    let controls_row = libadwaita::ActionRow::new();
-
-    // Main horizontal container - 3 dugmeta za bulk operacije
-    let controls_container = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    controls_container.set_homogeneous(true); // Jednaka širina svih dugmića
-    controls_container.add_css_class("file-controls");
-    controls_container.set_margin_start(8);
-    controls_container.set_margin_end(8);
-    controls_container.set_margin_top(8);
-    controls_container.set_margin_bottom(8);
-
-    // Select All dugme
-    let select_all_btn = gtk::Button::with_label("Select All");
-    select_all_btn.add_css_class("flat");
-    select_all_btn.set_tooltip_text(Some("Select all files for download"));
-
-    // Select None dugme
-    let select_none_btn = gtk::Button::with_label("Select None");
-    select_none_btn.add_css_class("flat");
-    select_none_btn.set_tooltip_text(Some("Unselect all files (skip download)"));
-
-    // Invert Selection dugme
-    let invert_btn = gtk::Button::with_label("Invert");
-    invert_btn.add_css_class("flat");
-    invert_btn.set_tooltip_text(Some("Invert file selection"));
-
-    // NOVA LOGIKA: Disable bulk dugmeta za single file torrents
-    let file_count = if let Some(files) = &torrent.files {
-        files.len()
-    } else {
-        0
-    };
-
-    if file_count <= 1 {
-        select_all_btn.set_sensitive(false);
-        select_all_btn.set_tooltip_text(Some("Single file torrents don't need bulk operations"));
-
-        select_none_btn.set_sensitive(false);
-        select_none_btn.set_tooltip_text(Some("Cannot unselect all files from single file torrent"));
-
-        invert_btn.set_sensitive(false);
-        invert_btn.set_tooltip_text(Some("Single file torrents don't need invert operation"));
-    }
-
-    // Dodaj dugmiće u container
-    controls_container.append(&select_all_btn);
-    controls_container.append(&select_none_btn);
-    controls_container.append(&invert_btn);
-
-    controls_row.set_child(Some(&controls_container));
-    controls_group.add(&controls_row);
-
-    (controls_group, select_all_btn, select_none_btn, invert_btn)
-}
-
-fn create_file_summary_group(torrent: &TorrentInfo) -> (libadwaita::PreferencesGroup, libadwaita::ActionRow, gtk::ProgressBar) {
-    let summary_group = libadwaita::PreferencesGroup::new();
-    summary_group.set_title("File Summary");
-
-    // NOVO: Kreiraj container sa 3/5 i 2/5 podelom
-    let summary_container = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    summary_container.set_margin_start(12);
-    summary_container.set_margin_end(12);
-    summary_container.set_margin_top(8);
-    summary_container.set_margin_bottom(8);
-
-    // === WANTED FILES CALCULATION ZA INICIJALNO KREIRANJE ===
-    let wanted_stats = calculate_wanted_files_stats_initial(torrent);
-    let show_wanted = should_show_wanted_size_initial(torrent);
-    let effective_progress = get_effective_progress_initial(torrent);
-
-    // File info summary sa wanted files support
-    let size_text = if show_wanted {
-        format!("{} ✴️", format_size(wanted_stats.wanted_total_size))
-    } else {
-        format_size(torrent.total_size)
-    };
-
-    let downloaded_text = if show_wanted {
-        format!("Downloaded: {} of wanted files", format_size(wanted_stats.wanted_downloaded))
-    } else {
-        format!("Downloaded: {}", format_size(torrent.downloaded_ever))
-    };
-
-    let file_info_row = libadwaita::ActionRow::builder()
-        .title(format!("Total Size: {} • {:.1}% complete",
-                       size_text,
-                       effective_progress * 100.0))
-        .subtitle(&downloaded_text)
-        .build();
-
-    let file_icon = gtk::Image::from_icon_name("folder-symbolic");
-    file_icon.set_pixel_size(20);
-    file_icon.add_css_class("status-icon");
-    file_info_row.add_prefix(&file_icon);
-
-    // NOVO: Progress bar sa 2/5 širine
-    /*
-    let file_info_progress_bar = gtk::ProgressBar::builder()
-        .fraction(effective_progress)
-        .valign(gtk::Align::Center)
-        .build();
-    */
-    // SA:
-let file_info_progress_bar = gtk::ProgressBar::new();
-file_info_progress_bar.set_fraction(effective_progress);
-file_info_progress_bar.set_valign(gtk::Align::Center);
-file_info_progress_bar.add_css_class("osd");
-
-    // ISPRAVKA: CSS klasa na osnovu wanted completion + torrent status
-    let is_wanted_complete = is_wanted_torrent_completed(torrent);
-    if is_wanted_complete {
-        file_info_progress_bar.add_css_class("seeding");
-    } else {
-        match torrent.status {
-            4 => file_info_progress_bar.add_css_class("downloading"),
-            6 => file_info_progress_bar.add_css_class("seeding"),
-            0 => file_info_progress_bar.add_css_class("paused"),
-            _ => {}
-        }
-    }
-
-    // NOVO: Dodaj widget-e u container sa prirodnim flex layoutom
-    summary_container.append(&crate::ui::inline_row_list(&file_info_row));
-    summary_container.append(&file_info_progress_bar);
-
-    // VRATI NA PRIRODNI FLEX - 60/40 odnos
-    file_info_row.set_hexpand(true);
-    file_info_progress_bar.set_hexpand(false);
-    file_info_progress_bar.set_width_request(180);  // Smanjeno sa 220 na 180 za 60/40 odnos
-
-    // NOVO: Wrapper row za container
-    let summary_wrapper_row = libadwaita::ActionRow::new();
-    summary_wrapper_row.set_child(Some(&summary_container));
-
-    summary_group.add(&summary_wrapper_row);
-
-    (summary_group, file_info_row, file_info_progress_bar)
 }
 
 // === HELPER FUNCTIONS ===
