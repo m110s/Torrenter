@@ -18,6 +18,8 @@ const LICENSE_URL: &str = "https://www.gnu.org/licenses/gpl-3.0.html";
 const BUNDLED: &[(&str, &str, &str)] = &[("Transmission", "GPL v2 / v3", "https://transmissionbt.com")];
 /// Linux About › Acknowledgements
 const INSPIRED_BY: (&str, &str) = ("Fragments by Felix Häcker", "https://gitlab.gnome.org/World/Fragments");
+/// Tabela IP → zemlja (Peers); licenca CC BY 4.0 traži navođenje sa linkom
+const COUNTRIES_BY: (&str, &str) = ("IP Geolocation by DB-IP", "https://db-ip.com");
 
 fn icon() -> Arc<Image> {
     crate::icons::image(crate::icons::Svg::App, gpui_kit::black())
@@ -86,6 +88,10 @@ pub fn open(window: &mut Window, cx: &mut App) {
                             .child(info(
                                 "Inspired by",
                                 Link::new("inspired").href(INSPIRED_BY.1).child(INSPIRED_BY.0).into_any_element(),
+                            ))
+                            .child(info(
+                                "Peer countries",
+                                Link::new("countries").href(COUNTRIES_BY.1).child(COUNTRIES_BY.0).into_any_element(),
                             )),
                     ),
             )

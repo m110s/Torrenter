@@ -103,6 +103,10 @@ Developed and tested on Arch Linux. It works for the author's everyday use; expe
 Some ideas for the interface and behavior come from [Fragments](https://apps.gnome.org/Fragments/)
 by Felix Häcker, a BitTorrent client for GNOME.
 
+Country flags of peers: [IP Geolocation by DB-IP](https://db-ip.com) (DB-IP Lite,
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). The table is built into the program;
+addresses of peers are not sent anywhere.
+
 ## License
 
 GPL-3.0-or-later — see [LICENSE](LICENSE).

@@ -19,5 +19,8 @@ pub fn show_about_dialog(window: &libadwaita::ApplicationWindow) {
         &["Fragments by Felix Häcker https://apps.gnome.org/Fragments/"],
     );
 
+    // Tabela IP → zemlja (Peers); licenca CC BY 4.0 traži navođenje sa linkom
+    about_dialog.add_acknowledgement_section(Some("Country flags of peers"), &["IP Geolocation by DB-IP https://db-ip.com"]);
+
     about_dialog.present(Some(window));
 }
