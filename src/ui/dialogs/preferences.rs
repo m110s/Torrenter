@@ -217,7 +217,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     // Pločice iznad liste (ui/tiles.rs)
     let tiles_row = libadwaita::SwitchRow::builder()
         .title("Overview above the list")
-        .subtitle("Speeds, time left and today's transfer of all torrents. Off: speeds are in the sidebar and the status bar")
+        .subtitle("Speeds, time left and today's transfer. Off: speeds are in the sidebar and the status bar")
         .active(config.borrow().show_tiles)
         .build();
     tiles_row.connect_active_notify({

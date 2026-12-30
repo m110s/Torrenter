@@ -20,6 +20,11 @@ struct Saved {
     maximized: bool,
 }
 
+/// Najmanji prozor. Širina je ista kao na Linuxu: slike u Settings › Appearance staju u jedan
+/// red. Visina je manja (Linux 900): na laptopu sa skalom 150 % ima mesta za oko 670.
+pub const MIN_WIDTH: f32 = 700.;
+pub const MIN_HEIGHT: f32 = 560.;
+
 fn config_dir() -> std::path::PathBuf {
     let path = torrenter_core::config::AppConfig::config_path();
     path.parent().map(|p| p.to_path_buf()).unwrap_or_default()
@@ -48,7 +53,7 @@ pub fn restore(cx: &App) -> WindowBounds {
     if s.width < 400. || s.height < 300. {
         return default();
     }
-    let bounds = Bounds::new(point(px(s.x), px(s.y)), size(px(s.width), px(s.height)));
+    let bounds = Bounds::new(point(px(s.x), px(s.y)), size(px(s.width.max(MIN_WIDTH)), px(s.height.max(MIN_HEIGHT))));
     // The title bar must be on some display, or the window is unreachable
     // (for example after unplugging a monitor).
     let title_bar = Bounds::new(bounds.origin, size(px(s.width.min(MIN_VISIBLE * 4.)), px(MIN_VISIBLE / 2.)));

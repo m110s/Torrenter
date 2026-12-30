@@ -638,7 +638,7 @@ impl SettingsView {
                                 })),
                         ),
                     Card::new(glyph(icon::TILES), "Overview above the list")
-                        .about("Speeds, time left and today's transfer of all torrents. Off: speeds are in the sidebar and the status bar.")
+                        .about("Speeds, time left and today's transfer. Off: speeds are in the sidebar and the status bar.")
                         .keywords("tiles statistics today")
                         .control(self.switch("show-tiles", self.cfg.show_tiles, true, f, cx, |this, on, _, cx| {
                             this.save(|c| c.show_tiles = on);

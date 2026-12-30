@@ -1351,7 +1351,7 @@ fn main() {
 
         let options = WindowOptions {
             window_bounds: Some(window_state::restore(cx)),
-            window_min_size: Some(size(px(560.), px(560.))),
+            window_min_size: Some(size(px(window_state::MIN_WIDTH), px(window_state::MIN_HEIGHT))),
             window_background: if mica {
                 WindowBackgroundAppearance::MicaBackdrop
             } else {
