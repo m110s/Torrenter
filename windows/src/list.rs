@@ -516,6 +516,7 @@ impl AppView {
                 this.open_piece_map(w, cx);
             })))
             .item(menu_row(Some(icon::SYNC), "Update Tracker", None).on_click(act(|this, t, w, cx| this.reannounce(t.id, w, cx))))
+            .item(menu_row(Some(icon::HARD_DRIVE), "Verify", None).on_click(act(|this, t, w, cx| this.verify(Some(t.id), w, cx))))
             .separator()
             .item(menu_row(check(priority == 1), "High Priority", None).on_click(act(|this, t, w, cx| this.set_priority(t.id, 1, w, cx))))
             .item(menu_row(check(priority == 0), "Normal Priority", None).on_click(act(|this, t, w, cx| this.set_priority(t.id, 0, w, cx))))
@@ -753,14 +754,13 @@ fn subtitle(t: &TorrentInfo, waiting: &Waiting, f: &Fluent) -> Div {
     } else {
         let status = match t.status {
             0 => "Stopped",
-            1 => "Check queued",
-            2 => "Checking",
             3 => "Download queued",
             4 => "Downloading",
             5 => "Seed queued",
             _ => "Unknown",
         };
-        d = d.child(dot()).child(status);
+        let verify = torrenter_core::details::verify_text(t);
+        d = d.child(dot()).child(verify.unwrap_or_else(|| status.to_string()));
     }
     d.child(dot()).child(priority)
 }

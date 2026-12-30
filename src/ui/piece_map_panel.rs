@@ -455,8 +455,8 @@ fn add_info_row(grid: &gtk::Grid, row: i32, key: &str) -> gtk::Label {
 fn status_str(status: i32) -> &'static str {
     match status {
         0 => "Stopped",
-        1 => "Checking (Q)",
-        2 => "Checking",
+        1 => "Verify waiting",
+        2 => "Verifying",
         3 => "Queued",
         4 => "Downloading",
         5 => "Seeding (Q)",

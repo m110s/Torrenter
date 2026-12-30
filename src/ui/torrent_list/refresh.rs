@@ -43,7 +43,8 @@ pub fn check_and_send_completion_notifications(torrents: &[TorrentInfo]) {
                     }
                 }
             }
-        } else if original_progress < 1.0 {
+        } else if original_progress < 1.0 && !matches!(torrent.status, 1 | 2) {
+            // (Tokom provere napredak privremeno pada: to nije novo preuzimanje)
             // ISPRAVKA: Samo ukloni flag ako je ORIGINALNI progress < 100%
             // Ovo sprečava resetovanje flag-a kada se menjaju wanted files
             clear_completion_notification_flag(torrent.id);

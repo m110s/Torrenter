@@ -64,6 +64,7 @@ pub fn create_main_menu_button() -> gtk::MenuButton {
     menu.append_section(None, &add);
 
     let connection = gtk::gio::Menu::new();
+    connection.append(Some("_Verify All…"), Some("app.verify-all"));
     connection.append(Some("_Reconnect"), Some("app.reconnect"));
     menu.append_section(None, &connection);
 

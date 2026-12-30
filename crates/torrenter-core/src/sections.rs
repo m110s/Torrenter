@@ -1,4 +1,4 @@
-//! Redosled glavne liste: sekcije (Downloading → Waiting → Queued → Stopped → Seeding → Other)
+//! Redosled glavne liste: sekcije (Downloading → Waiting → Queued → Stopped → Seeding → Verifying)
 //! i sortiranje unutar sekcije po izabranom kriterijumu. Koristi ih SortListModel
 //! (`list_view.rs`) — section sorter + sorter.
 
@@ -75,7 +75,7 @@ pub fn section_rank(torrent: &TorrentInfo) -> u8 {
         3 | 5 => 2,                                        // Download / seed queued
         0 => 3,                                            // Stopped
         6 => 4,                                            // Seeding
-        _ => 5,                                            // Checking i ostalo
+        _ => 5,                                            // Verifying (i na redu za proveru)
     }
 }
 
@@ -87,7 +87,7 @@ pub fn section_title(rank: u8) -> &'static str {
         2 => "Queued",
         3 => "Stopped",
         4 => "Seeding",
-        _ => "Other",
+        _ => "Verifying",
     }
 }
 

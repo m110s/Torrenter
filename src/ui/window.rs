@@ -360,6 +360,13 @@ fn setup_actions(window: &libadwaita::ApplicationWindow, config: Rc<RefCell<AppC
     });
     app.add_action(&reconnect_action);
 
+    let verify_all_action = gtk::gio::SimpleAction::new("verify-all", None);
+    verify_all_action.connect_activate({
+        let window = window.clone();
+        move |_, _| ask_verify_all(&window)
+    });
+    app.add_action(&verify_all_action);
+
     // Quit (Ctrl+Q, glavni meni, tray) — sa tray opcijom zatvaranje prozora ne gasi aplikaciju
     let quit_action = gtk::gio::SimpleAction::new("quit", None);
     quit_action.connect_activate({
@@ -423,6 +430,25 @@ pub fn add_app_toast(toast: libadwaita::Toast) {
             overlay.add_toast(toast);
         }
     });
+}
+
+/// Verify All čita sve fajlove sa diska (satima), zato pita
+fn ask_verify_all(window: &libadwaita::ApplicationWindow) {
+    use torrenter_core::details::{verify_all_text, VERIFY_ALL_TITLE};
+    let torrents = super::torrent_list::cached_torrents();
+    if window.visible_dialog().is_some() || torrents.is_empty() {
+        return;
+    }
+    let dialog = libadwaita::AlertDialog::builder()
+        .heading(VERIFY_ALL_TITLE)
+        .body(verify_all_text(&torrents))
+        .default_response("verify")
+        .close_response("cancel")
+        .build();
+    dialog.add_responses(&[("cancel", "Cancel"), ("verify", "Verify All")]);
+    dialog.set_response_appearance("verify", libadwaita::ResponseAppearance::Suggested);
+    dialog.connect_response(Some("verify"), |_, _| crate::tray::rpc("torrent-verify", serde_json::json!({})));
+    dialog.present(Some(window));
 }
 
 // Perform reconnect to transmission daemon.

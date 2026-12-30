@@ -89,6 +89,11 @@ pub fn get_cached_torrent_info(id: i32) -> Option<crate::transmission::TorrentIn
     TORRENT_INFO_CACHE.lock().ok()?.get(&id).cloned()
 }
 
+/// Svi torrenti iz poslednjeg osvežavanja (i oni koje filter sakriva)
+pub fn cached_torrents() -> Vec<crate::transmission::TorrentInfo> {
+    TORRENT_INFO_CACHE.lock().map(|c| c.values().cloned().collect()).unwrap_or_default()
+}
+
 pub fn update_torrent_info_cache(torrents: &[crate::transmission::TorrentInfo]) {
     if let Ok(mut cache) = TORRENT_INFO_CACHE.lock() {
         cache.clear();

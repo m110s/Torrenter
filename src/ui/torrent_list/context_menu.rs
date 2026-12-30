@@ -89,6 +89,7 @@ pub fn show_torrent_context_menu(
     let group3 = gtk::gio::Menu::new();
     group3.append(Some("Copy Magnet Link"), Some("torrent.copy-magnet"));
     group3.append(Some("Update Tracker"), Some("torrent.reannounce"));
+    group3.append(Some("Verify"), Some("torrent.verify"));
     menu.append_section(None, &group3);
 
     // === GRUPA 4: Remove opcije ===
@@ -330,6 +331,16 @@ pub fn show_torrent_context_menu(
         });
     });
     action_group.add_action(&reannounce_action);
+
+    // Uporedi fajlove na disku sa torrentom; oštećeni delovi se ponovo preuzimaju
+    let verify_action = gtk::gio::SimpleAction::new("verify", None);
+    verify_action.connect_activate(move |_, _| {
+        if let Ok(mut menu_open) = CONTEXT_MENU_OPEN.lock() {
+            *menu_open = false;
+        }
+        crate::tray::rpc("torrent-verify", serde_json::json!({ "ids": [torrent_id] }));
+    });
+    action_group.add_action(&verify_action);
 
     // Properties: dijalog ili tabovi u sidebar-u (sidebar_layout)
     let properties_action = gtk::gio::SimpleAction::new("properties", None);

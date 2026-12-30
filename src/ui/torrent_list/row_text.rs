@@ -79,8 +79,7 @@ pub fn subtitle_markup(torrent: &TorrentInfo) -> String {
         }
     } else {
         let status_text = match torrent.status {
-            1 => "Check queued".to_string(),
-            2 => "Checking".to_string(),
+            1 | 2 => torrenter_core::details::verify_text(torrent).unwrap_or_default(),
             3 => "Download queued".to_string(),
             4 => "Downloading".to_string(),
             5 => "Seed queued".to_string(),

@@ -10,14 +10,35 @@ use crate::transmission::{AltSpeed, TorrentInfo};
 pub fn status_text(status: i32) -> &'static str {
     match status {
         0 => "Stopped",
-        1 => "Check waiting",
-        2 => "Checking",
+        1 => "Verify waiting",
+        2 => "Verifying",
         3 => "Download waiting",
         4 => "Downloading",
         5 => "Seed waiting",
         6 => "Seeding",
         _ => "Unknown",
     }
+}
+
+/// Row of a torrent whose data is being compared with the torrent file (Verify)
+pub fn verify_text(t: &TorrentInfo) -> Option<String> {
+    match t.status {
+        1 => Some("waiting for its turn".into()),
+        2 => Some(format!("{:.0}% checked", (t.recheck_progress * 100.0).floor())),
+        _ => None,
+    }
+}
+
+pub const VERIFY_ALL_TITLE: &str = "Verify All Torrents?";
+
+/// Verify All reads every file again, so it asks first
+pub fn verify_all_text(torrents: &[TorrentInfo]) -> String {
+    let have: i64 = torrents.iter().map(|t| (t.total_size as f64 * t.percent_done) as i64).sum();
+    format!(
+        "Transmission will read {} from the disk, one torrent after another. This can take hours. \
+         A torrent does not download or upload while it is being checked. Damaged parts are downloaded again.",
+        crate::format_size(have)
+    )
 }
 
 /// Row of a seed that sends nothing now: when somebody last took data from it. Until it sent
@@ -291,6 +312,22 @@ mod tests {
         // The activity is its own download
         assert_eq!(text(now - 9 * 86400 + 2, now - 9 * 86400, 50), "no uploads since it finished");
         assert_eq!(text(0, 0, 0), "no uploads yet");
+    }
+
+    #[test]
+    fn what_verify_says() {
+        let torrent = |status: i32, checked: f64| -> TorrentInfo {
+            serde_json::from_value(serde_json::json!({
+                "id": 1, "name": "Test", "status": status, "percentDone": 0.5, "totalSize": 2_147_483_648i64, "recheckProgress": checked,
+                "rateDownload": 0, "rateUpload": 0, "downloadedEver": 0, "uploadedEver": 0, "hashString": "",
+            }))
+            .unwrap()
+        };
+        assert_eq!(verify_text(&torrent(1, 0.0)).unwrap(), "waiting for its turn");
+        assert_eq!(verify_text(&torrent(2, 0.999)).unwrap(), "99% checked");
+        assert_eq!(verify_text(&torrent(6, 0.0)), None);
+        // Only what is already on the disk is read
+        assert!(verify_all_text(&[torrent(6, 0.0), torrent(0, 0.0)]).contains("2.0 GB"), "{}", verify_all_text(&[torrent(6, 0.0), torrent(0, 0.0)]));
     }
 
     #[test]

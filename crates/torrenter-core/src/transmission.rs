@@ -144,6 +144,9 @@ pub struct TorrentInfo {
     pub is_private: bool,
     #[serde(rename = "isStalled", default)]
     pub is_stalled: bool,
+    /// How much of the data is already checked (Verify), 0–1
+    #[serde(rename = "recheckProgress", default)]
+    pub recheck_progress: f64,
 
     // Piece map
     #[serde(default)]
@@ -282,6 +285,7 @@ const TORRENT_DETAIL_FIELDS: &[&str] = &[
     "metadataPercentComplete",
     "isPrivate",
     "isStalled",
+    "recheckProgress",
     "queuePosition",
     "desiredAvailable",
     "availability",
@@ -330,6 +334,7 @@ const TORRENT_LIGHT_FIELDS: &[&str] = &[
     "wanted",
     // Oznake stanja u redu (Windows: Stalled, Fetching metadata)
     "isStalled",
+    "recheckProgress",
     "metadataPercentComplete",
     "queuePosition",
 ];

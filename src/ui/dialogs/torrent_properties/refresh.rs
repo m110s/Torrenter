@@ -221,16 +221,7 @@ pub fn update_info_widgets(widgets: &InfoWidgets, torrent: &crate::transmission:
     // === DIREKTAN ACTIONROW REFRESH - JEDNOSTAVAN PRISTUP ===
 
     // Status - direktno subtitle
-    let status_text = match torrent.status {
-        0 => "Stopped",
-        1 => "Check waiting",
-        2 => "Checking",
-        3 => "Download waiting",
-        4 => "Downloading",
-        5 => "Seed waiting",
-        6 => "Seeding",
-        _ => "Unknown",
-    };
+    let status_text = torrenter_core::details::status_text(torrent.status);
     widgets.status_label.set_subtitle(status_text);
 
     // Size - KORISTI WANTED SIZE AKO JE RELEVANT SA ZVEZDICOM

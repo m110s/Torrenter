@@ -153,16 +153,7 @@ pub fn create_information_page_with_refs(
     location_icon.add_css_class("status-icon");
     location_row.add_prefix(&location_icon);
 
-    let status_text = match torrent.status {
-        0 => "Stopped",
-        1 => "Check waiting",
-        2 => "Checking",
-        3 => "Download waiting",
-        4 => "Downloading",
-        5 => "Seed waiting",
-        6 => "Seeding",
-        _ => "Unknown",
-    };
+    let status_text = torrenter_core::details::status_text(torrent.status);
 
     let status_row = libadwaita::ActionRow::builder()
         .title("Status")

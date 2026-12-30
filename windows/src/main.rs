@@ -57,7 +57,7 @@ use widgets::{Tip as _, menu_item};
 
 actions!(
     torrenter,
-    [AddFile, AddMagnet, Reconnect, Preferences, TogglePieceMap, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData, StartStopSelected, DownloadSelectedLater, OpenSelectedMenu, OpenProperties, HideSidebar, NextPanelTab, PrevPanelTab]
+    [AddFile, AddMagnet, VerifyAll, Reconnect, Preferences, TogglePieceMap, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData, StartStopSelected, DownloadSelectedLater, OpenSelectedMenu, OpenProperties, HideSidebar, NextPanelTab, PrevPanelTab]
 );
 
 /// Adwaita HeaderBar
@@ -644,6 +644,43 @@ impl AppView {
         );
     }
 
+    /// Uporedi fajlove na disku sa torrentom (`None` = svi); oštećeni delovi se ponovo preuzimaju
+    pub fn verify(&mut self, id: Option<i32>, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_action(
+            "Verify",
+            rpc::call(move |mut c| async move {
+                let ids = id.map_or(serde_json::json!({}), |id| serde_json::json!({ "ids": [id] }));
+                let r = c.raw_request("torrent-verify", ids).await;
+                (c, r)
+            }),
+            window,
+            cx,
+        );
+    }
+
+    /// Verify All čita sve fajlove sa diska (satima), zato pita
+    fn ask_verify_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use torrenter_core::details::{VERIFY_ALL_TITLE, verify_all_text};
+        if window.has_active_dialog(cx) || self.torrents.is_empty() {
+            return;
+        }
+        let text = verify_all_text(&self.torrents);
+        let view = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let view = view.clone();
+            alert
+                .bg(fluent(cx).card)
+                .confirm()
+                .title(VERIFY_ALL_TITLE)
+                .description(text.clone())
+                .ok_text("Verify All")
+                .on_ok(move |_, window, cx| {
+                    let _ = view.update(cx, |this, cx| this.verify(None, window, cx));
+                    true
+                })
+        });
+    }
+
     /// „Download Completed“ (Linux: torrent_list/refresh.rs): obaveštenje kad torrent
     /// završi preuzimanje. Prvih 30 s se završeni samo beleže (bez obaveštenja za
     /// torrente koji su već bili gotovi); merilo je ukupni napredak, ne wanted fajlovi.
@@ -659,7 +696,8 @@ impl AppView {
                         actions: Vec::new(),
                     });
                 }
-            } else if t.percent_done < 1.0 {
+            } else if t.percent_done < 1.0 && !matches!(t.status, 1 | 2) {
+                // (Tokom provere napredak privremeno pada: to nije novo preuzimanje)
                 self.completed_seen.remove(&t.id);
             }
         }
@@ -998,6 +1036,7 @@ impl AppView {
                     .item(menu_item("Add Torrent File…").action(Box::new(AddFile)))
                     .item(menu_item("Add Magnet Link…").action(Box::new(AddMagnet)))
                     .separator()
+                    .item(menu_item("Verify All…").action(Box::new(VerifyAll)))
                     .item(menu_item("Reconnect").action(Box::new(Reconnect)))
                     .separator()
                     .item(menu_item("Preferences").action(Box::new(Preferences)))
@@ -1024,6 +1063,7 @@ impl Render for AppView {
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &AddFile, window, cx| this.open_add(true, window, cx)))
             .on_action(cx.listener(|this, _: &AddMagnet, window, cx| this.open_add(false, window, cx)))
+            .on_action(cx.listener(|this, _: &VerifyAll, window, cx| this.ask_verify_all(window, cx)))
             .on_action(cx.listener(|this, _: &Reconnect, window, cx| this.reconnect(window, cx)))
             .on_action(cx.listener(|this, _: &Preferences, window, cx| this.open_preferences(window, cx)))
             .on_action(cx.listener(|this, _: &TogglePieceMap, window, cx| this.toggle_piece_map(window, cx)))

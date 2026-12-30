@@ -40,20 +40,20 @@ pub fn show_window() {
 }
 
 /// RPC bez čekanja + odmah osvežavanje liste
-fn rpc(method: &'static str, arguments: serde_json::Value) {
+pub fn rpc(method: &'static str, arguments: serde_json::Value) {
     let url = crate::config::transmission_url();
     crate::TOKIO_RUNTIME.spawn(async move {
         match crate::get_transmission_client(&url) {
             Ok(mut client) => {
                 if let Err(e) = client.raw_request(method, arguments).await {
-                    eprintln!("❌ Tray: {} failed: {}", method, e);
+                    eprintln!("❌ {} failed: {}", method, e);
                 }
                 if let Some(session_id) = &client.session_id {
                     crate::update_client_session_id(&url, session_id.clone());
                 }
                 crate::ui::torrent_list::trigger_immediate_refresh();
             }
-            Err(e) => eprintln!("❌ Tray: no Transmission client: {}", e),
+            Err(e) => eprintln!("❌ No Transmission client: {}", e),
         }
     });
 }
