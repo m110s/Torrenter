@@ -1,29 +1,7 @@
 // Utility helper funkcije za torrent properties dialog
 
 pub use torrenter_core::countries::get_country_flag;
-
-pub fn format_time_ago(timestamp: i64) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-        
-    let diff = now - timestamp;
-    
-    if diff < 60 {
-        format!("{} sec ago", diff)
-    } else if diff < 3600 {
-        format!("{} min ago", diff / 60)
-    } else if diff < 86400 {
-        format!("{} hours ago", diff / 3600)
-    } else if diff < 604800 { // 7 days
-        format!("{} days ago", diff / 86400)
-    } else if diff < 2592000 { // 30 days
-        format!("{} weeks ago", diff / 604800)
-    } else {
-        format!("{} months ago", diff / 2592000)
-    }
-}
+pub use torrenter_core::format_time_ago;
 
 // NOVA FUNKCIJA: Formatiranje duration-a u čitljiv format
 pub fn format_duration(seconds: i64) -> String {

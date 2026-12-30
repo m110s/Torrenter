@@ -101,7 +101,9 @@ Developed and tested on Arch Linux. It works for the author's everyday use; expe
 ## Acknowledgements
 
 Some ideas for the interface and behavior come from [Fragments](https://apps.gnome.org/Fragments/)
-by Felix Häcker, a BitTorrent client for GNOME.
+by Felix Häcker, a BitTorrent client for GNOME, and from
+[BoltTorrent](https://github.com/Piwqust/BoltTorrent) by Piwqust (choosing the files of a magnet link,
+the speed menu, *Why is it slow*, the overview tiles and *What to fix*).
 
 Country flags of peers: [IP Geolocation by DB-IP](https://db-ip.com) (DB-IP Lite,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). The table is built into the program;

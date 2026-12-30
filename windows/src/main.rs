@@ -837,6 +837,7 @@ impl AppView {
             fluent::apply(dark, self.mica, 14., cx);
             cx.refresh_windows();
         }
+        window_state::set_dark_frame(window, dark, cx);
     }
 
     // ── Title bar ───────────────────────────────────────────────────────────
@@ -1285,6 +1286,9 @@ fn main() {
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
             let messages = messages.take();
+            // Alt+Tab i traka zadataka
+            window.set_window_title("Torrenter");
+            window_state::set_dark_frame(window, dark, cx);
             cx.new(|cx| AppView::new(dark, mica, messages, window, cx))
         })
         .detach_and_log_err(cx);

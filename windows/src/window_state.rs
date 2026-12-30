@@ -115,3 +115,35 @@ unsafe fn shift_into_work_area(hwnd: winapi::shared::windef::HWND) {
         SetWindowPos(hwnd, std::ptr::null_mut(), left, rect.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 }
+
+/// Mica i ivica prozora prate temu APLIKACIJE. GPUI ih vezuje za temu sistema, pa je tamna tema
+/// na svetlom Windows-u imala svetlu pozadinu ispod svetlog teksta.
+#[cfg(windows)]
+pub fn set_dark_frame(window: &Window, dark: bool, cx: &mut App) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else { return };
+    let hwnd = handle.hwnd.get();
+    // Pri promeni teme sistema GPUI upisuje svoje tek POSLE našeg događaja
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
+        unsafe { set_dark_attribute(hwnd as winapi::shared::windef::HWND, dark) };
+    })
+    .detach();
+    unsafe { set_dark_attribute(hwnd as winapi::shared::windef::HWND, dark) };
+}
+
+#[cfg(not(windows))]
+pub fn set_dark_frame(_: &Window, _: bool, _: &mut App) {}
+
+#[cfg(windows)]
+unsafe fn set_dark_attribute(hwnd: winapi::shared::windef::HWND, dark: bool) {
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    let value: winapi::shared::minwindef::BOOL = dark.into();
+    winapi::um::dwmapi::DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_USE_IMMERSIVE_DARK_MODE,
+        &value as *const _ as _,
+        std::mem::size_of_val(&value) as u32,
+    );
+}

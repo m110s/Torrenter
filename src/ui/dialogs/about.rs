@@ -13,10 +13,14 @@ pub fn show_about_dialog(window: &libadwaita::ApplicationWindow) {
         .comments("A modern BitTorrent client built with GTK and Rust")
         .build();
 
-    // Neke ideje za izgled i ponašanje (lista, svojstva torenta, gašenje) preuzete su iz Fragments-a.
+    // Ideje: Fragments (lista, svojstva torrenta, gašenje), BoltTorrent (izbor fajlova za magnet,
+    // meni brzina, zašto je spor, pločice, What to fix). Kod nije preuziman.
     about_dialog.add_acknowledgement_section(
         Some("Inspired by"),
-        &["Fragments by Felix Häcker https://apps.gnome.org/Fragments/"],
+        &[
+            "Fragments by Felix Häcker https://apps.gnome.org/Fragments/",
+            "BoltTorrent by Piwqust https://github.com/Piwqust/BoltTorrent",
+        ],
     );
 
     // Tabela IP → zemlja (Peers); licenca CC BY 4.0 traži navođenje sa linkom

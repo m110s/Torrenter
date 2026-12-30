@@ -1,5 +1,5 @@
 //! About Torrenter (Linux: dialogs/about.rs, AdwAboutDialog): ikonica, ime, verzija,
-//! opis, autori, licenca, „Inspired by“ Fragments. Windows instalacija nosi
+//! opis, autori, licenca, „Inspired by“ Fragments i BoltTorrent. Windows instalacija nosi
 //! transmission-daemon (bin\), pa je naveden sa svojom licencom (licenses\).
 
 use crate::fluent::{fluent, s};
@@ -17,7 +17,10 @@ const LICENSE_URL: &str = "https://www.gnu.org/licenses/gpl-3.0.html";
 /// Uz Windows verziju (installer: bin\ i licenses\)
 const BUNDLED: &[(&str, &str, &str)] = &[("Transmission", "GPL v2 / v3", "https://transmissionbt.com")];
 /// Linux About › Acknowledgements
-const INSPIRED_BY: (&str, &str) = ("Fragments by Felix Häcker", "https://gitlab.gnome.org/World/Fragments");
+const INSPIRED_BY: &[(&str, &str)] = &[
+    ("Fragments by Felix Häcker", "https://apps.gnome.org/Fragments/"),
+    ("BoltTorrent by Piwqust", "https://github.com/Piwqust/BoltTorrent"),
+];
 /// Tabela IP → zemlja (Peers); licenca CC BY 4.0 traži navođenje sa linkom
 const COUNTRIES_BY: (&str, &str) = ("IP Geolocation by DB-IP", "https://db-ip.com");
 
@@ -47,6 +50,9 @@ pub fn open(window: &mut Window, cx: &mut App) {
                 .child(Link::new(("bundled", i)).href(*url).child(*name))
                 .child(div().text_color(f.text2).child(format!("({license})")))
         }));
+        let inspired_by = div().flex().flex_col().gap(s(4.)).children(
+            INSPIRED_BY.iter().enumerate().map(|(i, (name, url))| div().flex().child(Link::new(("inspired", i)).href(*url).child(*name))),
+        );
         dialog
             .bg(f.card)
             .w(px(440.))
@@ -85,10 +91,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
                                     .into_any_element(),
                             ))
                             .child(info("Includes", bundled.into_any_element()))
-                            .child(info(
-                                "Inspired by",
-                                Link::new("inspired").href(INSPIRED_BY.1).child(INSPIRED_BY.0).into_any_element(),
-                            ))
+                            .child(info("Inspired by", inspired_by.into_any_element()))
                             .child(info(
                                 "Peer countries",
                                 Link::new("countries").href(COUNTRIES_BY.1).child(COUNTRIES_BY.0).into_any_element(),
