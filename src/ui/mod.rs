@@ -21,6 +21,11 @@ pub mod window;
 
 pub use window::build_ui;
 
+/// Napomena, upozorenje, greška: sopstvene ikonice (u nekim temama su blede ili dvobojne)
+pub const NOTE_ICON: &str = "torrenter-note-symbolic";
+pub const WARNING_ICON: &str = "torrenter-warning-symbolic";
+pub const ERROR_ICON: &str = "torrenter-error-symbolic";
+
 /// AdwActionRow sme da stoji samo u GtkListBox-u (inače libadwaita upozorava
 /// "AdwActionRow placed into GtkBox"). Za redove koji stoje u običnom Box-u (dva polja
 /// jedno pored drugog, naslovni red iznad liste…) svaki red dobija sopstveni prozirni

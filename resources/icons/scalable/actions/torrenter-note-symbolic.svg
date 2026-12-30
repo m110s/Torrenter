@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- "i" in a ring: why a torrent is slow (own icon, icon themes often have a pale one) -->
+  <path fill="#222222" fill-rule="evenodd" d="M8 1a7 7 0 1 0 0 14A7 7 0 1 0 8 1zM8 2.600a5.400 5.400 0 1 1 0 10.800A5.400 5.400 0 1 1 8 2.600z"/>
+  <path fill="#222222" d="M8 4.200a1 1 0 1 1 0 2a1 1 0 1 1 0-2zM7.100 7.900a.9.9 0 0 1 1.800 0v3.100a.9.9 0 0 1-1.800 0z"/>
+</svg>

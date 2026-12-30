@@ -369,7 +369,7 @@ fn build_file_tree_group(
             .subtitle("File information is not yet available for this torrent")
             .sensitive(false)
             .build();
-        let icon = gtk::Image::from_icon_name("dialog-information-symbolic");
+        let icon = gtk::Image::from_icon_name(crate::ui::NOTE_ICON);
         icon.set_pixel_size(20);
         icon.add_css_class("dim-label");
         row.add_prefix(&icon);

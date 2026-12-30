@@ -48,6 +48,7 @@ impl WhyRow {
             .title_lines(1)
             .subtitle_lines(1)
             .build();
+        row.add_css_class("why-row");
         let icon = gtk::Image::from_icon_name(plain_icon);
         icon.set_pixel_size(20);
         icon.add_css_class("status-icon");
@@ -75,9 +76,9 @@ impl WhyRow {
         let folder = torrent.download_dir.as_deref().unwrap_or("Unknown");
         self.row.set_title(&torrent.name);
         let (icon, icon_class, row_class) = match reason.as_ref().map(|r| r.level) {
-            Some(Level::Error) => ("dialog-error-symbolic", "error", "problem-error"),
-            Some(Level::Warning) => ("dialog-warning-symbolic", "warning", "problem-warning"),
-            Some(Level::Note) => ("dialog-information-symbolic", "status-icon", ""),
+            Some(Level::Error) => (crate::ui::ERROR_ICON, "error", "problem-error"),
+            Some(Level::Warning) => (crate::ui::WARNING_ICON, "warning", "problem-warning"),
+            Some(Level::Note) => (crate::ui::NOTE_ICON, "status-icon", ""),
             None => (self.plain_icon, "status-icon", ""),
         };
         for class in ["problem-error", "problem-warning"] {

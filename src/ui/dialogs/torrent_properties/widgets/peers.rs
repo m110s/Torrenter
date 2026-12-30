@@ -80,7 +80,7 @@ pub fn create_peers_page_with_refs(
         .title("No active peers")
         .subtitle("This torrent is not currently connected to any peers")
         .build();
-    let info_icon = gtk::Image::from_icon_name("dialog-information-symbolic");
+    let info_icon = gtk::Image::from_icon_name(crate::ui::NOTE_ICON);
     info_icon.set_pixel_size(20);
     info_icon.add_css_class("status-icon");
     no_peers_row.add_prefix(&info_icon);

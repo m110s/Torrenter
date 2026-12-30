@@ -113,7 +113,7 @@ pub fn why_row(t: &TorrentInfo, reason: Option<Reason>, plain_icon: char, compac
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().truncate().child(t.name.clone()))
+                .child(div().truncate().font_weight(FontWeight::BOLD).child(t.name.clone()))
                 .child(div().text_xs().text_color(text_color).truncate().child(reason.map_or(folder, |r| r.text))),
         )
         .when_some(fix, |d, fix| {

@@ -622,6 +622,11 @@ row.status-dot.dot-subtitle label.subtitle {
     padding: 14px 12px;
 }
 
+/* Ime izabranog torrenta: podebljano kao u listi */
+row.why-row label.title {
+    font-weight: bold;
+}
+
 /* Info › ime torrenta: opis problema umesto foldera */
 row.problem-error .subtitle {
     color: @error_color;

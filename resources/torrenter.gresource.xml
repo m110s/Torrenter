@@ -11,5 +11,8 @@
     <file alias="torrenter-filter-symbolic.svg">icons/scalable/actions/torrenter-filter-symbolic.svg</file>
     <file alias="torrenter-sort-symbolic.svg">icons/scalable/actions/torrenter-sort-symbolic.svg</file>
     <file alias="torrenter-turtle-symbolic.svg">icons/scalable/actions/torrenter-turtle-symbolic.svg</file>
+    <file alias="torrenter-note-symbolic.svg">icons/scalable/actions/torrenter-note-symbolic.svg</file>
+    <file alias="torrenter-warning-symbolic.svg">icons/scalable/actions/torrenter-warning-symbolic.svg</file>
+    <file alias="torrenter-error-symbolic.svg">icons/scalable/actions/torrenter-error-symbolic.svg</file>
   </gresource>
 </gresources>

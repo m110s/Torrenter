@@ -27,7 +27,7 @@ pub fn fix_button() -> gtk::MenuButton {
     let count = gtk::Label::new(None);
     count.add_css_class("numeric");
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    content.append(&gtk::Image::from_icon_name("dialog-warning-symbolic"));
+    content.append(&gtk::Image::from_icon_name(crate::ui::WARNING_ICON));
     content.append(&count);
 
     let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -88,9 +88,9 @@ fn wrapped(text: &str) -> gtk::Label {
 
 fn problem_row(problem: &Problem, button: &gtk::MenuButton) -> gtk::Box {
     let (icon, class) = if problem.kind.is_serious() {
-        ("dialog-error-symbolic", "error")
+        (crate::ui::ERROR_ICON, "error")
     } else {
-        ("dialog-warning-symbolic", "warning")
+        (crate::ui::WARNING_ICON, "warning")
     };
     let icon = gtk::Image::builder().icon_name(icon).valign(gtk::Align::Start).margin_top(2).build();
     icon.add_css_class(class);
