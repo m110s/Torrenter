@@ -406,9 +406,10 @@ fn build_file_tree_group(
     let list = new_boxed_list();
     fill_folder_list(&list, &state, folder_id(&state, root));
     if place == TreePlace::Panel {
-        fit_panel(&group, &list);
+        group.add(&fit_panel(&group, &list));
+    } else {
+        group.add(&list);
     }
-    group.add(&list);
 
     // Zaglavlje: meni ⋯ i checkbox za ceo prikazani koren (kad je koren jedan glavni folder)
     if state.file_count() > 1 {
@@ -543,9 +544,10 @@ fn open_folder_page(widget: &gtk::Widget, state: &Rc<FileTreeState>, id: FolderI
     let list = new_boxed_list();
     fill_folder_list(&list, state, id);
     if state.place == TreePlace::Panel {
-        fit_panel(&group, &list);
+        group.add(&fit_panel(&group, &list));
+    } else {
+        group.add(&list);
     }
-    group.add(&list);
 
     let page = libadwaita::PreferencesPage::new();
     page.add(&group);
@@ -616,10 +618,26 @@ fn create_header_checkbox(state: &Rc<FileTreeState>, id: FolderId) -> gtk::Check
     checkbox
 }
 
-/// U sidebar-u kartica ide do dna taba (kao i ostali tabovi)
-fn fit_panel(group: &libadwaita::PreferencesGroup, list: &gtk::ListBox) {
+/// Najmanje ovoliko redova; tek u nižem prozoru se skroluje ceo tab
+const PANEL_ROWS_MIN: i32 = 3;
+const PANEL_ROW_HEIGHT: i32 = 55;
+
+/// U sidebar-u kartica zauzima ostatak visine taba, a lista se skroluje u njoj (kao Peers):
+/// ono iznad ostaje na ekranu i kod torrenta sa stotinama fajlova
+fn fit_panel(group: &libadwaita::PreferencesGroup, list: &gtk::ListBox) -> gtk::ScrolledWindow {
     single_line_description(group);
-    list.set_vexpand(true);
+    list.remove_css_class("boxed-list");
+    list.add_css_class("card-list");
+    let rows = (0..PANEL_ROWS_MIN).take_while(|i| list.row_at_index(*i).is_some()).count() as i32;
+    let scrolled = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vexpand(true)
+        .min_content_height(rows * PANEL_ROW_HEIGHT)
+        .overflow(gtk::Overflow::Hidden)
+        .child(list)
+        .build();
+    scrolled.add_css_class("card");
+    scrolled
 }
 
 /// Opis grupe (ime foldera) u jednom redu sa … — PreferencesGroup ga inače prelama, pa bi

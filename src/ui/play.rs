@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::transmission::TorrentInfo;
+use torrenter_core::content::Kind;
 use torrenter_core::play::{self, ORDER_ABOUT, ORDER_TIP, ORDER_TITLE};
 
 pub const PLAY_ICON: &str = "torrenter-watch-symbolic";
@@ -61,8 +62,14 @@ fn launch(widget: &gtk::Widget, file: &Path, name: &str) {
     }
     let window = widget.root().and_downcast::<gtk::Window>();
     let widget = widget.clone();
+    let launcher = gtk::FileLauncher::new(Some(&object));
+    // Ovo može biti i program (.exe kroz Wine, .sh): samo se pokaže u folderu
+    if !Kind::opens(name) {
+        launcher.open_containing_folder(window.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
+        return;
+    }
     let name = name.to_string();
-    gtk::FileLauncher::new(Some(&object)).launch(window.as_ref(), gtk::gio::Cancellable::NONE, move |result| {
+    launcher.launch(window.as_ref(), gtk::gio::Cancellable::NONE, move |result| {
         if let Err(e) = result {
             // Zatvoren izbor aplikacije nije greška
             if !e.matches(gtk::DialogError::Dismissed) && !e.matches(gtk::DialogError::Cancelled) {

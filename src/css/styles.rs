@@ -592,8 +592,6 @@ button.layout-switch:active {
     border-spacing: 16px;
 }
 
-/* Select All / Select None / Invert: sa podrazumevanim GNOME fontom bi inače bili širi od
-   bočne trake, pa bi se ona pomerala pri prelasku na Files tab */
 /* Port u zaglavlju Peers taba: red ostaje iste visine kao naslov */
 button.port-status {
     min-height: 0;
@@ -714,8 +712,10 @@ row.problem-warning .subtitle {
     font-weight: 700;
 }
 
-/* Lista trackera u Peers tabu */
-list.tracker-list > row {
+/* Lista koja se skroluje u kartici (trackeri u Peers tabu, Files): pozadinu daje kartica */
+list.card-list { background: none; }
+list.tracker-list > row,
+list.card-list > row {
     border-bottom: 1px solid var(--card-shade-color);
 }
 

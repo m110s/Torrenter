@@ -51,6 +51,12 @@ impl Kind {
         }
     }
 
+    /// A double click opens such a file; the rest may be a program, so only its folder is shown
+    pub fn opens(name: &str) -> bool {
+        let text = [".nfo", ".log", ".cue"].iter().any(|end| name.to_lowercase().ends_with(end));
+        text || Self::of(name) != Self::Other
+    }
+
     /// Colour (0xRRGGBB) when it is not the largest kind; that one has the accent colour
     fn color(self) -> u32 {
         match self {
@@ -155,6 +161,9 @@ impl Content {
 
     /// "31.1% of 3.9 GB"
     pub fn title(&self) -> String {
+        if self.wanted == 0 {
+            return "Nothing selected".to_string();
+        }
         format!("{} of {}", percent(self.progress()), crate::format_size(self.size))
     }
 
