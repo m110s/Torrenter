@@ -49,11 +49,11 @@ and shows your torrents grouped by what they are doing: downloading, waiting and
   </tr>
   <tr>
     <td width="50%"><img src="data/screenshots/tabs-peers.png" alt="Peers"><br><sub><b>Peers</b> — countries, clients and speeds, and the trackers below.</sub></td>
-    <td width="50%"><img src="data/screenshots/tabs-files.png" alt="Files"><br><sub><b>Files</b> — a folder tree; pick what to download at any time.</sub></td>
+    <td width="50%"><img src="data/screenshots/tabs-files.png" alt="Files"><br><sub><b>Files</b> — play a film while it downloads, what is inside, and a folder tree to pick from.</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="data/screenshots/tabs-limits.png" alt="Limits"><br><sub><b>Limits</b> — speed limits and the seeding goal of one torrent.</sub></td>
-    <td width="50%"><img src="data/screenshots/speed-menu.png" alt="Speed menu"><br><sub><b>Speed menu</b> — limits for all torrents and the turtle mode, from the status bar.</sub></td>
+    <td width="50%"><img src="data/screenshots/speed-menu.png" alt="Speed menu"><br><sub><b>Speed menu</b> — No limit, Limited or Turtle, from the status bar.</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="data/screenshots/piece-map.png" alt="Piece map"><br><sub><b>Piece map</b> — what is already here and what is missing.</sub></td>
@@ -72,7 +72,7 @@ and shows your torrents grouped by what they are doing: downloading, waiting and
     <td width="50%"><img src="data/screenshots/context-menu.png" alt="Dark style"><br><sub><b>Dark style</b> — Tabs, with the menu of a torrent.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="data/screenshots/preferences.png" alt="Preferences"><br><sub><b>Preferences</b> — style, tray, connection, limits and network.</sub></td>
+    <td width="50%"><img src="data/screenshots/preferences.png" alt="Preferences"><br><sub><b>Preferences</b> — style and sidebar layout chosen from pictures.</sub></td>
     <td width="50%"><img src="data/screenshots/tabs-dark.png" alt="Dark style"><br><sub><b>Dark style</b> — Tabs.</sub></td>
   </tr>
 </table>
@@ -86,7 +86,7 @@ and shows your torrents grouped by what they are doing: downloading, waiting and
   </tr>
   <tr>
     <td width="50%"><img src="data/screenshots/windows/tabs-info.png" alt="Info"><br><sub><b>Info</b> — what the torrent is doing.</sub></td>
-    <td width="50%"><img src="data/screenshots/windows/tabs-files.png" alt="Files"><br><sub><b>Files</b> — a folder tree; pick what to download at any time.</sub></td>
+    <td width="50%"><img src="data/screenshots/windows/tabs-files.png" alt="Files"><br><sub><b>Files</b> — play a film while it downloads, what is inside, and a folder tree to pick from.</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="data/screenshots/windows/piece-map.png" alt="Piece map"><br><sub><b>Piece map</b> — what is already here and what is missing.</sub></td>
@@ -94,7 +94,7 @@ and shows your torrents grouped by what they are doing: downloading, waiting and
   </tr>
   <tr>
     <td width="50%"><img src="data/screenshots/windows/choose-files.png" alt="Choose files"><br><sub><b>Choose files</b> — before the download starts.</sub></td>
-    <td width="50%"><img src="data/screenshots/windows/speed-menu.png" alt="Speed menu"><br><sub><b>Speed menu</b> — limits for all torrents and the turtle mode.</sub></td>
+    <td width="50%"><img src="data/screenshots/windows/speed-menu.png" alt="Speed menu"><br><sub><b>Speed menu</b> — No limit, Limited or Turtle.</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="data/screenshots/windows/narrow.png" alt="Narrow window"><br><sub><b>Narrow window</b> — the sidebar is hidden and the list has all the room.</sub></td>
@@ -106,7 +106,7 @@ and shows your torrents grouped by what they are doing: downloading, waiting and
   </tr>
   <tr>
     <td width="50%"><img src="data/screenshots/windows/properties.png" alt="Properties"><br><sub><b>Properties</b> — in the Classic layout they open in a dialog.</sub></td>
-    <td width="50%"><img src="data/screenshots/windows/preferences.png" alt="Preferences"><br><sub><b>Preferences</b> — style, tray, connection, limits and network.</sub></td>
+    <td width="50%"><img src="data/screenshots/windows/preferences.png" alt="Settings"><br><sub><b>Settings</b> — a page of the window, like the Settings of Windows 11.</sub></td>
   </tr>
 </table>
 
