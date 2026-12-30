@@ -41,7 +41,8 @@ impl AppView {
             .flex_col()
             .gap(s(8.))
             .px(s(12.))
-            .pt(s(16.))
+            // Naslov u ravni sa gornjom ivicom pločica iznad liste
+            .pt(s(2.))
             .pb(s(12.))
             .line_height(relative(LINE_HEIGHT))
             .when(!self.show_tiles, |d| d.child(section(f, "Session Speed")).child(self.speed_card(f, down, up, None)))

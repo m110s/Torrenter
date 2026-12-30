@@ -151,7 +151,7 @@ pub fn create_tiles(speed_chart: &SpeedChart, shown: bool) -> gtk::Box {
     root
 }
 
-/// Prekidač u Preferences › General
+/// Prekidač u Preferences › Appearance
 pub fn set_shown(shown: bool) {
     SHOWN.with(|s| s.set(shown));
     TILES.with(|t| {

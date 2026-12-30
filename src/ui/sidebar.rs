@@ -247,7 +247,8 @@ fn create_classic_content(speed_chart: SpeedChart, tabs: TabsWidgets) -> (gtk::B
     let content_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
     content_box.set_margin_start(12);
     content_box.set_margin_end(12);
-    content_box.set_margin_top(24); // Poravnaj sa "Downloading" u main area
+    // Naslov (red od 34 px) u ravni sa gornjom ivicom pločica iznad liste
+    content_box.set_margin_top(4);
     content_box.set_margin_bottom(8);
 
     // 1. Session Speed Section

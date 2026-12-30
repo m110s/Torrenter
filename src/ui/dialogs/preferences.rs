@@ -137,16 +137,23 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     // praznog prostora dole, a smanjuje se kad je prozor manji od sadržaja.
     let dialog = libadwaita::PreferencesDialog::builder()
         .title("Settings")
-        .content_width(560)
+        // Tabovi su gore samo iznad 110pt po strani (4 × 110pt = 587 px), inače padnu na dno
+        .content_width(620)
         .build();
+    dialog.add_css_class("settings-dialog");
 
     // General Page
     let general_page = libadwaita::PreferencesPage::new();
     general_page.set_title("General");
     general_page.set_icon_name(Some("preferences-system-symbolic"));
 
+    // Appearance Page
+    let appearance_page = libadwaita::PreferencesPage::new();
+    appearance_page.set_title("Appearance");
+    appearance_page.set_icon_name(Some("applications-graphics-symbolic"));
+
     let appearance_group = libadwaita::PreferencesGroup::new();
-    appearance_group.set_title("Appearance");
+    appearance_group.set_title("Style");
     let theme = config.borrow().theme.clone();
     appearance_group.add(&crate::ui::theme_picker::theme_picker(&theme, {
         let config = config.clone();
@@ -159,7 +166,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
             });
         }
     }));
-    general_page.add(&appearance_group);
+    appearance_page.add(&appearance_group);
 
     // Izgled Tabs nema Properties dijalog — tabovi u sidebar-u prate izbor u listi
     let single_click_row = libadwaita::SwitchRow::builder()
@@ -192,7 +199,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
             }
         }
     }));
-    general_page.add(&sidebar_group);
+    appearance_page.add(&sidebar_group);
 
     let layout_button_row = libadwaita::SwitchRow::builder()
         .title("Layout button in the header bar")
@@ -223,9 +230,11 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     let overview_group = libadwaita::PreferencesGroup::new();
     overview_group.add(&layout_button_row);
     overview_group.add(&tiles_row);
+    appearance_page.add(&overview_group);
 
     // Trackeri i port sakriveni u „What to fix“ (ui/fixes.rs)
     let hidden = config.borrow().hidden_problems.clone();
+    let hidden_group = libadwaita::PreferencesGroup::builder().title("What to Fix").visible(!hidden.is_empty()).build();
     if !hidden.is_empty() {
         let hidden_row = libadwaita::ActionRow::builder()
             .title("Hidden problems")
@@ -234,19 +243,18 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
         let show_button = gtk::Button::builder().label("Show Again").valign(gtk::Align::Center).build();
         show_button.connect_clicked({
             let config = config.clone();
-            let row = hidden_row.downgrade();
+            let group = hidden_group.downgrade();
             move |_| {
                 config.borrow_mut().hidden_problems.clear();
-                if let Some(row) = row.upgrade() {
-                    row.set_visible(false);
+                if let Some(group) = group.upgrade() {
+                    group.set_visible(false);
                 }
                 crate::ui::torrent_list::trigger_immediate_refresh();
             }
         });
         hidden_row.add_suffix(&show_button);
-        overview_group.add(&hidden_row);
+        hidden_group.add(&hidden_row);
     }
-    general_page.add(&overview_group);
 
     // Interaction Group — single vs double click za otvaranje properties
     let interaction_group = libadwaita::PreferencesGroup::new();
@@ -299,8 +307,8 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
 
     // Transmission Connection Group
     let connection_group = libadwaita::PreferencesGroup::new();
-    connection_group.set_title("Connection");
-    connection_group.set_description(Some("Configure connection to Transmission daemon"));
+    connection_group.set_title("Transmission");
+    connection_group.set_description(Some("The daemon that downloads the torrents"));
 
     let url_entry = libadwaita::EntryRow::builder()
         .title("Transmission URL")
@@ -314,12 +322,6 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     });
 
     connection_group.add(&url_entry);
-    general_page.add(&connection_group);
-
-    // Connection Test Group
-    let test_group = libadwaita::PreferencesGroup::new();
-    test_group.set_title("Connection Test");
-    test_group.set_description(Some("Verify that Transmission daemon is reachable"));
 
     let test_row = libadwaita::ActionRow::builder()
         .title("Test Connection")
@@ -375,8 +377,9 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     });
 
     test_row.add_suffix(&test_button);
-    test_group.add(&test_row);
-    general_page.add(&test_group);
+    connection_group.add(&test_row);
+    general_page.add(&connection_group);
+    general_page.add(&hidden_group);
 
     // DHT Settings Group
     let dht_group = libadwaita::PreferencesGroup::new();
@@ -424,11 +427,9 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     });
 
     dht_group.add(&pex_row);
-    general_page.add(&dht_group);
-
     // Downloading Page
     let downloading_page = libadwaita::PreferencesPage::new();
-    downloading_page.set_title("Downloading");
+    downloading_page.set_title("Downloads");
     downloading_page.set_icon_name(Some("folder-download-symbolic"));
 
     // Download Location Group
@@ -724,12 +725,14 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
     downloading_page.add(&queue_group);
 
     dialog.add(&general_page);
+    dialog.add(&appearance_page);
     dialog.add(&downloading_page);
 
     // Network Page
     let network_page = libadwaita::PreferencesPage::new();
     network_page.set_title("Network");
     network_page.set_icon_name(Some("network-wired-symbolic"));
+    network_page.add(&dht_group);
 
     // 1. Connection Encryption Group
     let encryption_group = libadwaita::PreferencesGroup::new();

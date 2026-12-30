@@ -1,7 +1,7 @@
 //! Tray ikonica (StatusNotifierItem preko `ksni`): levi klik prikazuje prozor, desni
 //! daje meni (Show, Resume All, Pause All, Alternative Speed Limits, Quit). Radi samo kad
 //! sistem ima tray — na GNOME-u AppIndicator ekstenzija (`org.kde.StatusNotifierWatcher`).
-//! Uključuje se opcijom Preferences › General › „When the window is closed“.
+//! Uključuje se opcijom Preferences › General › „Keep running in the tray“.
 
 use gtk::prelude::*;
 use ksni::TrayMethods;

@@ -437,6 +437,12 @@ menubutton.header-indicator-active > button {
     color: @accent_color;
 }
 
+/* Preferences: četiri taba sa celim natpisima i uz Adwaita Sans */
+.settings-dialog viewswitcher.wide button > stack > box.wide {
+    padding-left: 6px;
+    padding-right: 6px;
+}
+
 /* Settings window padding */
 window.preferences > headerbar + * {
     padding-top: 20px;

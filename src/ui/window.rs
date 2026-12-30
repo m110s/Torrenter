@@ -268,7 +268,7 @@ pub fn build_ui(app: &libadwaita::Application) {
 
     window.present();
 
-    // Tray ikonica (Preferences › General › "When the window is closed")
+    // Tray ikonica (Preferences › General › "Keep running in the tray")
     if config.borrow().close_to_tray {
         crate::tray::start();
     }

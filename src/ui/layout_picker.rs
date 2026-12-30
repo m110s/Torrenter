@@ -1,4 +1,4 @@
-//! Classic / Tabs kao male slike prozora (Preferences › General › Sidebar), iste kao izbor teme.
+//! Classic / Tabs kao male slike prozora (Preferences › Appearance › Sidebar), iste kao izbor teme.
 
 use super::theme_picker::{picture_choices, rounded, set_color, Colors, DARK, HEIGHT, LIGHT};
 use gtk::cairo;
