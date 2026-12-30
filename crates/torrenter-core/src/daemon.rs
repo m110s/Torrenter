@@ -153,7 +153,9 @@ fn accepts_connections(url: &str) -> bool {
     let Ok(addresses) = host_port.to_socket_addrs() else { return false };
     let mut addresses: Vec<_> = addresses.collect();
     addresses.sort_by_key(|a| a.is_ipv6());
-    addresses.iter().any(|a| std::net::TcpStream::connect_timeout(a, PROBE_TIMEOUT).is_ok())
+    // Na ovom računaru se veza prima odmah; Windows zatvoren port odbija tek posle 2 s
+    let (count, timeout) = if is_local_url(url) { (1, Duration::from_millis(200)) } else { (addresses.len(), PROBE_TIMEOUT) };
+    addresses.iter().take(count).any(|a| std::net::TcpStream::connect_timeout(a, timeout).is_ok())
 }
 
 /// Naš daemon se ugasio sam od sebe (pao je), pa ga treba ponovo pokrenuti
@@ -552,7 +554,17 @@ pub fn daemon_config_dir() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::rpc_port;
+    use super::{accepts_connections, rpc_port};
+
+    /// A busy daemon does not answer, but the system still accepts connections for it
+    #[test]
+    fn busy_or_down() {
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://localhost:{}/transmission/rpc", silent.local_addr().unwrap().port());
+        assert!(accepts_connections(&url));
+        drop(silent);
+        assert!(!accepts_connections(&url));
+    }
 
     #[test]
     fn port_from_rpc_url() {
