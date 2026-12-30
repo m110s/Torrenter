@@ -548,9 +548,23 @@ pub fn open_selected_menu() {
     });
 }
 
-/// Izaberi torrent po ID-u (npr. context meni › Show Piece Map)
+/// Izaberi torrent po ID-u (npr. context meni › Show Piece Map). Sklopljena sekcija se otvori, a
+/// pretraga i filter se ne diraju — tada samo kaže zašto se torrent ne vidi.
 pub fn select_torrent(id: i32) {
     let Some(view) = view() else { return };
+    let found = view.items.borrow().get(&id).map(|o| {
+        o.with(|t: &TorrentInfo| (section_rank(t), matches_view(t, &view.search.borrow())))
+    });
+    let Some((rank, shown)) = found else { return };
+    if !shown {
+        crate::ui::window::show_app_toast(torrenter_core::sections::HIDDEN_TORRENT);
+        return;
+    }
+    if view.collapsed.borrow().contains(&rank) {
+        toggle_section(rank);
+        // Skrol ide do torrenta, ne na mesto od pre otvaranja sekcije
+        view.pending_scroll.set(None);
+    }
     let n = view.selection.n_items();
     let position = (0..n).find(|&pos| {
         view.selection

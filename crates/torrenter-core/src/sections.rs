@@ -64,6 +64,9 @@ impl SortDirection {
     }
 }
 
+/// Message when a torrent that should be shown is not in the list
+pub const HIDDEN_TORRENT: &str = "The search or the filter hides this torrent";
+
 /// Redni broj sekcije torrenta (manji = više u listi)
 pub fn section_rank(torrent: &TorrentInfo) -> u8 {
     match torrent.status {

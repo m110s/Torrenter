@@ -1,12 +1,12 @@
 //! Pločice iznad liste, za sve torrente zajedno: Download i Upload sa grafikonom, kad je sve
-//! gotovo i koliko je danas preuzeto i poslato. Dok su prikazane, bočna traka nema Session Speed, a
+//! gotovo (ili šta je poslednje završeno) i koliko je danas preuzeto i poslato. Dok su prikazane, bočna traka nema Session Speed, a
 //! statusna traka brzine — inače bi isti brojevi pisali na tri mesta.
 
 use std::cell::{Cell, RefCell};
 
 use gtk::prelude::*;
 use torrenter_core::history::Day;
-use torrenter_core::overview::{all_done, speed_text, today, Tile};
+use torrenter_core::overview::{done, speed_text, today, Tile};
 
 use super::sidebar::SpeedChart;
 use crate::transmission::TorrentInfo;
@@ -20,6 +20,8 @@ struct Tiles {
     download: gtk::Label,
     upload: gtk::Label,
     done: gtk::Box,
+    done_icon: gtk::Image,
+    done_name: gtk::Label,
     done_value: gtk::Label,
     done_detail: gtk::Label,
     today: gtk::Box,
@@ -34,6 +36,8 @@ thread_local! {
     static SHOWN: Cell<bool> = const { Cell::new(true) };
     /// Prikazani samo kad pločica nema
     static REPLACED: RefCell<Vec<gtk::Widget>> = const { RefCell::new(Vec::new()) };
+    /// Završen torrent na trećoj pločici; klik ga prikaže u listi
+    static LAST_FINISHED: Cell<Option<i32>> = const { Cell::new(None) };
     static WEEK: RefCell<[Day; 7]> = RefCell::new([Day::default(); 7]);
 }
 
@@ -45,14 +49,24 @@ pub fn register_replaced(widget: &impl IsA<gtk::Widget>) {
 
 /// Pločica: naziv, velika vrednost, na dnu grafikon ili sitan tekst
 fn tile(title: &str, icon_name: &str, bottom: &impl IsA<gtk::Widget>) -> (gtk::Box, gtk::Label) {
-    let icon = gtk::Image::from_icon_name(icon_name);
+    tile_with_header(title, &gtk::Image::from_icon_name(icon_name), &gtk::Label::new(None), bottom)
+}
+
+fn tile_with_header(
+    title: &str,
+    icon: &gtk::Image,
+    name: &gtk::Label,
+    bottom: &impl IsA<gtk::Widget>,
+) -> (gtk::Box, gtk::Label) {
     icon.set_pixel_size(14);
     icon.add_css_class("status-icon");
-    let name = gtk::Label::builder().label(title).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    name.set_label(title);
+    name.set_xalign(0.0);
+    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
     name.add_css_class("caption");
     let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    header.append(&icon);
-    header.append(&name);
+    header.append(icon);
+    header.append(name);
 
     let value = gtk::Label::builder().label("—").xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
     value.add_css_class("tile-value");
@@ -97,7 +111,15 @@ pub fn create_tiles(speed_chart: &SpeedChart, shown: bool) -> gtk::Box {
         .build();
     done_detail.add_css_class("caption");
     done_detail.add_css_class("dim-label");
-    let (done, done_value) = tile("All done in", "alarm-symbolic", &done_detail);
+    let (done_icon, done_name) = (gtk::Image::new(), gtk::Label::new(None));
+    let (done, done_value) = tile_with_header("All done in", &done_icon, &done_name, &done_detail);
+    let click = gtk::GestureClick::new();
+    click.connect_released(|_, _, _, _| {
+        if let Some(id) = LAST_FINISHED.with(Cell::get) {
+            super::torrent_list::select_torrent(id);
+        }
+    });
+    done.add_controller(click);
 
     let today_chart = chart_area();
     today_chart.set_draw_func(|area, cr, width, height| {
@@ -115,6 +137,8 @@ pub fn create_tiles(speed_chart: &SpeedChart, shown: bool) -> gtk::Box {
             download,
             upload,
             done,
+            done_icon,
+            done_name,
             done_value,
             done_detail,
             today,
@@ -147,7 +171,19 @@ pub fn update_tiles(torrents: &[TorrentInfo], down: i64, up: i64) {
         tiles.download.set_label(&speed_text(down));
         tiles.upload.set_label(&speed_text(up));
 
-        let Tile { value, detail, tooltip } = all_done(torrents);
+        let done = done(torrents);
+        LAST_FINISHED.with(|l| l.set(done.torrent));
+        tiles.done_name.set_label(done.title);
+        if done.torrent.is_some() {
+            tiles.done_icon.set_icon_name(Some("object-select-symbolic"));
+            tiles.done.add_css_class("activatable");
+            tiles.done.set_cursor_from_name(Some("pointer"));
+        } else {
+            tiles.done_icon.set_icon_name(Some("alarm-symbolic"));
+            tiles.done.remove_css_class("activatable");
+            tiles.done.set_cursor(None);
+        }
+        let Tile { value, detail, tooltip } = done.tile;
         tiles.done_value.set_label(&value);
         tiles.done_detail.set_label(&detail);
         tiles.done.set_tooltip_text(Some(&tooltip));

@@ -1,15 +1,16 @@
 //! Pločice iznad liste, za sve torrente zajedno (Linux: ui/tiles.rs): Download i Upload sa
-//! grafikonom, kad je sve gotovo i koliko je danas preuzeto i poslato. Dok su prikazane, bočna traka nema
+//! grafikonom, kad je sve gotovo (ili šta je poslednje završeno) i koliko je danas preuzeto i poslato. Dok su prikazane, bočna traka nema
 //! Session Speed, a statusna traka brzine.
 
 use crate::AppView;
 use crate::fluent::{Fluent, glyph_sized, icon, s};
 use crate::sidebar::speed_bars;
 use crate::widgets::{Tip as _, card};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use torrenter_core::format_speed;
 use torrenter_core::history::{self, Day};
-use torrenter_core::overview::{all_done, speed_text, today};
+use torrenter_core::overview::{done, speed_text, today};
 
 const CHART_HEIGHT: f32 = 20.;
 const VALUE_HEIGHT: f32 = 22.;
@@ -23,7 +24,7 @@ impl AppView {
         cx.notify();
     }
 
-    pub fn render_tiles(&self, f: &Fluent) -> Option<Div> {
+    pub fn render_tiles(&self, f: &Fluent, cx: &mut Context<Self>) -> Option<Div> {
         if !self.show_tiles {
             return None;
         }
@@ -34,10 +35,16 @@ impl AppView {
             let tip = format!("Last minute · peak {} {}", arrow, format_speed(peak));
             tile(title, symbol, big(speed_text(speed)), tip, speed_bars(&series, peak, f), f)
         };
-        let done = all_done(&self.torrents);
+        let done = done(&self.torrents);
         let week = history::week();
         let today = today(&week);
-        let detail = div().size_full().flex().items_end().child(div().text_xs().text_color(f.text2).truncate().child(done.detail));
+        let detail = div().size_full().flex().items_end().child(div().text_xs().text_color(f.text2).truncate().child(done.tile.detail));
+        let done_icon = if done.torrent.is_some() { icon::CHECK_MARK } else { icon::CLOCK };
+        let done_tile = tile(done.title, done_icon, big(done.tile.value), done.tile.tooltip, detail, f).when_some(done.torrent, |tile, id| {
+            tile.cursor_pointer()
+                .hover(|d| d.border_color(f.accent))
+                .on_click(cx.listener(move |this, _, window, cx| this.find_in_list(id, window, cx)))
+        });
         Some(
             div()
                 .flex_none()
@@ -48,14 +55,14 @@ impl AppView {
                 .pb(s(14.))
                 .child(speed_tile("Download", icon::CHEVRON_DOWN, "↓", down, false))
                 .child(speed_tile("Upload", icon::CHEVRON_UP, "↑", up, true))
-                .child(tile("All done in", icon::CLOCK, big(done.value), done.tooltip, detail, f))
+                .child(done_tile)
                 .child(tile("Today", icon::CALENDAR, today_numbers(today.downloaded, today.uploaded), today.tooltip, week_bars(&week, f), f)),
         )
     }
 }
 
 /// Naziv, velika vrednost, na dnu grafikon ili sitan tekst
-fn tile(title: &'static str, symbol: char, value: Div, tooltip: String, bottom: Div, f: &Fluent) -> impl IntoElement {
+fn tile(title: &'static str, symbol: char, value: Div, tooltip: String, bottom: Div, f: &Fluent) -> Stateful<Div> {
     card(f)
         .id(title)
         .tip(tooltip)

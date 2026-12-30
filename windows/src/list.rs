@@ -98,7 +98,7 @@ impl AppView {
         Some(if ix > 0 && matches!(slots[ix - 1], Slot::Header { .. }) { ix - 1 } else { ix })
     }
 
-    fn toggle_section(&mut self, rank: u8, cx: &mut Context<Self>) {
+    pub fn toggle_section(&mut self, rank: u8, cx: &mut Context<Self>) {
         if !self.collapsed.remove(&rank) {
             self.collapsed.insert(rank);
         }

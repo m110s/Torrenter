@@ -67,6 +67,19 @@ pub fn format_duration(seconds: i64) -> String {
     }
 }
 
+/// "2h ago", for narrow places
+pub fn format_time_ago_short(timestamp: i64) -> String {
+    let diff = crate::clock::now() - timestamp;
+    match diff {
+        ..60 => "Just now".to_string(),
+        60..3600 => format!("{}m ago", diff / 60),
+        3600..86_400 => format!("{}h ago", diff / 3600),
+        86_400..2_592_000 => format!("{}d ago", diff / 86_400),
+        2_592_000..31_536_000 => format!("{}mo ago", diff / 2_592_000),
+        _ => format!("{}y ago", diff / 31_536_000),
+    }
+}
+
 #[allow(dead_code)]
 pub fn format_time_ago(timestamp: i64) -> String {
     let now = std::time::SystemTime::now()

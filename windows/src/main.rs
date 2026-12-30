@@ -526,6 +526,22 @@ impl AppView {
         self.show_in_list(visible[next], cx);
     }
 
+    /// Prikaži torrent koji možda nije u listi: sklopljena sekcija se otvori, a pretraga i filter
+    /// se ne diraju — tada samo kaže zašto se torrent ne vidi
+    pub fn find_in_list(&mut self, id: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rank) = self.visible(cx).iter().find(|t| t.id == id).map(|t| torrenter_core::sections::section_rank(t)) else {
+            if self.torrents.iter().any(|t| t.id == id) {
+                let note = Notification::info(torrenter_core::sections::HIDDEN_TORRENT);
+                crate::widgets::notify(note, false, window, cx);
+            }
+            return;
+        };
+        if self.collapsed.contains(&rank) {
+            self.toggle_section(rank, cx);
+        }
+        self.show_in_list(id, cx);
+    }
+
     /// Izaberi torrent i pomeri listu do njega
     pub fn show_in_list(&mut self, id: i32, cx: &mut Context<Self>) {
         self.select(id, cx);
@@ -1084,7 +1100,7 @@ impl Render for AppView {
                             }))
                             .child(self.conn_reveal.render("conn-reveal", || self.render_banner(&f, cx)))
                             .child(self.clip_reveal.render("clip-reveal", || self.render_clipboard_banner(cx)))
-                            .children(self.render_tiles(&f))
+                            .children(self.render_tiles(&f, cx))
                             .child(div().flex_1().min_h_0().child(self.render_list(&f, window, cx)))
                             .child(self.render_status_bar(&f, cx)),
                     ),

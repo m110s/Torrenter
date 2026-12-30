@@ -3,7 +3,9 @@
 use crate::history::Day;
 use crate::transmission::TorrentInfo;
 use crate::wanted::format_eta;
-use crate::{clock, format_size, format_size_short, format_speed};
+use crate::{clock, format_size, format_size_short, format_speed, format_time_ago_short};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// A tile's big value, the small line under it and the tooltip
 #[derive(Clone, Debug, PartialEq)]
@@ -18,9 +20,59 @@ pub fn speed_text(speed: i64) -> String {
     if speed == 0 { "0 B/s".to_string() } else { format_speed(speed) }
 }
 
+/// Third tile: "All done in" while something arrives, otherwise "Last finished"
+#[derive(Clone, Debug, PartialEq)]
+pub struct Done {
+    pub title: &'static str,
+    /// The finished torrent; a click shows it in the list
+    pub torrent: Option<i32>,
+    pub tile: Tile,
+}
+
+/// A download that pauses for a moment must not switch the tile back and forth
+const STILL_RECEIVING: Duration = Duration::from_secs(60);
+
+pub fn done(torrents: &[TorrentInfo]) -> Done {
+    static LAST_RECEIVED: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last = LAST_RECEIVED.lock().unwrap_or_else(|e| e.into_inner());
+    if downloads(torrents).any(|t| t.rate_download > 0) {
+        *last = Some(Instant::now());
+    } else if downloads(torrents).next().is_none() {
+        *last = None;
+    }
+    done_when(torrents, last.is_some_and(|at| at.elapsed() < STILL_RECEIVING))
+}
+
+fn done_when(torrents: &[TorrentInfo], receiving: bool) -> Done {
+    let last = torrents
+        .iter()
+        .filter(|t| t.percent_done >= 1.)
+        .filter_map(|t| Some((t.done_date.filter(|d| *d > 0)?, t)))
+        .max_by_key(|(date, _)| *date);
+    let all = all_done(torrents);
+    let Some((date, t)) = last.filter(|_| !receiving) else {
+        return Done { title: "All done in", torrent: None, tile: all };
+    };
+    let at = clock::local(date);
+    let mut tooltip = format!("{}\nFinished on {} at {}\nClick to show it in the list", t.name, at.date(), at.time());
+    if downloads(torrents).next().is_some() {
+        tooltip.push_str(&format!("\n\nStill to download: {}", all.tooltip));
+    }
+    Done {
+        title: "Last finished",
+        torrent: Some(t.id),
+        tile: Tile { value: format_time_ago_short(date), detail: t.name.clone(), tooltip },
+    }
+}
+
+/// Everything that downloads or waits in the queue
+fn downloads(torrents: &[TorrentInfo]) -> impl Iterator<Item = &TorrentInfo> {
+    torrents.iter().filter(|t| matches!(t.status, 3 | 4) && t.percent_done < 1.)
+}
+
 /// When everything that downloads or waits in the queue is finished, at the present speed
-pub fn all_done(torrents: &[TorrentInfo]) -> Tile {
-    let active: Vec<&TorrentInfo> = torrents.iter().filter(|t| matches!(t.status, 3 | 4) && t.percent_done < 1.).collect();
+fn all_done(torrents: &[TorrentInfo]) -> Tile {
+    let active: Vec<&TorrentInfo> = downloads(torrents).collect();
     if active.is_empty() {
         return Tile {
             value: "—".into(),
@@ -88,6 +140,30 @@ mod tests {
         let tile = all_done(&list);
         assert_eq!(tile.value, "20m");
         assert_eq!(tile.detail, "1.1 MB left");
+    }
+
+    #[test]
+    fn last_finished_replaces_an_empty_estimate() {
+        let finished = |id, date| {
+            let mut t = torrent(6, 1., 0, 0);
+            (t.id, t.name, t.done_date) = (id, format!("t{id}"), Some(date));
+            t
+        };
+        let now = clock::now();
+        let mut list = vec![finished(2, now - 90_000), finished(3, now - 7_300), finished(4, 0)];
+        let done = done_when(&list, false);
+        assert_eq!((done.title, done.torrent), ("Last finished", Some(3)));
+        assert_eq!((done.tile.value.as_str(), done.tile.detail.as_str()), ("2h ago", "t3"));
+        assert!(!done.tile.tooltip.contains("Still to download"));
+
+        // Nobody sends: the estimate would be empty, and what is left moves to the tooltip
+        list.push(torrent(4, 0.5, 1024, 0));
+        assert!(done_when(&list, false).tile.tooltip.ends_with("1 torrent, 1.0 KB left\nNobody is sending right now"));
+        // A short pause in a running download
+        assert_eq!(done_when(&list, true).title, "All done in");
+        // Nothing has finished yet
+        assert_eq!(done_when(&list[3..], false).title, "All done in");
+        assert_eq!(done_when(&[finished(4, 0)], false).tile.detail, "Nothing to download");
     }
 
     #[test]

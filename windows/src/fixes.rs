@@ -69,7 +69,7 @@ impl AppView {
                 self.check_port_soon(cx);
             }
             Step::CheckPort => self.check_port(cx),
-            Step::ShowTorrent(id) => self.show_in_list(id, cx),
+            Step::ShowTorrent(id) => self.find_in_list(id, window, cx),
             Step::OpenFolder(dir) => crate::shell::open_folder(std::path::Path::new(&dir)),
             Step::Hide(keys) => {
                 let mut cfg = AppConfig::load().unwrap_or_default();
