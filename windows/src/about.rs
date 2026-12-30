@@ -2,9 +2,8 @@
 //! opis, autori, licenca, „Inspired by“ Fragments i BoltTorrent. Windows instalacija nosi
 //! transmission-daemon (bin\), pa je naveden sa svojom licencom (licenses\).
 
-use crate::fluent::{Fluent, glyph, icon, s};
-use crate::settings_ui::{Card, Section};
-use gpui_kit::component::link::Link;
+use crate::fluent::{Fluent, glyph, icon};
+use crate::settings_ui::{Card, Section, about_card, links};
 use gpui_kit::*;
 use std::sync::Arc;
 
@@ -28,37 +27,9 @@ fn app_icon() -> Arc<Image> {
     crate::icons::image(crate::icons::Svg::App, gpui_kit::black())
 }
 
-fn links(id: &'static str, items: &'static [(&'static str, &'static str)]) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .items_end()
-        .gap(s(4.))
-        .children(items.iter().enumerate().map(|(i, (name, url))| Link::new((id, i)).href(*url).child(*name)))
-}
-
 /// Settings › About
 pub fn sections(f: &Fluent) -> Vec<Section> {
-    let name = Card::new(div(), "").below(
-        div()
-            .ml(s(-32.))
-            .mt(s(-44.))
-            .flex()
-            .items_center()
-            .gap(s(18.))
-            .child(img(app_icon()).size(s(64.)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(s(2.))
-                    .child(div().text_size(s(20.)).font_weight(FontWeight::SEMIBOLD).child(NAME))
-                    .child(div().text_color(f.text2).child(format!("Version {}", env!("CARGO_PKG_VERSION"))))
-                    .child(div().child(COMMENTS)),
-            ),
-    );
+    let name = about_card(app_icon(), NAME, env!("CARGO_PKG_VERSION"), COMMENTS, f);
     vec![
         Section::new(
             "",

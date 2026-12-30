@@ -25,6 +25,7 @@ mod properties;
 mod remove;
 mod rpc;
 mod settings;
+#[allow(dead_code)]
 mod settings_ui;
 mod shell;
 mod shortcuts;
@@ -58,7 +59,7 @@ use widgets::{Tip as _, menu_item};
 
 actions!(
     torrenter,
-    [AddFile, AddMagnet, VerifyAll, Reconnect, Settings, CloseSettings, TogglePieceMap, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData, StartStopSelected, DownloadSelectedLater, OpenSelectedMenu, OpenProperties, HideSidebar, NextPanelTab, PrevPanelTab]
+    [AddFile, AddMagnet, VerifyAll, Reconnect, Settings, TogglePieceMap, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData, StartStopSelected, DownloadSelectedLater, OpenSelectedMenu, OpenProperties, HideSidebar, NextPanelTab, PrevPanelTab]
 );
 
 /// Adwaita HeaderBar
@@ -1011,8 +1012,8 @@ impl AppView {
     }
 
     fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(settings) = self.settings.clone() {
-            return settings.update(cx, |s, cx| s.focus_search(window, cx));
+        if self.settings.is_some() {
+            return;
         }
         self.search_open = !self.search_open;
         if self.search_open {
@@ -1057,18 +1058,7 @@ impl Render for AppView {
         let sidebar_overlay = if self.settings.is_some() { None } else { self.render_sidebar_overlay(&f, sidebar_w, window, cx) };
         let settings = self.settings.clone();
         let window_content = match settings {
-            Some(settings) => div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .key_context(settings::CONTEXT)
-                .on_action(cx.listener(|this, _: &CloseSettings, window, cx| this.leave_settings(window, cx)))
-                .on_mouse_down(
-                    MouseButton::Navigate(NavigationDirection::Back),
-                    cx.listener(|this, _, window, cx| this.close_settings(window, cx)),
-                )
-                .child(self.render_settings_title_bar(cx))
-                .child(div().flex_1().min_h_0().child(settings)),
+            Some(settings) => settings_ui::window_page(settings.into(), HEADER_HEIGHT, cx, Self::leave_settings, Self::close_settings),
             None => self.render_main(&f, sidebar_w, window, cx),
         };
         div()
@@ -1186,20 +1176,6 @@ impl AppView {
                             .child(self.render_status_bar(f, cx)),
                     ),
             )
-    }
-
-    /// ← i „Settings“; ostalo iz title bar-a se odnosi na listu
-    fn render_settings_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        TitleBar::new().pl_0().bg(transparent_black()).border_b_0().h(s(HEADER_HEIGHT)).child(
-            div()
-                .h_full()
-                .flex()
-                .items_center()
-                .gap(s(6.))
-                .pl(s(8.))
-                .child(title_bar_button("close-settings", glyph(icon::BACK), "Back (Esc)", cx.listener(|this, _, window, cx| this.close_settings(window, cx))))
-                .child(div().text_base().font_weight(FontWeight::BOLD).child("Settings")),
-        )
     }
 }
 
@@ -1343,8 +1319,6 @@ fn main() {
             KeyBinding::new("ctrl-pageup", PrevPanelTab, None),
             // Vezano za samo polje, da pobedi njegov Escape
             KeyBinding::new("escape", ToggleSearch, Some(&format!("{SEARCH_CONTEXT} > Input"))),
-            KeyBinding::new("escape", CloseSettings, Some(settings::CONTEXT)),
-            KeyBinding::new("escape", CloseSettings, Some(&format!("{} > Input", settings::CONTEXT))),
             KeyBinding::new("escape", HideSidebar, Some(SIDEBAR_CONTEXT)),
             KeyBinding::new("up", SelectPrev, Some(LIST_CONTEXT)),
             KeyBinding::new("down", SelectNext, Some(LIST_CONTEXT)),
@@ -1357,6 +1331,7 @@ fn main() {
             KeyBinding::new("menu", OpenSelectedMenu, Some(LIST_CONTEXT)),
         ]);
         properties::bind_keys(cx);
+        settings_ui::bind_keys(cx);
         let dark = wants_dark(cx.window_appearance());
         let mica = fluent::mica_supported();
         fluent::apply(dark, mica, 14., cx);

@@ -1,26 +1,52 @@
 //! Building blocks of the Settings page, as in Windows 11 Settings (WinUI NavigationView and
 //! SettingsCard): navigation with search on the left, page title and cards on the right.
-//! Nothing here knows what the app does; `settings.rs` has the pages.
+//! Nothing here knows what the app does; `settings.rs` has the pages. The same file is in
+//! Torrenter, Flacsmith, gSubtitler, MKV Processor and MPVg — change it in all of them.
 
 use crate::fluent::{Fluent, glyph, icon, s};
-use crate::widgets::{Tip as _, menu_item, shadow_dropdown};
+use crate::widgets::{Tip as _, menu_item, shadow_dropdown, text_input};
 use gpui_kit::component::{
-    Disableable as _, Sizable as _,
-    button::Button,
+    Disableable as _, Sizable as _, TitleBar,
+    button::{Button, ButtonVariants as _},
+    input::{InputEvent, InputState},
+    kbd::Kbd,
+    link::Link,
     scroll::ScrollableElement as _,
     switch::Switch,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// From this window width the navigation has labels and the search field; below it is only icons
 const WIDE: f32 = 820.;
 /// Windows Settings: cards do not get wider than this
 const CONTENT_WIDTH: f32 = 1000.;
+/// Key context while Settings is open
+const CONTEXT: &str = "Settings";
+/// Menus with more items than this scroll (fonts)
+const LONG_MENU: usize = 14;
+const MINUS: char = '\u{E738}';
+const GRIPPER: char = '\u{E76F}';
 
-pub fn is_wide(window: &Window) -> bool {
+actions!(settings_page, [LeaveSettings, SearchSettings, NextPage, PreviousPage]);
+
+pub fn bind_keys(cx: &mut App) {
+    // A focused text field takes Esc and Ctrl+F for itself
+    let field = format!("{CONTEXT} > Input");
+    for context in [CONTEXT, field.as_str()] {
+        cx.bind_keys([
+            KeyBinding::new("escape", LeaveSettings, Some(context)),
+            KeyBinding::new("ctrl-f", SearchSettings, Some(context)),
+            KeyBinding::new("ctrl-pagedown", NextPage, Some(context)),
+            KeyBinding::new("ctrl-pageup", PreviousPage, Some(context)),
+        ]);
+    }
+}
+
+fn is_wide(window: &Window) -> bool {
     f32::from(window.viewport_size().width) >= WIDE
 }
 
@@ -37,8 +63,10 @@ pub struct Card {
     keywords: &'static str,
     control: Option<AnyElement>,
     below: Option<AnyElement>,
+    full: Option<AnyElement>,
     subs: Vec<Card>,
     enabled: bool,
+    on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
 }
 
 impl Card {
@@ -56,8 +84,10 @@ impl Card {
             keywords: "",
             control: None,
             below: None,
+            full: None,
             subs: Vec::new(),
             enabled: true,
+            on_click: None,
         }
     }
 
@@ -91,6 +121,12 @@ impl Card {
         self
     }
 
+    /// Under the card's own row, from edge to edge (a list)
+    pub fn full(mut self, full: impl IntoElement) -> Self {
+        self.full = Some(full.into_any_element());
+        self
+    }
+
     pub fn sub(mut self, card: Card) -> Self {
         self.subs.push(card);
         self
@@ -98,6 +134,12 @@ impl Card {
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// The whole row reacts (one of several to choose from)
+    pub fn on_click(mut self, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Box::new(on_click));
         self
     }
 
@@ -114,10 +156,13 @@ impl Card {
     fn row(self, f: &Fluent, sub: bool) -> Div {
         // Under the title of the card: padding, icon, gap
         let indent = s(16. + 16. + 16.);
+        let hover = f.subtle_hover;
         div()
             .when(!self.enabled, |d| d.opacity(0.5))
             .child(
                 div()
+                    .id(self.title.clone())
+                    .when_some(self.on_click, |d, on_click| d.cursor_pointer().hover(move |d| d.bg(hover)).on_click(on_click))
                     .min_h(s(if sub { 48. } else { 64. }))
                     .py(s(10.))
                     .pr(s(16.))
@@ -146,8 +191,10 @@ impl Card {
 
     fn render(mut self, f: &Fluent) -> AnyElement {
         let subs = std::mem::take(&mut self.subs);
+        let full = self.full.take();
         surface(f)
             .child(self.row(f, false))
+            .children(full.map(|full| div().border_t_1().border_color(f.divider).child(full)))
             .children(subs.into_iter().map(|sub| div().border_t_1().border_color(f.divider).child(sub.row(f, true))))
             .into_any_element()
     }
@@ -276,6 +323,9 @@ pub fn choice(
     let on_select = Rc::new(on_select);
     shadow_dropdown(format!("{id}-menu"), Anchor::TopRight, trigger, f, window, cx, move |mut menu, _, _| {
         menu = menu.min_w(px(150.));
+        if options.len() > LONG_MENU {
+            menu = menu.max_h(px(420.)).scrollable(true);
+        }
         for (ix, label) in options.iter().enumerate() {
             let on_select = on_select.clone();
             menu = menu.item(menu_item(label.clone()).checked(current == Some(ix)).on_click(move |_, window, cx| on_select(ix, window, cx)));
@@ -285,9 +335,307 @@ pub fn choice(
     .into_any_element()
 }
 
+/// Number with − and +. `on_step`: `true` = up
+pub fn stepper(
+    id: &'static str,
+    value: impl Into<SharedString>,
+    (down, up): (bool, bool),
+    on_step: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> Div {
+    let on_step = Rc::new(on_step);
+    let step = |name: &str, ch: char, enabled: bool, up: bool| {
+        let on_step = on_step.clone();
+        Button::new(SharedString::from(format!("{id}-{name}")))
+            .disabled(!enabled)
+            .child(glyph(ch))
+            .on_click(move |_, window, cx| on_step(up, window, cx))
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(s(4.))
+        .child(step("minus", MINUS, down, false))
+        .child(div().min_w(s(56.)).px(s(4.)).flex().justify_center().child(value.into()))
+        .child(step("plus", icon::ADD, up, true))
+}
+
+/// Links under each other at the end of a card
+pub fn links(id: &'static str, items: &'static [(&'static str, &'static str)]) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap(s(2.))
+        .children(items.iter().enumerate().map(|(i, (name, url))| Link::new((id, i)).href(*url).child(*name)))
+}
+
+/// Top of the About page: icon, name, version, what the app is
+pub fn about_card(icon: Arc<Image>, name: &'static str, version: &'static str, comments: &'static str, f: &Fluent) -> Card {
+    Card::new(div(), "").below(
+        div()
+            .ml(s(-32.))
+            .mt(s(-44.))
+            .flex()
+            .items_center()
+            .gap(s(18.))
+            .child(img(icon).size(s(64.)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(s(2.))
+                    .child(div().text_size(s(20.)).font_weight(FontWeight::SEMIBOLD).child(name))
+                    .child(div().text_color(f.text2).child(format!("Version {version}")))
+                    .child(div().child(comments)),
+            ),
+    )
+}
+
+/// Keys of one action: GPUI notation (`ctrl-shift-a`; several = any of them) or a label (`↑ ↓`)
+pub enum Keys {
+    Strokes(&'static [&'static str]),
+    Label(&'static str),
+}
+
+pub type KeySection = (&'static str, &'static [(&'static str, Keys)]);
+
+/// Shortcuts of this page itself, for the list of the app
+pub const SETTINGS_KEYS: KeySection = (
+    "Settings",
+    &[
+        ("Search", Keys::Strokes(&["ctrl-f"])),
+        ("Next / Previous Page", Keys::Strokes(&["ctrl-pagedown", "ctrl-pageup"])),
+        ("Close", Keys::Strokes(&["escape"])),
+    ],
+);
+
+/// Settings › Keyboard shortcuts
+pub fn shortcut_sections(sections: &'static [KeySection]) -> Vec<Section> {
+    let keys = |keys: &Keys| {
+        let row = div().flex_none().flex().items_center().gap(s(6.));
+        match keys {
+            Keys::Label(text) => row.child(Kbd::label(*text)),
+            Keys::Strokes(strokes) => row.children(strokes.iter().filter_map(|k| Keystroke::parse(k).ok()).map(Kbd::new)),
+        }
+    };
+    sections
+        .iter()
+        .map(|(title, items)| Section::compact(*title, items.iter().map(|(label, k)| Card::plain(*label).control(keys(k))).collect()))
+        .collect()
+}
+
 /// Plain button at the end of a card
 pub fn button(id: &'static str, label: impl Into<SharedString>) -> Button {
     Button::new(id).label(label).min_w(s(96.)).with_size(gpui_kit::component::Size::Medium)
+}
+
+/// “Add” over a list, in the row of its card
+pub fn add_button(id: &'static str) -> Button {
+    Button::new(id)
+        .min_w(s(96.))
+        .child(div().flex().items_center().gap(s(8.)).child(crate::fluent::glyph_sized(icon::ADD, 12.)).child("Add"))
+}
+
+// ── Lists ────────────────────────────────────────────────────────────────────
+
+#[derive(Clone, Copy)]
+pub enum ListChange {
+    Move { from: usize, to: usize },
+    Remove(usize),
+}
+
+/// Rows the user puts in order (drag, or the ⋯ menu; the first one is the default), or
+/// just a set of them. For `Card::full`.
+pub struct ItemList {
+    pub id: &'static str,
+    /// Name and what is under it
+    pub rows: Vec<(SharedString, SharedString)>,
+    pub ordered: bool,
+    /// Fewer than this can't stay
+    pub min_len: usize,
+    /// In place of the rows when there are none
+    pub empty: &'static str,
+    /// Scroll the page to the last row (just added)
+    pub reveal: Option<ScrollHandle>,
+}
+
+/// Row being dragged
+#[derive(Clone)]
+struct DraggedRow {
+    list: &'static str,
+    from: usize,
+    title: SharedString,
+}
+
+impl Render for DraggedRow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let f = crate::fluent::fluent(cx).clone();
+        surface(&f)
+            .shadow_md()
+            .px(s(12.))
+            .py(s(8.))
+            .font_family(crate::fluent::ui_font())
+            .text_color(f.text1)
+            .flex()
+            .items_center()
+            .gap(s(8.))
+            .child(glyph(GRIPPER).text_color(f.text2))
+            .child(self.title.clone())
+    }
+}
+
+impl ItemList {
+    pub fn render(
+        self,
+        f: &Fluent,
+        window: &mut Window,
+        cx: &mut App,
+        on_change: impl Fn(ListChange, &mut Window, &mut App) + 'static,
+    ) -> Div {
+        let Self { id: list, rows, ordered, min_len, empty, reveal } = self;
+        let count = rows.len();
+        if count == 0 {
+            return div().py(s(14.)).px(s(48.)).text_color(f.text2).child(empty);
+        }
+        let on_change: Rc<dyn Fn(ListChange, &mut Window, &mut App)> = Rc::new(on_change);
+        // A few rows above the last one, so that it is not alone at the edge
+        let anchor = reveal.map(ScrollAnchor::for_handle);
+        if let Some(anchor) = &anchor {
+            anchor.scroll_to(window, cx);
+        }
+        let anchor_row = count.saturating_sub(6);
+        let mut body = div();
+        for (ix, (title, detail)) in rows.into_iter().enumerate() {
+            let drop_color = f.accent.opacity(0.12);
+            let end = if ordered {
+                let menu_change = on_change.clone();
+                let trigger = Button::new(SharedString::from(format!("{list}-more-{ix}"))).ghost().tooltip("More").child(glyph(icon::MORE));
+                shadow_dropdown(format!("{list}-menu-{ix}"), Anchor::TopRight, trigger, f, window, cx, move |menu, _, _| {
+                    let item = |label: &'static str, enabled: bool, change: ListChange| {
+                        let on_change = menu_change.clone();
+                        menu_item(label).disabled(!enabled).on_click(move |_, window, cx| on_change(change, window, cx))
+                    };
+                    menu.min_w(px(180.))
+                        .item(item("Make default", ix > 0, ListChange::Move { from: ix, to: 0 }))
+                        .item(item("Move up", ix > 0, ListChange::Move { from: ix, to: ix.saturating_sub(1) }))
+                        .item(item("Move down", ix + 1 < count, ListChange::Move { from: ix, to: ix + 1 }))
+                        .separator()
+                        .item(item("Remove", count > min_len, ListChange::Remove(ix)))
+                })
+                .into_any_element()
+            } else {
+                let on_change = on_change.clone();
+                Button::new(SharedString::from(format!("{list}-remove-{ix}")))
+                    .ghost()
+                    .tooltip("Remove")
+                    .disabled(count <= min_len)
+                    .child(glyph(icon::DELETE))
+                    .on_click(move |_, window, cx| on_change(ListChange::Remove(ix), window, cx))
+                    .into_any_element()
+            };
+            let drop_change = on_change.clone();
+            body = body.child(
+                div()
+                    .id(SharedString::from(format!("{list}-row-{ix}")))
+                    .when(ix == anchor_row, |d| d.anchor_scroll(anchor.clone()))
+                    .when(ix > 0, |d| d.border_t_1().border_color(f.divider))
+                    .min_h(s(48.))
+                    .pl(s(16.))
+                    .pr(s(8.))
+                    .py(s(4.))
+                    .flex()
+                    .items_center()
+                    .gap(s(16.))
+                    .when(ordered, |d| {
+                        d.cursor_grab()
+                            .on_drag(DraggedRow { list, from: ix, title: title.clone() }, |row, _, _, cx| {
+                                let row = row.clone();
+                                cx.new(|_| row)
+                            })
+                            .drag_over::<DraggedRow>(move |style, _, _, _| style.bg(drop_color))
+                            .on_drop(move |row: &DraggedRow, window, cx| {
+                                if row.list == list && row.from != ix {
+                                    drop_change(ListChange::Move { from: row.from, to: ix }, window, cx);
+                                }
+                            })
+                    })
+                    .child(div().flex_none().w(s(16.)).when(ordered, |d| d.child(glyph(GRIPPER).text_color(f.text3))))
+                    .child(two_lines(title, detail, f))
+                    .when(ordered && ix == 0, |d| d.child(badge("Default", f)))
+                    .child(end),
+            );
+        }
+        body
+    }
+}
+
+fn two_lines(title: SharedString, detail: SharedString, f: &Fluent) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .child(div().truncate().child(title))
+        .when(!detail.is_empty(), |d| d.child(div().truncate().text_xs().text_color(f.text2).child(detail)))
+}
+
+fn badge(text: &'static str, f: &Fluent) -> Div {
+    div()
+        .flex_none()
+        .px(s(8.))
+        .py(px(1.))
+        .rounded_full()
+        .bg(f.accent.opacity(0.15))
+        .text_color(f.accent)
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(text)
+}
+
+/// One row of [`add_page`]; `custom`: what the user typed, not from the list
+pub struct AddRow {
+    pub title: SharedString,
+    pub detail: SharedString,
+    pub custom: bool,
+}
+
+/// Body of the [`Subpage`] for adding to a list: search and what it finds. A click adds.
+pub fn add_page(
+    search: &Entity<InputState>,
+    rows: Vec<AddRow>,
+    nothing: impl Into<SharedString>,
+    f: &Fluent,
+    window: &Window,
+    cx: &App,
+    on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Vec<AnyElement> {
+    let on_pick = Rc::new(on_pick);
+    let field = text_input(search, f, window, cx).cleanable(true).suffix(glyph(icon::SEARCH).text_color(f.text2));
+    let found = if rows.is_empty() {
+        div().text_color(f.text2).child(nothing.into()).into_any_element()
+    } else {
+        let hover = f.subtle_hover;
+        surface(f)
+            .children(rows.into_iter().enumerate().map(|(ix, row)| {
+                let on_pick = on_pick.clone();
+                div()
+                    .id(("add-row", ix))
+                    .when(ix > 0, |d| d.border_t_1().border_color(f.divider))
+                    .min_h(s(48.))
+                    .px(s(16.))
+                    .py(s(4.))
+                    .flex()
+                    .items_center()
+                    .gap(s(16.))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(hover))
+                    .child(two_lines(row.title, row.detail, f))
+                    .when(row.custom, |d| d.child(glyph(icon::ADD).text_color(f.accent)))
+                    .on_click(move |_, window, cx| on_pick(ix, window, cx))
+            }))
+            .into_any_element()
+    };
+    vec![div().max_w(s(420.)).child(field).into_any_element(), found]
 }
 
 // ── Pictures (theme, layout) ─────────────────────────────────────────────────
@@ -414,23 +762,103 @@ pub struct NavItem {
     pub separated: bool,
 }
 
-pub struct Shell<'a> {
-    pub nav: &'a [NavItem],
-    /// `None` while searching
-    pub selected: Option<usize>,
-    /// The search field
-    pub search: AnyElement,
+/// A page opened from a card; takes its place until ← or Esc
+pub struct Subpage {
     pub title: SharedString,
     pub body: Vec<AnyElement>,
-    pub scroll: &'a ScrollHandle,
 }
 
-impl Shell<'_> {
-    pub fn render(self, f: &Fluent, window: &Window, on_select: impl Fn(usize, &mut Window, &mut App) + 'static) -> Div {
+/// Which page is open, the search field, scrolling and focus. The app's view holds one and
+/// gives it the cards.
+#[derive(Clone)]
+pub struct Pager {
+    pub page: usize,
+    pub focus: FocusHandle,
+    pub scroll: ScrollHandle,
+    search: Entity<InputState>,
+}
+
+impl Pager {
+    pub fn new<V: 'static>(page: usize, window: &mut Window, cx: &mut Context<V>) -> (Self, Subscription) {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
+        let scroll = ScrollHandle::new();
+        let to_top = scroll.clone();
+        let subscription = cx.subscribe(&search, move |_, _, e: &InputEvent, cx| {
+            if matches!(e, InputEvent::Change) {
+                to_top.set_offset(point(px(0.), px(0.)));
+                cx.notify();
+            }
+        });
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        (Self { page, focus, scroll, search }, subscription)
+    }
+
+    /// `true` when it is another page than before
+    pub fn show(&mut self, page: usize, window: &mut Window, cx: &mut App) -> bool {
+        self.clear_search(window, cx);
+        self.focus.focus(window, cx);
+        let changed = self.page != page;
+        if changed {
+            self.page = page;
+            self.scroll.set_offset(point(px(0.), px(0.)));
+        }
+        changed
+    }
+
+    /// `true` when there was something to clear
+    pub fn clear_search(&self, window: &mut Window, cx: &mut App) -> bool {
+        if self.search.read(cx).value().is_empty() {
+            return false;
+        }
+        self.search.update(cx, |input, cx| input.set_value("", window, cx));
+        self.focus.focus(window, cx);
+        true
+    }
+
+    /// `sections`: the cards of a page. `note`: above the cards of the open page.
+    /// `on_show`: click in the navigation, or on ← of the subpage (the same page again).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render<V: 'static>(
+        &self,
+        nav: &'static [NavItem],
+        subpage: Option<Subpage>,
+        note: Option<AnyElement>,
+        f: &Fluent,
+        window: &mut Window,
+        cx: &mut Context<V>,
+        mut sections: impl FnMut(usize, &mut Window, &mut Context<V>) -> Vec<Section>,
+        on_show: fn(&mut V, usize, &mut Window, &mut Context<V>),
+    ) -> Div {
+        let query = self.search.read(cx).value().trim().to_string();
+        let place = nav[self.page].label;
+        // `key`: another one = the page rises into its place (WinUI entrance transition)
+        let (key, back, title, body): (String, bool, SharedString, Vec<AnyElement>) = if !query.is_empty() {
+            let mut found = Vec::new();
+            for (ix, item) in nav.iter().enumerate() {
+                let sections = sections(ix, window, cx);
+                found.extend(sections.into_iter().filter_map(|s| s.found(&query, item.label)).map(|s| s.render(f)));
+            }
+            if found.is_empty() {
+                found.push(div().text_color(f.text2).child(format!("No settings for “{query}”")).into_any_element());
+            }
+            ("search".into(), false, "Search results".into(), found)
+        } else if let Some(subpage) = subpage {
+            (format!("{place}-{}", subpage.title), true, subpage.title, subpage.body)
+        } else {
+            let sections = sections(self.page, window, cx);
+            (place.into(), false, place.into(), note.into_iter().chain(sections.into_iter().map(|s| s.render(f))).collect())
+        };
+        let mut search = Some(
+            text_input(&self.search, f, window, cx)
+                .cleanable(true)
+                .suffix(glyph(icon::SEARCH).text_color(f.text2))
+                .into_any_element(),
+        );
         let wide = is_wide(window);
-        let on_select = Rc::new(on_select);
-        let selected = self.selected;
-        let mut search = Some(self.search);
+        let selected = query.is_empty().then_some(self.page);
+        let page = self.page;
+        let (next, previous) = ((self.page + 1) % nav.len(), (self.page + nav.len() - 1) % nav.len());
         let nav = div()
             .id("settings-nav")
             .flex_none()
@@ -444,8 +872,7 @@ impl Shell<'_> {
             .flex_col()
             .gap(s(3.))
             .when(wide, |d| d.child(div().px(s(4.)).pb(s(12.)).children(search.take())))
-            .children(self.nav.iter().enumerate().map(|(ix, item)| {
-                let on_select = on_select.clone();
+            .children(nav.iter().enumerate().map(|(ix, item)| {
                 let is_sel = selected == Some(ix);
                 let (hover, pressed) = (f.subtle_hover, f.subtle_pressed);
                 div()
@@ -478,12 +905,18 @@ impl Shell<'_> {
                             .child(glyph(item.icon))
                             .when(wide, |d| d.child(div().flex_1().min_w_0().truncate().child(item.label)))
                             .when(!wide, |d| d.tip(item.label))
-                            .on_click(move |_, window, cx| on_select(ix, window, cx)),
+                            .on_click(cx.listener(move |this, _, window, cx| on_show(this, ix, window, cx))),
                     )
             }));
-        // A new page rises into its place (WinUI entrance transition)
-        let key: SharedString = format!("settings-body-{}", selected.map_or("search".into(), |ix| ix.to_string())).into();
+        let key: SharedString = format!("settings-body-{key}").into();
         let side = s(if wide { 36. } else { 20. });
+        let back = back.then(|| {
+            Button::new("settings-back")
+                .ghost()
+                .tooltip("Back (Esc)")
+                .child(glyph(icon::BACK))
+                .on_click(cx.listener(move |this, _, window, cx| on_show(this, page, window, cx)))
+        });
         let page = div()
             .flex_1()
             .min_w_0()
@@ -499,7 +932,7 @@ impl Shell<'_> {
                     .id(key.clone())
                     .size_full()
                     .overflow_y_scroll()
-                    .track_scroll(self.scroll)
+                    .track_scroll(&self.scroll)
                     .child(
                         div()
                             .w_full()
@@ -512,13 +945,15 @@ impl Shell<'_> {
                             .gap(s(22.))
                             .children(search)
                             .child(
-                                div()
-                                    .text_size(s(26.))
-                                    .line_height(relative(1.25))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(self.title),
+                                div().flex().items_center().gap(s(10.)).children(back).child(
+                                    div()
+                                        .text_size(s(26.))
+                                        .line_height(relative(1.25))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(title),
+                                ),
                             )
-                            .children(self.body)
+                            .children(body)
                             .with_animation(
                                 key,
                                 Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
@@ -526,7 +961,61 @@ impl Shell<'_> {
                             ),
                     ),
             )
-            .vertical_scrollbar(self.scroll);
-        div().size_full().flex().child(nav).child(page)
+            .vertical_scrollbar(&self.scroll);
+        let field = self.search.clone();
+        div()
+            .size_full()
+            .flex()
+            .track_focus(&self.focus)
+            .on_action(move |_: &SearchSettings, window, cx| field.update(cx, |input, cx| input.focus(window, cx)))
+            .on_action(cx.listener(move |this, _: &NextPage, window, cx| on_show(this, next, window, cx)))
+            .on_action(cx.listener(move |this, _: &PreviousPage, window, cx| on_show(this, previous, window, cx)))
+            .child(nav)
+            .child(page)
     }
+}
+
+/// The whole window while Settings is open: title bar with ← and `page` (the app's view).
+/// `leave`: Esc — first out of a search or a subpage; `close`: ←, also on the mouse.
+pub fn window_page<V: 'static>(
+    page: AnyView,
+    header_height: f32,
+    cx: &mut Context<V>,
+    leave: fn(&mut V, &mut Window, &mut Context<V>),
+    close: fn(&mut V, &mut Window, &mut Context<V>),
+) -> Div {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .key_context(CONTEXT)
+        .on_action(cx.listener(move |this, _: &LeaveSettings, window, cx| leave(this, window, cx)))
+        .on_mouse_down(
+            MouseButton::Navigate(NavigationDirection::Back),
+            cx.listener(move |this, _, window, cx| close(this, window, cx)),
+        )
+        .child(
+            TitleBar::new().pl_0().bg(transparent_black()).border_b_0().h(s(header_height)).child(
+                div()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .gap(s(6.))
+                    .pl(s(8.))
+                    .child(
+                        // Mouse down: in the Windows title bar the release is taken by the window move loop
+                        div()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    close(this, window, cx);
+                                }),
+                            )
+                            .child(Button::new("close-settings").ghost().tooltip("Back (Esc)").child(glyph(icon::BACK))),
+                    )
+                    .child(div().text_base().font_weight(FontWeight::BOLD).child("Settings")),
+            ),
+        )
+        .child(div().flex_1().min_h_0().child(page))
 }

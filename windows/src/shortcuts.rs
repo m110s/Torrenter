@@ -2,19 +2,9 @@
 //! Isti odeljci i nazivi kao na Linux-u, ali samo prečice koje Windows verzija
 //! zaista ima. Naslov odeljka + kartica sa redovima, tasteri kao `Kbd`.
 
-use crate::fluent::s;
-use crate::settings_ui::{Card, Section};
-use gpui_kit::component::kbd::Kbd;
-use gpui_kit::*;
+use crate::settings_ui::{KeySection, Keys, SETTINGS_KEYS, Section, shortcut_sections};
 
-/// Taster(i) jedne radnje: GPUI zapis (`ctrl-shift-a`) ili oznaka (`↑ ↓`)
-enum Keys {
-    /// Jedna ili više prečica za istu radnju („ili“)
-    Strokes(&'static [&'static str]),
-    Label(&'static str),
-}
-
-const SECTIONS: &[(&str, &[(&str, Keys)])] = &[
+const SECTIONS: &[KeySection] = &[
     (
         "General",
         &[
@@ -46,19 +36,10 @@ const SECTIONS: &[(&str, &[(&str, Keys)])] = &[
             ("Previous Tab", Keys::Strokes(&["ctrl-pageup"])),
         ],
     ),
-    ("Settings", &[("Next / Previous Page", Keys::Strokes(&["ctrl-pagedown", "ctrl-pageup"])), ("Close", Keys::Strokes(&["escape"]))]),
+    SETTINGS_KEYS,
 ];
-
-fn keys(keys: &Keys) -> Div {
-    let row = div().flex_none().flex().items_center().gap(s(6.));
-    match keys {
-        Keys::Label(text) => row.child(Kbd::label(*text)),
-        Keys::Strokes(strokes) => row.children(strokes.iter().filter_map(|k| Keystroke::parse(k).ok()).map(Kbd::new)),
-    }
-}
 
 /// Settings › Keyboard shortcuts
 pub fn sections() -> Vec<Section> {
-    let cards = |items: &[(&'static str, Keys)]| items.iter().map(|(label, k)| Card::plain(*label).control(keys(k))).collect();
-    SECTIONS.iter().map(|(title, items)| Section::compact(*title, cards(items))).collect()
+    shortcut_sections(SECTIONS)
 }

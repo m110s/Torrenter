@@ -9,7 +9,7 @@
 
 use crate::fluent::{Fluent, fluent, glyph, icon, s};
 use crate::rpc;
-use crate::settings_ui::{Card, NavItem, Picture, Section, Shell, button, choice, info_bar, pictures, switch};
+use crate::settings_ui::{Card, NavItem, Pager, Picture, Section, button, choice, info_bar, pictures, switch};
 use crate::widgets::{status_line, text_input};
 use crate::{AppView, icons};
 use gpui_kit::component::{
@@ -54,7 +54,7 @@ const PAGES: [Page; 9] = [
     Page::Shortcuts,
     Page::About,
 ];
-const NAV: [NavItem; PAGES.len()] = [
+const NAV: &[NavItem] = &[
     NavItem { icon: icon::SETTINGS, label: "General", separated: false },
     NavItem { icon: icon::COLOR, label: "Appearance", separated: false },
     NavItem { icon: icon::DOWNLOAD, label: "Downloads", separated: false },
@@ -65,8 +65,6 @@ const NAV: [NavItem; PAGES.len()] = [
     NavItem { icon: icon::KEYBOARD, label: "Keyboard shortcuts", separated: true },
     NavItem { icon: icon::INFO, label: "About", separated: false },
 ];
-/// While Settings is open (Esc closes it, or clears the search first)
-pub const CONTEXT: &str = "Settings";
 
 const THEMES: [(&str, Picture, &str); 3] =
     [("auto", Picture::System, "System"), ("light", Picture::Light, "Light"), ("dark", Picture::Dark, "Dark")];
@@ -125,9 +123,7 @@ enum Test {
 
 pub struct SettingsView {
     app: WeakEntity<AppView>,
-    page: Page,
-    search: Entity<InputState>,
-    focus: FocusHandle,
+    pager: Pager,
     cfg: AppConfig,
     inputs: Vec<(Field, Entity<InputState>)>,
     /// Debounce: izmena koja u polju čeka da se primeni
@@ -136,7 +132,6 @@ pub struct SettingsView {
     daemon: Daemon,
     free_space: Option<i64>,
     test: Test,
-    page_scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -174,18 +169,11 @@ impl SettingsView {
             }));
             inputs.push((field, input));
         }
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
-        subscriptions.push(cx.subscribe_in(&search, window, |this, _, e: &InputEvent, _, cx| {
-            if matches!(e, InputEvent::Change) {
-                this.page_scroll.set_offset(point(px(0.), px(0.)));
-                cx.notify();
-            }
-        }));
+        let (pager, subscription) = Pager::new(page as usize, window, cx);
+        subscriptions.push(subscription);
         let mut this = Self {
             app,
-            page,
-            search,
-            focus: cx.focus_handle(),
+            pager,
             cfg,
             inputs,
             generations: HashMap::new(),
@@ -193,54 +181,38 @@ impl SettingsView {
             daemon: Daemon::Loading,
             free_space: None,
             test: Test::Idle,
-            page_scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
         this.load_daemon(window, cx);
         this.load_free_space(cx);
-        this.focus.focus(window, cx);
         this.page_shown(cx);
         this
     }
 
+    fn page(&self) -> Page {
+        PAGES[self.pager.page]
+    }
+
     pub fn show_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.search.read(cx).value().is_empty() {
-            self.search.update(cx, |input, cx| input.set_value("", window, cx));
-        }
-        self.focus.focus(window, cx);
-        if self.page != page {
-            self.page = page;
-            self.page_scroll.set_offset(point(px(0.), px(0.)));
+        self.show(page as usize, window, cx);
+    }
+
+    fn show(&mut self, page: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pager.show(page, window, cx) {
             self.page_shown(cx);
         }
         cx.notify();
     }
 
-    /// Ctrl+PageDown / Ctrl+PageUp
-    pub fn step_page(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let ix = PAGES.iter().position(|p| *p == self.page).unwrap_or(0);
-        self.show_page(PAGES[(ix + if forward { 1 } else { PAGES.len() - 1 }) % PAGES.len()], window, cx);
-    }
-
-    /// Ctrl+F
-    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.search.update(cx, |input, cx| input.focus(window, cx));
-    }
-
     /// Esc: `true` when it was used to clear the search
     pub fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.search.read(cx).value().is_empty() {
-            return false;
-        }
-        self.search.update(cx, |input, cx| input.set_value("", window, cx));
-        self.focus.focus(window, cx);
         cx.notify();
-        true
+        self.pager.clear_search(window, cx)
     }
 
     /// Port se proverava tek kad se strana prikaže (pita spoljni server)
     fn page_shown(&self, cx: &mut Context<Self>) {
-        if self.page == Page::Network {
+        if self.page() == Page::Network {
             let app = self.app.clone();
             cx.defer(move |cx| {
                 let _ = app.update(cx, |app, cx| app.check_port_if_old(cx));
@@ -520,33 +492,9 @@ impl SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
-        let query = self.search.read(cx).value().trim().to_string();
-        let (title, body, selected) = if query.is_empty() {
-            let mut body: Vec<AnyElement> = self.daemon_note(self.page, &f, cx).into_iter().collect();
-            body.extend(self.sections(self.page, &f, window, cx).into_iter().map(|s| s.render(&f)));
-            let ix = PAGES.iter().position(|p| *p == self.page).unwrap_or(0);
-            (NAV[ix].label.to_string(), body, Some(ix))
-        } else {
-            let mut found = Vec::new();
-            for (ix, page) in PAGES.into_iter().enumerate() {
-                let sections = self.sections(page, &f, window, cx);
-                found.extend(sections.into_iter().filter_map(|s| s.found(&query, NAV[ix].label)).map(|s| s.render(&f)));
-            }
-            if found.is_empty() {
-                found.push(div().text_color(f.text2).child(format!("No settings for “{query}”")).into_any_element());
-            }
-            ("Search results".to_string(), found, None)
-        };
-        let search = text_input(&self.search, &f, window, cx)
-            .cleanable(true)
-            .suffix(glyph(icon::SEARCH).text_color(f.text2))
-            .into_any_element();
-        let this = cx.entity().downgrade();
-        Shell { nav: &NAV, selected, search, title: title.into(), body, scroll: &self.page_scroll }
-            .render(&f, window, move |ix, window, cx| {
-                let _ = this.update(cx, |this, cx| this.show_page(PAGES[ix], window, cx));
-            })
-            .track_focus(&self.focus)
+        let note = self.daemon_note(self.page(), &f, cx);
+        let pager = self.pager.clone();
+        pager.render(NAV, None, note, &f, window, cx, |ix, window, cx| self.sections(PAGES[ix], &f, window, cx), Self::show)
     }
 }
 

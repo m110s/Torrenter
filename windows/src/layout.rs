@@ -148,10 +148,7 @@ impl AppView {
 
     /// Ctrl+PageDown / Ctrl+PageUp dok fokus nije u dijalogu
     pub fn step_panel_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(settings) = self.settings.clone() {
-            return settings.update(cx, |s, cx| s.step_page(forward, window, cx));
-        }
-        if self.layout != SidebarLayout::Tabs {
+        if self.settings.is_some() || self.layout != SidebarLayout::Tabs {
             return;
         }
         let count = properties::panel::TABS.len();
