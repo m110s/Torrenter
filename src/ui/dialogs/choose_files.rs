@@ -143,6 +143,9 @@ impl FolderRow {
         group.set_margin_top(12);
         group.set_margin_start(12);
         group.set_margin_end(12);
+        // Razmak ostaje i kad se spisak skroluje; za toliko je manja gornja margina strane
+        // (.choose-files-page), pa je razmak u mirovanju isti kao u Preferences
+        group.set_margin_bottom(12);
         let clamp = libadwaita::Clamp::builder().maximum_size(600).tightening_threshold(400).child(&group).build();
         let this = Rc::new(Self {
             clamp,
@@ -252,6 +255,7 @@ impl ChooseDialog {
             .build();
         waiting.set_paintable(Some(&libadwaita::SpinnerPaintable::new(Some(&waiting))));
         let files_page = libadwaita::PreferencesPage::new();
+        files_page.add_css_class("choose-files-page");
         let stack = gtk::Stack::new();
         stack.set_transition_type(gtk::StackTransitionType::Crossfade);
         stack.add_named(&waiting, Some("wait"));
@@ -308,6 +312,7 @@ impl ChooseDialog {
             .content_height(640)
             .child(&outer)
             .build();
+        dialog.add_css_class("choose-files-dialog");
 
         download.connect_clicked({
             let decision = decision.clone();

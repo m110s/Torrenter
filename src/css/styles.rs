@@ -400,6 +400,16 @@ menubutton.header-indicator-active > button {
     transform: scale(1.02);
 }
 
+/* Naslov u dva reda: malo prostora iznad i ispod njega */
+.choose-files-dialog headerbar {
+    min-height: 58px;
+}
+
+/* Ostatak razmaka je ispod kartice sa folderom, van skrola (choose_files.rs) */
+.choose-files-page > scrolledwindow > viewport > clamp > box {
+    margin-top: 12px;
+}
+
 /* Cancel / Add iste širine kao isprekidani okvir (margina content_box-a u add_torrent.rs) */
 .add-torrent-dialog .response-area {
     margin-left: 16px;
