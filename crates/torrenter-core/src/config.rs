@@ -66,6 +66,13 @@ pub struct AppConfig {
     /// Add Torrent: choose the files before the download starts (Windows)
     #[serde(default = "default_true")]
     pub choose_files_on_add: bool,
+
+    /// Torrent sites, opened next to the list
+    pub sites: Vec<crate::sites::Site>,
+    /// The one that opens first (the last one used)
+    pub last_site: String,
+    /// Width of the panel with the site
+    pub site_panel_width: i32,
 }
 
 fn default_sidebar_layout() -> String {
@@ -143,6 +150,9 @@ impl Default for AppConfig {
             close_to_tray: false,
             collapsed_sections: Vec::new(),
             choose_files_on_add: true,
+            sites: Vec::new(),
+            last_site: String::new(),
+            site_panel_width: 760,
         }
     }
 }

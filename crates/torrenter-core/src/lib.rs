@@ -27,6 +27,7 @@ pub mod pending;
 pub mod play;
 pub mod port;
 pub mod sections;
+pub mod sites;
 pub mod speed_limit;
 pub mod torrent_files;
 pub mod transmission;
