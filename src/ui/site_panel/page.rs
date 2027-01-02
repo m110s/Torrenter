@@ -111,7 +111,8 @@ impl Page {
             // Not while WebKit waits for a new window
             gtk::glib::idle_add_local_once(move || {
                 if let Some(page) = weak.upgrade() {
-                    page.open_window(&url, false);
+                    // Like a middle click: the page with the list stays in front
+                    page.open_window(&url, true);
                 }
             });
         });

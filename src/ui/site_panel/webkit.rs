@@ -81,6 +81,12 @@ api! {
     download_set_destination: fn(Obj, *const c_char);
     download_cancel: fn(Obj);
     download_get_web_view: fn(Obj) -> Obj;
+    context_menu_get_n_items: fn(Obj) -> u32;
+    context_menu_get_item_at_position: fn(Obj, u32) -> Obj;
+    context_menu_item_get_stock_action: fn(Obj) -> c_int;
+    context_menu_item_new_from_stock_action_with_label: fn(c_int, *const c_char) -> Obj;
+    context_menu_remove: fn(Obj, Obj);
+    context_menu_insert: fn(Obj, Obj, c_int);
     response_policy_decision_is_mime_type_supported: fn(Obj) -> glib::ffi::gboolean;
 }
 
@@ -297,6 +303,7 @@ impl View {
                 .unsafe_cast::<gtk::Widget>()
         };
         use_system_fonts();
+        name_the_tab(&widget);
         View { widget, blocker }
     }
 
@@ -393,7 +400,7 @@ impl View {
         });
     }
 
-    /// "Open Link in New Window" in the menu of the page (links ask with `on_ask`)
+    /// "Open Link in New Tab" in the menu of the page (links ask with `on_ask`)
     pub fn on_new_window(&self, run: impl Fn(String) + 'static) {
         self.widget.connect_local("create", false, move |args| {
             // The action is a boxed type of WebKit
@@ -412,6 +419,29 @@ impl View {
             None
         });
     }
+}
+
+/// The menu of a link says "New Window"; here it is a tab
+fn name_the_tab(view: &gtk::Widget) {
+    const NEW_WINDOW: c_int = 2;
+    view.connect_local("context-menu", false, |args| {
+        let menu: glib::Object = args[1].get().ok()?;
+        let menu: Obj = menu.as_ptr();
+        unsafe {
+            for index in 0..(api().context_menu_get_n_items)(menu) {
+                let item = (api().context_menu_get_item_at_position)(menu, index);
+                if (api().context_menu_item_get_stock_action)(item) == NEW_WINDOW {
+                    let label = c"Open Link in New _Tab".as_ptr();
+                    let tab = (api().context_menu_item_new_from_stock_action_with_label)(NEW_WINDOW, label);
+                    (api().context_menu_remove)(menu, item);
+                    (api().context_menu_insert)(menu, tab, index as c_int);
+                    break;
+                }
+            }
+        }
+        // Show it
+        Some(false.to_value())
+    });
 }
 
 fn enum_value(value: &glib::Value) -> i32 {
