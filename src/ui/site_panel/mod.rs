@@ -16,13 +16,12 @@ pub use preferences::sites_group;
 use gtk::prelude::*;
 use libadwaita::prelude::*;
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
 use super::window::{app_config, show_app_toast};
-use tabs::{Left, Tabs};
-use torrenter_core::sites::Tab;
+use tabs::Tabs;
+use torrenter_core::sites::{self, cache_dir, data_dir, Open};
 
 /// Narrowest list (the width the window had as its minimum) and panel
 pub const MIN_LIST: i32 = 700;
@@ -53,7 +52,7 @@ thread_local! {
     static MOVING: RefCell<Option<libadwaita::SpringAnimation>> = const { RefCell::new(None) };
     static BUTTONS: RefCell<Vec<gtk::ToggleButton>> = const { RefCell::new(Vec::new()) };
     /// Tabs that were open when the panel was closed (until Torrenter quits)
-    static LEFT: RefCell<Vec<Left>> = const { RefCell::new(Vec::new()) };
+    static LEFT: RefCell<Vec<Open>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Put the contents of the window on the left side; the right side is empty until a site opens
@@ -227,35 +226,14 @@ pub fn toggle() {
     update_buttons();
 }
 
-/// Tabs to open: as they were left, or else the pinned ones, or else the last site
-fn tabs_to_open() -> Vec<Left> {
-    let Some(config) = app_config() else { return Vec::new() };
-    let config = config.borrow();
-    let known = |left: &Left| config.sites.iter().any(|site| site.url == left.tab.site);
-    let mut open: Vec<Left> = LEFT.with(|l| l.take()).into_iter().filter(known).collect();
-    if open.is_empty() {
-        let pinned = |pin: &Tab| Left { tab: pin.clone(), pin: Some(pin.clone()), shown: false };
-        open = config.pinned_tabs.iter().map(pinned).filter(known).collect();
-    }
-    if open.is_empty() {
-        let site = config.sites.iter().find(|s| s.url == config.last_site).or(config.sites.first());
-        let first = |url: &str| Tab { site: url.to_string(), url: url.to_string(), title: String::new() };
-        open = site.map(|site| Left { tab: first(&site.url), pin: None, shown: true }).into_iter().collect();
-    }
-    if let (false, Some(first)) = (open.iter().any(|left| left.shown), open.first_mut()) {
-        first.shown = true;
-    }
-    open
-}
-
 fn open() {
-    let open = tabs_to_open();
+    let Some(config) = app_config() else { return };
+    let open = sites::to_open(&config.borrow(), LEFT.with(|l| l.take()));
     let Some(shown) = open.iter().find(|left| left.shown).map(|left| left.tab.url.clone()) else { return };
     if !webkit::load() {
         show_app_toast("WebKitGTK is not installed, so the site opens in your browser");
         return open_in_browser(&shown);
     }
-    let Some(config) = app_config() else { return };
     let (tabs, widget) = Tabs::new(open);
     let widget = slide::Slide::new(&widget);
     let want = config.borrow().site_panel_width.max(MIN_PANEL);
@@ -411,12 +389,4 @@ pub fn sites_changed() {
         });
     }
     update_buttons();
-}
-
-fn data_dir() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("torrenter").join("sites")
-}
-
-fn cache_dir() -> PathBuf {
-    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("torrenter").join("sites")
 }

@@ -33,7 +33,7 @@ and shows your torrents grouped by what they are doing: downloading, waiting and
   for a while (*Turtle*). The status bar says which one is in force; a click changes them, a right click goes to the next one. The turtle is never faster than *Limited*.
 - **Seeding goal** — stop at a share ratio, for all torrents or for one.
 - **Download Later** — a torrent steps aside and starts by itself when another download finishes.
-- **Torrent sites next to the list** (Linux) — add the sites you use in Preferences; the globe in the header opens them in a panel on the right side of the window, with tabs; pin the ones you always need. A click on a magnet link or a `.torrent` file adds the torrent. Programs and frames of other sites are not loaded, so their ads stay out. No site is built in. Closing the panel frees its memory.
+- **Torrent sites next to the list** — add the sites you use in Preferences; the globe in the header opens them in a panel on the right side of the window, with tabs; pin the ones you always need. A click on a magnet link or a `.torrent` file adds the torrent. Programs and frames of other sites are not loaded, so their ads stay out. No site is built in. Closing the panel frees its memory.
 - **Magnet links** from the clipboard, `.torrent` files and magnet links opened from other apps.
 - **Tray icon** (optional) — closing the window keeps the torrents running; needs a system tray
   (on GNOME, the AppIndicator extension).
@@ -104,7 +104,7 @@ Transmission daemon; see [windows/README.md](windows/README.md).
 
 Requirements: GTK 4.18+, libadwaita 1.8+, Rust and `transmission-daemon` (Transmission 4).
 
-Optional: WebKitGTK 6.0 (`webkitgtk-6.0`) for torrent sites next to the list; without it they open in your browser.
+Optional: WebKitGTK 6.0 (`webkitgtk-6.0`) for torrent sites next to the list; without it they open in your browser. On Windows they use Microsoft Edge WebView2, a part of Windows 11 (and of most installations of Windows 10).
 
 On Arch Linux:
 

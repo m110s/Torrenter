@@ -32,6 +32,7 @@ mod settings_ui;
 mod shell;
 mod shortcuts;
 mod single_instance;
+mod site_panel;
 mod tiles;
 mod tray;
 mod sidebar;
@@ -61,7 +62,7 @@ use widgets::{Tip as _, menu_item};
 
 actions!(
     torrenter,
-    [AddFile, AddMagnet, VerifyAll, Reconnect, Settings, TogglePieceMap, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData, StartStopSelected, DownloadSelectedLater, OpenSelectedMenu, OpenProperties, HideSidebar, NextPanelTab, PrevPanelTab]
+    [AddFile, AddMagnet, VerifyAll, Reconnect, Settings, TogglePieceMap, ShowShortcuts, About, Quit, ToggleSearch, SelectPrev, SelectNext, RemoveSelected, RemoveSelectedWithData, StartStopSelected, DownloadSelectedLater, OpenSelectedMenu, OpenProperties, HideSidebar, NextPanelTab, PrevPanelTab, ToggleSites, NewSiteTab, CloseSiteTab, NextSiteTab, PrevSiteTab]
 );
 
 /// Adwaita HeaderBar
@@ -69,6 +70,8 @@ pub const HEADER_HEIGHT: f32 = 47.;
 /// Koliko je desna strana title bar-a šira od leve kad je bočna traka sklopljena
 /// (dugmad prozora 3 × 34, jedno dugme više, razmaci, minus dugme izgleda levo)
 const COLLAPSED_TITLE_OFFSET: f32 = 74.;
+/// Dugmad prozora: 3 × 34
+const WINDOW_CONTROLS: f32 = 102.;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 const LIST_CONTEXT: &str = "TorrentList";
 /// Bočna traka je prikazana preko liste
@@ -140,6 +143,8 @@ pub struct AppView {
     /// Izgled Tabs: Properties izabranog torrenta (`None` = nijedan nije izabran)
     pub panel: Option<Entity<properties::PropertiesView>>,
     pub panel_tab: usize,
+    /// Torrent sajtovi desno od liste (site_panel)
+    pub site_panel: site_panel::SitePanel,
     /// Settings preko cele površine prozora (settings.rs)
     pub settings: Option<Entity<settings::SettingsView>>,
     /// Port dostupan spolja (tab Peers, Settings › Network)
@@ -190,6 +195,7 @@ impl AppView {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search torrents"));
         let subscriptions = vec![
             cx.observe_window_appearance(window, |this: &mut Self, window, cx| this.apply_theme(window, cx)),
+            cx.observe_window_bounds(window, |this: &mut Self, _, _| this.site_panel_moved()),
             cx.observe_window_activation(window, |this: &mut Self, window, cx| {
                 if window.is_window_active() {
                     this.check_clipboard(cx);
@@ -241,6 +247,7 @@ impl AppView {
             fitting: None,
             panel: None,
             panel_tab: 0,
+            site_panel: site_panel::SitePanel::load(&cfg),
             settings: None,
             port: Default::default(),
             global_limits: torrenter_core::details::global_limits(&cfg),
@@ -273,8 +280,13 @@ impl AppView {
         // Zatvaranje prozora: sa tray-om samo sakrij, inače izlaz (gasi naš daemon)
         let view = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
-            window_state::save(window.window_bounds());
-            let to_tray = view.update(cx, |this, _| this.hide_to_tray()).unwrap_or(false);
+            let to_tray = view
+                .update(cx, |this, cx| {
+                    window_state::save(this.bounds_without_panel(window));
+                    this.close_site_panel_now(window, cx);
+                    this.hide_to_tray()
+                })
+                .unwrap_or(false);
             if to_tray {
                 tray::hide_window(window);
                 return false;
@@ -828,7 +840,7 @@ impl AppView {
                     tray::TrayEvent::ResumeAll => this.all_torrents("torrent-start", window, cx),
                     tray::TrayEvent::PauseAll => this.all_torrents("torrent-stop", window, cx),
                     tray::TrayEvent::AltSpeed(on) => this.set_alt_speed(on, window, cx),
-                    tray::TrayEvent::Quit => quit(window, cx),
+                    tray::TrayEvent::Quit => this.quit(window, cx),
                 });
                 if ok.is_err() {
                     break;
@@ -891,6 +903,7 @@ impl AppView {
         let dark = wants_dark(window.appearance());
         if dark != self.dark {
             self.dark = dark;
+            self.site_panel_dark(dark);
             fluent::apply(dark, self.mica, 14., cx);
             cx.refresh_windows();
         }
@@ -905,12 +918,15 @@ impl AppView {
     fn render_title_bar(&self, f: &Fluent, sidebar_w: Pixels, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let search_active = !self.search.read(cx).value().is_empty();
         let collapsed = self.split_view.is_collapsed();
+        // Dok je sajt otvoren, dugmad prozora su u njegovoj header traci
+        let controls = !self.site_panel_visible();
         let title_offset = COLLAPSED_TITLE_OFFSET
+            - if controls { 0. } else { WINDOW_CONTROLS }
             + if self.problems.is_empty() { 0. } else { fixes::BUTTON_WIDTH }
             + if self.show_layout_button { 0. } else { layout::BUTTON_WIDTH + 6. };
         // Izgled Tabs: naslov i tabovi su jedna površina, linija bi je prekinula
         let tabs = !collapsed && self.layout == layout::SidebarLayout::Tabs;
-        let bar = TitleBar::new().pl_0().bg(f.layer).h(s(HEADER_HEIGHT)).when(tabs, |d| d.border_b_0());
+        let bar = TitleBar::new().window_controls(controls).pl_0().bg(f.layer).h(s(HEADER_HEIGHT)).when(tabs, |d| d.border_b_0());
         let bar = if collapsed {
             bar.child(
                 div()
@@ -927,7 +943,8 @@ impl AppView {
                     ))
                     .child(self.add_button(cx))
                     .child(self.piece_map_button(f, cx))
-                    .children(self.show_layout_button.then(|| div().ml(s(6.)).child(self.layout_button(f, cx)))),
+                    .children(self.show_layout_button.then(|| div().ml(s(6.)).child(self.layout_button(f, cx))))
+                    .children(self.globe_button(f, cx)),
             )
             .child(
                 // Naslov na sredini prozora: desno ima jedno dugme više i dugmad prozora, pa
@@ -937,7 +954,7 @@ impl AppView {
                     .h_full()
                     .flex()
                     .items_center()
-                    .child(div().w(px(title_offset)).min_w_0())
+                    .child(div().w(px(title_offset.max(0.))).min_w_0())
                     .child(div().flex_1().flex().justify_center().child(app_title(f))),
             )
         } else {
@@ -962,7 +979,7 @@ impl AppView {
                 .gap(s(4.))
                 .px(s(8.))
                 // Leva ivica u ravni sa kornjačom u statusnoj traci
-                .when(!collapsed, |d| d.pl(s(24.)).children(self.show_layout_button.then(|| self.layout_button(f, cx))).child(div().flex_1()))
+                .when(!collapsed, |d| d.pl(s(24.)).children(self.show_layout_button.then(|| self.layout_button(f, cx))).children(self.globe_button(f, cx)).child(div().flex_1()))
                 .children(self.render_fix_button(f, cx))
                 .child(title_bar_button(
                     "search",
@@ -1064,20 +1081,43 @@ impl AppView {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let f = fluent(cx).clone();
-        let sidebar_w = self.sidebar_width(window);
+        self.sync_site_panel(window, cx);
         self.sync_reveals();
         self.sync_split_view(window);
+        let sidebar_w = self.sidebar_width(window);
         let sidebar_overlay = if self.settings.is_some() { None } else { self.render_sidebar_overlay(&f, sidebar_w, window, cx) };
         let settings = self.settings.clone();
         let window_content = match settings {
             Some(settings) => settings_ui::window_page(settings.into(), HEADER_HEIGHT, cx, Self::leave_settings, Self::close_settings),
             None => self.render_main(&f, sidebar_w, window, cx),
         };
+        let list_width = self.list_area(window);
+        // Settings: the navigation is a shade darker than the page next to it
+        let main = div()
+            .flex_none()
+            .w(px(list_width))
+            .h_full()
+            .relative()
+            .overflow_hidden()
+            .bg(if self.settings.is_some() { f.chrome } else { f.layer })
+            .child(window_content)
+            .children(sidebar_overlay)
+            .child(self.render_piece_map(&f, cx))
+            .children(self.render_list_handle(&f, cx));
         div()
             .size_full()
             .flex()
-            .flex_col()
             .track_focus(&self.focus)
+            // Tastatura se vraća iz strane sajta čim se klikne pored nje
+            .capture_any_mouse_down(cx.listener(|this, _, window, _| this.keyboard_to_window(window)))
+            .when(self.is_dragging_site_handle(), |d| {
+                d.cursor(CursorStyle::ResizeLeftRight)
+                    .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| this.drag_site_handle(e.position.x, window, cx)))
+                    .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                        this.drop_site_handle();
+                        cx.notify();
+                    }))
+            })
             .on_action(cx.listener(|this, _: &AddFile, window, cx| this.open_add(true, window, cx)))
             .on_action(cx.listener(|this, _: &AddMagnet, window, cx| this.open_add(false, window, cx)))
             .on_action(cx.listener(|this, _: &VerifyAll, window, cx| this.ask_verify_all(window, cx)))
@@ -1086,7 +1126,7 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &TogglePieceMap, window, cx| this.toggle_piece_map(window, cx)))
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| this.open_settings(Some(settings::Page::Shortcuts), window, cx)))
             .on_action(cx.listener(|this, _: &About, window, cx| this.open_settings(Some(settings::Page::About), window, cx)))
-            .on_action(cx.listener(|_, _: &Quit, window, cx| quit(window, cx)))
+            .on_action(cx.listener(|this, _: &Quit, window, cx| this.quit(window, cx)))
             // Esc zatvara traku preko liste; inače ga niko ovde ne hvata
             .when(self.split_view.is_shown(), |d| {
                 d.key_context(SIDEBAR_CONTEXT)
@@ -1095,14 +1135,21 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &ToggleSearch, window, cx| this.toggle_search(window, cx)))
             .on_action(cx.listener(|this, _: &NextPanelTab, window, cx| this.step_panel_tab(true, window, cx)))
             .on_action(cx.listener(|this, _: &PrevPanelTab, window, cx| this.step_panel_tab(false, window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleSites, window, cx| {
+                if !window.has_active_dialog(cx) {
+                    this.toggle_site_panel(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NewSiteTab, window, cx| this.site_key(site_panel::Key::NewTab, window, cx)))
+            .on_action(cx.listener(|this, _: &CloseSiteTab, window, cx| this.site_key(site_panel::Key::CloseTab, window, cx)))
+            .on_action(cx.listener(|this, _: &NextSiteTab, window, cx| this.site_key(site_panel::Key::NextTab, window, cx)))
+            .on_action(cx.listener(|this, _: &PrevSiteTab, window, cx| this.site_key(site_panel::Key::PreviousTab, window, cx)))
             .relative()
-            // Settings: the navigation is a shade darker than the page next to it
-            .bg(if self.settings.is_some() { f.chrome } else { f.layer })
             .font_family(fluent::ui_font())
             .text_color(f.text1)
-            .child(window_content)
-            .children(sidebar_overlay)
-            .child(self.render_piece_map(&f, cx))
+            .child(main)
+            .children(self.render_site_panel(&f, window, cx))
+            .children(self.render_ctx_menu(&f, cx))
     }
 }
 
@@ -1114,7 +1161,6 @@ impl AppView {
             .size_full()
             .flex()
             .flex_col()
-            .when_some(self.render_ctx_menu(f, cx), |d, menu| d.child(menu))
             .child(self.render_title_bar(f, sidebar_w, window, cx))
             .child(
                 div()
@@ -1248,10 +1294,10 @@ impl AppView {
 
 /// Dugme sa ikonicom u title bar-u. Reaguje na mouse down: u Windows title bar-u
 /// otpuštanje tastera „pojede“ petlja pomeranja prozora, pa on_click ne stigne.
-fn title_bar_button(
+pub fn title_bar_button(
     id: &'static str,
     icon: impl IntoElement,
-    tooltip: &'static str,
+    tooltip: impl Into<SharedString>,
     on_press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     div()
@@ -1291,12 +1337,15 @@ fn wants_dark(system: WindowAppearance) -> bool {
     }
 }
 
-/// Izlaz: veličina prozora, pa gašenje našeg daemona (session-close, ne čeka)
-fn quit(window: &mut Window, cx: &mut App) {
-    window_state::save(window.window_bounds());
-    torrenter_core::history::save();
-    torrenter_core::daemon::stop_daemon_if_started_by_us();
-    cx.quit();
+impl AppView {
+    /// Izlaz: veličina prozora, pa gašenje našeg daemona (session-close, ne čeka)
+    fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window_state::save(self.bounds_without_panel(window));
+        self.close_site_panel_now(window, cx);
+        torrenter_core::history::save();
+        torrenter_core::daemon::stop_daemon_if_started_by_us();
+        cx.quit();
+    }
 }
 
 fn main() {
@@ -1327,6 +1376,11 @@ fn main() {
             KeyBinding::new("ctrl-?", ShowShortcuts, None),
             KeyBinding::new("ctrl-q", Quit, None),
             KeyBinding::new("ctrl-f", ToggleSearch, None),
+            KeyBinding::new("ctrl-b", ToggleSites, None),
+            KeyBinding::new("ctrl-t", NewSiteTab, None),
+            KeyBinding::new("ctrl-w", CloseSiteTab, None),
+            KeyBinding::new("ctrl-tab", NextSiteTab, None),
+            KeyBinding::new("ctrl-shift-tab", PrevSiteTab, None),
             // U dijalogu Properties važe njegove (properties::bind_keys)
             KeyBinding::new("ctrl-pagedown", NextPanelTab, None),
             KeyBinding::new("ctrl-pageup", PrevPanelTab, None),
@@ -1361,6 +1415,9 @@ fn main() {
             window_min_size: Some(size(px(window_state::MIN_WIDTH), px(window_state::MIN_HEIGHT))),
             window_background: if mica {
                 WindowBackgroundAppearance::MicaBackdrop
+            } else if cfg!(windows) {
+                // Strana sajta je ispod prozora (site_panel); sve ostalo je neprovidno
+                WindowBackgroundAppearance::Transparent
             } else {
                 WindowBackgroundAppearance::Opaque
             },

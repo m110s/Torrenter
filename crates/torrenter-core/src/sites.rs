@@ -48,6 +48,47 @@ pub struct Tab {
     pub title: String,
 }
 
+/// An open tab of the panel, to open it again
+#[derive(Debug, Clone, PartialEq)]
+pub struct Open {
+    pub tab: Tab,
+    /// Pinned: the page it was pinned on
+    pub pin: Option<Tab>,
+    pub shown: bool,
+}
+
+/// Tabs to open with the panel: as they were `left`, or else the pinned ones, or else the last
+/// site. Exactly one of them is shown; empty = there are no sites.
+pub fn to_open(config: &crate::config::AppConfig, left: Vec<Open>) -> Vec<Open> {
+    let known = |open: &Open| config.sites.iter().any(|site| site.url == open.tab.site);
+    let mut open: Vec<Open> = left.into_iter().filter(known).collect();
+    if open.is_empty() {
+        let pinned = |pin: &Tab| Open { tab: pin.clone(), pin: Some(pin.clone()), shown: false };
+        open = config.pinned_tabs.iter().map(pinned).filter(known).collect();
+    }
+    if open.is_empty() {
+        let site = config.sites.iter().find(|s| s.url == config.last_site).or(config.sites.first());
+        let first = |url: &str| Tab { site: url.to_string(), url: url.to_string(), title: String::new() };
+        open = site.map(|site| Open { tab: first(&site.url), pin: None, shown: true }).into_iter().collect();
+    }
+    if let (false, Some(first)) = (open.iter().any(|open| open.shown), open.first_mut()) {
+        first.shown = true;
+    }
+    open
+}
+
+/// Cookies and logins of the sites; deleted with the last site
+pub fn data_dir() -> std::path::PathBuf {
+    // Windows: not in the roaming profile
+    let base = if cfg!(windows) { dirs::data_local_dir() } else { dirs::data_dir() };
+    base.unwrap_or_else(std::env::temp_dir).join("torrenter").join("sites")
+}
+
+pub fn cache_dir() -> std::path::PathBuf {
+    let base = dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("torrenter");
+    base.join(if cfg!(windows) { "sites-cache" } else { "sites" })
+}
+
 fn host(url: &str) -> Option<String> {
     reqwest::Url::parse(url).ok()?.host_str().map(str::to_ascii_lowercase)
 }
@@ -155,38 +196,58 @@ pub fn is_torrent_data(data: &[u8]) -> bool {
     data.first() == Some(&b'd') && data.windows(6).any(|part| part == b"4:info")
 }
 
-/// The shield in the WebKit content blocker format. From other sites come:
-/// - pictures (posters are often kept elsewhere), but without cookies, so they do not follow the user
-/// - styles and fonts, or the page looks wrong
-/// - well-known libraries, which also load pictures as the page is scrolled
-/// - the YouTube player of trailers
-///
-/// Ads are programs and frames of other sites, and those stay out.
+/// Programs of other sites the shield lets through, as (host with everything under it, path):
+/// the human check, well-known libraries (they also load pictures as the page is scrolled), and
+/// the YouTube player of trailers
+const LET_THROUGH: &[(&str, &str)] = &[
+    ("cloudflare.com", "/"),
+    ("ajax.googleapis.com", "/"),
+    ("code.jquery.com", "/"),
+    ("cdn.jsdelivr.net", "/npm/"),
+    ("youtube.com", "/"),
+    ("youtube-nocookie.com", "/"),
+    ("googlevideo.com", "/"),
+];
+
+/// The shield: may a page of `page` load this part? From other sites come pictures (posters are
+/// often kept elsewhere), styles and fonts (`looks`; without them the page looks wrong), and
+/// [`LET_THROUGH`]. Ads are programs and frames of other sites, and those stay out.
+pub fn may_load(url: &str, page: &str, looks: bool) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else { return true };
+    if !matches!(parsed.scheme(), "http" | "https" | "ws" | "wss") || looks || same_site(url, page) {
+        return true;
+    }
+    let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+    parsed.scheme() == "https"
+        && LET_THROUGH.iter().any(|(site, path)| {
+            (host == *site || host.ends_with(&format!(".{site}"))) && parsed.path().starts_with(path)
+        })
+}
+
+/// The same as [`may_load`] in the WebKit content blocker format. Pictures come without cookies,
+/// so they do not follow the user.
 ///
 /// WebKit refuses the whole list when one address uses a pattern it does not know, e.g. `a|b`.
 pub fn block_rules() -> String {
-    let allow = |address: &str| {
-        serde_json::json!({ "trigger": { "url-filter": address }, "action": { "type": "ignore-previous-rules" } })
-    };
-    serde_json::json!([
-        { "trigger": { "url-filter": "^https?://", "load-type": ["third-party"] }, "action": { "type": "block" } },
-        {
+    let mut rules = vec![
+        serde_json::json!({
+            "trigger": { "url-filter": "^https?://", "load-type": ["third-party"] },
+            "action": { "type": "block" }
+        }),
+        serde_json::json!({
             "trigger": { "url-filter": "^https?://", "resource-type": ["image", "style-sheet", "font"] },
             "action": { "type": "ignore-previous-rules" }
-        },
-        {
+        }),
+        serde_json::json!({
             "trigger": { "url-filter": "^https?://", "load-type": ["third-party"], "resource-type": ["image", "style-sheet", "font"] },
             "action": { "type": "block-cookies" }
-        },
-        allow("^https?://([^/]+\\.)?cloudflare\\.com/"),
-        allow("^https://ajax\\.googleapis\\.com/"),
-        allow("^https://code\\.jquery\\.com/"),
-        allow("^https://cdn\\.jsdelivr\\.net/npm/"),
-        allow("^https://([^/]+\\.)?youtube\\.com/"),
-        allow("^https://([^/]+\\.)?youtube-nocookie\\.com/"),
-        allow("^https://([^/]+\\.)?googlevideo\\.com/"),
-    ])
-    .to_string()
+        }),
+    ];
+    rules.extend(LET_THROUGH.iter().map(|(site, path)| {
+        let address = format!("^https://([^/]+\\.)?{}{path}", site.replace('.', "\\."));
+        serde_json::json!({ "trigger": { "url-filter": address }, "action": { "type": "ignore-previous-rules" } })
+    }));
+    serde_json::Value::from(rules).to_string()
 }
 
 /// Tooltip of the shield in the panel
@@ -219,6 +280,43 @@ mod tests {
             let address = rule["trigger"]["url-filter"].as_str().unwrap();
             assert!(!address.contains(['|', '{', '$']) && !address.contains("\\d"), "{address}");
         }
+    }
+
+    #[test]
+    fn parts_of_a_page() {
+        let page = "https://ext.to/";
+        for (url, looks, ok) in [
+            ("https://cdn.ext.to/app.js", false, true),
+            ("https://image.tmdb.org/p.jpg", true, true),
+            ("https://ads.example/ad.js", false, false),
+            ("wss://ads.example/live", false, false),
+            ("https://code.jquery.com/jquery.js", false, true),
+            ("https://cdn.jsdelivr.net/gh/ads/ad.js", false, false),
+            ("https://challenges.cloudflare.com/turnstile/v0/api.js", false, true),
+            ("https://notcloudflare.com/ad.js", false, false),
+            ("http://code.jquery.com/jquery.js", false, false),
+            ("data:text/javascript,1", false, true),
+        ] {
+            assert_eq!(may_load(url, page, looks), ok, "{url}");
+        }
+    }
+
+    #[test]
+    fn tabs_that_open() {
+        let mut config = crate::config::AppConfig::default();
+        assert_eq!(to_open(&config, Vec::new()), []);
+        config.sites = ["a.org", "b.org"].iter().filter_map(|url| Site::parse(url)).collect();
+        config.last_site = "https://b.org/".into();
+        let open = to_open(&config, Vec::new());
+        assert!(open.len() == 1 && open[0].shown && open[0].tab.url == "https://b.org/" && open[0].pin.is_none());
+
+        let pin = |site: &str| Tab { site: site.into(), url: format!("{site}new"), title: "New".into() };
+        config.pinned_tabs = vec![pin("https://a.org/"), pin("https://removed.org/"), pin("https://b.org/")];
+        let open = to_open(&config, Vec::new());
+        assert_eq!(open.iter().map(|o| (o.tab.url.as_str(), o.shown)).collect::<Vec<_>>(), [("https://a.org/new", true), ("https://b.org/new", false)]);
+
+        let left = Open { tab: pin("https://b.org/"), pin: None, shown: true };
+        assert_eq!(to_open(&config, vec![left.clone()]), [left]);
     }
 
     #[test]

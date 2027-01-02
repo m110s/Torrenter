@@ -16,6 +16,8 @@ pub enum Svg {
     Sort,
     /// Header sklopljenog prikaza: bočna traka (Linux: sidebar-show-symbolic)
     Sidebar,
+    /// Zatvara panel desno: sajt i mapu delova (Linux: sidebar-show-right-symbolic)
+    SidebarRight,
     /// Play u listi: trougao na ekranu, da se razlikuje od Start (Linux: torrenter-watch-symbolic)
     Watch,
 }
@@ -42,6 +44,13 @@ const SIDEBAR_THIN: &str = r##"<svg width="16" height="16" viewBox="0 0 16 16" x
  <rect x="3" y="7.5" width="1.75" height="1" rx=".5" fill="#2e3436"/>
 </svg>"##;
 
+const SIDEBAR_RIGHT_THIN: &str = r##"<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+ <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="#2e3436"/>
+ <rect x="9" y="2.5" width="1" height="11" fill="#2e3436"/>
+ <rect x="11.25" y="5" width="1.75" height="1" rx=".5" fill="#2e3436"/>
+ <rect x="11.25" y="7.5" width="1.75" height="1" rx=".5" fill="#2e3436"/>
+</svg>"##;
+
 const WATCH_THIN: &str = r##"<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
  <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="#2e3436"/>
  <path d="M6.5 5.7v4.6l3.8-2.3z" fill="none" stroke="#2e3436" stroke-linejoin="round"/>
@@ -55,6 +64,7 @@ fn source(kind: Svg) -> &'static str {
         Svg::Filter => FILTER_THIN,
         Svg::Sort => SORT_THIN,
         Svg::Sidebar => SIDEBAR_THIN,
+        Svg::SidebarRight => SIDEBAR_RIGHT_THIN,
         Svg::Watch => WATCH_THIN,
     }
 }

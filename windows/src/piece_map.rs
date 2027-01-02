@@ -1,13 +1,12 @@
 //! Piece map (Ctrl+M; Linux: ui/piece_map_panel.rs) — panel s desne strane preko cele
 //! aplikacije, i preko title bar-a (kao Rename panel u MKV Processor-u): prenos
 //! izabranog torrenta i mapa delova (preuzet = accent, nedostaje = sivo).
-//! Zatvara se dugmetom Close, klikom van panela, Ctrl+M ili dugmetom u title bar-u.
+//! Zatvara se ikonicom bočne trake, klikom van panela, Ctrl+M ili dugmetom u title bar-u.
 //!
 //! Delovi (`pieces`, veliki base64) se NIKAD ne traže u periodičnom fetch-u liste —
 //! samo ovde, za izabrani torrent, na 3 s i samo dok je panel otvoren.
 
 use crate::fluent::{Fluent, glyph, icon, s};
-use crate::widgets::Tip as _;
 use crate::{AppView, HEADER_HEIGHT, rpc};
 use base64::Engine as _;
 use gpui_kit::component::TitleBar;
@@ -149,7 +148,7 @@ impl AppView {
         let title = torrent.map(|t| truncate_chars(&t.name, 61)).unwrap_or_else(|| "Select a torrent".into());
         // Header je TitleBar bez dugmadi prozora (samo pomeranje prozora), kao Rename u
         // MKV Processor-u; panel pokriva dugmad prozora — ✕ bi zatvorio celu aplikaciju,
-        // zato crveno „Close“ (Linux .close-panel-btn). Naslov je preklop centriran na
+        // zato ikonica levo, ista kao u panelu sa sajtovima. Naslov je preklop centriran na
         // ceo panel.
         let header = div()
             .relative()
@@ -183,29 +182,12 @@ impl AppView {
             )
             .child(
                 // Reaguje na mouse down: u Windows title bar-u otpuštanje „pojede“ sistem
-                div()
-                    .id("close-piece-map")
-                    .tip("Close panel")
-                    .absolute()
-                    .right(s(8.))
-                    .top(s(8.))
-                    .h(s(HEADER_HEIGHT - 16.))
-                    .px(s(12.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(4.))
-                    .cursor_pointer()
-                    .hover(|st| st.bg(f.critical.opacity(0.1)))
-                    .text_color(f.critical)
-                    .font_weight(FontWeight::BOLD)
-                    .child("Close")
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.close_piece_map(cx);
-                        }),
-                    ),
+                div().absolute().left(s(6.)).top_0().bottom_0().flex().items_center().child(crate::title_bar_button(
+                    "close-piece-map",
+                    img(crate::icons::image(crate::icons::Svg::SidebarRight, f.text1)).size(s(16.)),
+                    "Close the panel",
+                    cx.listener(|this, _, _, cx| this.close_piece_map(cx)),
+                )),
             );
         let body = match torrent {
             None => div()

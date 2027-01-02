@@ -19,7 +19,8 @@ app on every push (Actions › Windows build › Artifacts):
 
 Both include the Transmission daemon (`transmission-daemon.exe` from the official
 Transmission installer, with the libraries it needs) in `bin\`, with the licenses in
-`licenses\`. Nothing else needs to be installed.
+`licenses\`. Nothing else needs to be installed (torrent sites use
+Microsoft Edge WebView2, a part of Windows 11; without it they open in the browser).
 
 The app starts its own daemon with its own folder (`%LOCALAPPDATA%\torrenter\transmission`:
 torrents, resume data, daemon settings) on port 9092, so it does not share torrents with
@@ -77,6 +78,9 @@ For testing: `TT_THEME=dark|light` overrides the theme.
 - [x] Settings as a page of the window (`settings.rs`, building blocks in `settings_ui.rs`), with search: theme, single click, daemon address and
       connection test, DHT / PEX, download folder, speed limits, alternative limits, queue,
       encryption, port, peer limits
+- [x] Torrent sites next to the list (`site_panel/`, WebView2): tabs, pinned tabs, the shield; the globe
+      in the title bar or Ctrl+B. `vendor/` holds the GPUI renderer with one changed word, so that
+      menus and dialogs are drawn above the page (see `vendor/README.md`)
 - [x] Piece map (Ctrl+M, title bar button, "Show Piece Map" in the torrent menu)
 - [x] Clipboard banner for magnet links (not for torrents already in the list)
 - [x] Single instance: a magnet link or `.torrent` file opened while the app runs goes to the

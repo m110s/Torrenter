@@ -433,6 +433,11 @@ impl AppView {
         let can_wait = self.waiting.can_download_later(&t);
         let view = cx.weak_entity();
         let menu = PopupMenu::build(window, cx, move |menu, _, _| Self::torrent_menu(view, t, can_wait, keyboard, menu));
+        self.open_menu(menu, position, window, cx);
+    }
+
+    /// Meni iznad svega (torrent, tab sajta)
+    pub fn open_menu(&mut self, menu: Entity<PopupMenu>, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         // Posle ovog klika GPUI fokusira listu (track_focus), pa fokus ide u meni
         // tek posle obrade događaja — inače Esc i strelice ne stižu do menija
         let focus = menu.focus_handle(cx);

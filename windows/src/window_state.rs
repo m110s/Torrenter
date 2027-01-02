@@ -121,6 +121,114 @@ unsafe fn shift_into_work_area(hwnd: winapi::shared::windef::HWND) {
     }
 }
 
+/// HWND (0 kad ga nema)
+pub fn handle(window: &Window) -> isize {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
+        Ok(RawWindowHandle::Win32(handle)) => handle.hwnd.get(),
+        _ => 0,
+    }
+}
+
+/// Koliko prozor može da se proširi na svom ekranu
+#[cfg(windows)]
+pub fn room_to_grow(window: &Window, _: &App) -> f32 {
+    unsafe { place_and_screen(handle(window)) }
+        .map_or(0., |(rect, screen)| ((screen.right - screen.left) - (rect.right - rect.left)) as f32 / window.scale_factor())
+}
+
+#[cfg(not(windows))]
+pub fn room_to_grow(window: &Window, cx: &App) -> f32 {
+    window.display(cx).map_or(0., |display| f32::from(display.bounds().size.width - window.viewport_size().width))
+}
+
+/// Prozor se širi ili sužava kadar po kadar (panel sa sajtom). Ako bi desna ivica izašla van
+/// ekrana, pomera se ulevo; pri sužavanju se vraća odakle je pošao.
+pub struct Grow {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    hwnd: isize,
+    /// (leva ivica, širina) celog prozora, u pikselima ekrana
+    from: (i32, i32),
+    to: (i32, i32),
+    /// Širina sadržaja na kraju, u logičkim pikselima
+    target: f32,
+}
+
+impl Grow {
+    /// `moved` = (pre, posle) iz [`Grow::moves`] širenja, kad se sužava
+    pub fn new(window: &Window, by: f32, moved: Option<(i32, i32)>) -> Option<Self> {
+        let target = f32::from(window.viewport_size().width) + by;
+        #[cfg(windows)]
+        {
+            let hwnd = handle(window);
+            let (rect, screen) = unsafe { place_and_screen(hwnd) }?;
+            let width = rect.right - rect.left;
+            let to_width = width + (by * window.scale_factor()).round() as i32;
+            let to_left = match moved {
+                // Korisnik ga u međuvremenu nije pomerio
+                Some((before, after)) if after == rect.left => before,
+                _ => (rect.left - (rect.left + to_width - screen.right).max(0)).max(screen.left.min(rect.left)),
+            };
+            Some(Self { hwnd, from: (rect.left, width), to: (to_left, to_width), target })
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = moved;
+            let width = f32::from(window.viewport_size().width) as i32;
+            Some(Self { hwnd: 0, from: (0, width), to: (0, target as i32), target })
+        }
+    }
+
+    /// (pre, posle) kad je leva ivica morala da se pomeri
+    pub fn moves(&self) -> Option<(i32, i32)> {
+        (self.from.0 != self.to.0).then_some((self.from.0, self.to.0))
+    }
+
+    pub fn target(&self) -> f32 {
+        self.target
+    }
+
+    /// `part`: 0 = početak, 1 = kraj
+    pub fn apply(&self, part: f32, window: &mut Window, cx: &mut App) {
+        let at = |from: i32, to: i32| from + ((to - from) as f32 * part).round() as i32;
+        let (left, width) = (at(self.from.0, self.to.0), at(self.from.1, self.to.1));
+        #[cfg(windows)]
+        {
+            let (hwnd, _) = (self.hwnd, window);
+            // Van pozajmljenog prozora: SetWindowPos odmah šalje poruke istom prozoru
+            cx.spawn(async move |_| unsafe {
+                use winapi::um::winuser::*;
+                let hwnd = hwnd as winapi::shared::windef::HWND;
+                let mut rect = std::mem::zeroed();
+                if GetWindowRect(hwnd, &mut rect) != 0 && (rect.left, rect.right - rect.left) != (left, width) {
+                    let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+                    SetWindowPos(hwnd, std::ptr::null_mut(), left, rect.top, width, rect.bottom - rect.top, flags);
+                }
+            })
+            .detach();
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (left, cx);
+            if f32::from(window.viewport_size().width) as i32 != width {
+                window.resize(size(px(width as f32), window.viewport_size().height));
+            }
+        }
+    }
+}
+
+/// Prozor i radna površina njegovog ekrana
+#[cfg(windows)]
+unsafe fn place_and_screen(hwnd: isize) -> Option<(winapi::shared::windef::RECT, winapi::shared::windef::RECT)> {
+    use winapi::um::winuser::*;
+    let hwnd = hwnd as winapi::shared::windef::HWND;
+    let mut rect = std::mem::zeroed();
+    let mut info: MONITORINFO = std::mem::zeroed();
+    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    let found = GetWindowRect(hwnd, &mut rect) != 0 && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info) != 0;
+    found.then_some((rect, info.rcWork))
+}
+
 /// Mica i ivica prozora prate temu APLIKACIJE. GPUI ih vezuje za temu sistema, pa je tamna tema
 /// na svetlom Windows-u imala svetlu pozadinu ispod svetlog teksta.
 #[cfg(windows)]

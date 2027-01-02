@@ -83,6 +83,11 @@ pub mod icon {
     pub const LIGHTBULB: char = '\u{EA80}';
     pub const CONTACT: char = '\u{E77B}';
     pub const CODE: char = '\u{E943}';
+    pub const FORWARD: char = '\u{E72A}';
+    pub const PIN: char = '\u{E718}';
+    pub const PINNED: char = '\u{E840}';
+    pub const SHIELD: char = '\u{EA18}';
+    pub const OPEN_OUT: char = '\u{E8A7}';
 }
 
 /// Colors the component theme has no slot for.
@@ -311,7 +316,9 @@ pub fn apply(dark: bool, mica: bool, font_size: f32, cx: &mut App) {
         // gpui-kit's Root paints this under the whole window: over Mica it must
         // be clear or the backdrop never shows (the window looked plain white).
         // Surfaces that use it (dialogs) set `f.card` themselves.
-        t.background = if mica { transparent } else { f.card };
+        // On Windows it is always clear: a torrent site is under the window and shows through
+        // where nothing is painted (site_panel).
+        t.background = if mica || cfg!(windows) { transparent } else { f.card };
         t.foreground = f.text1;
         t.muted = control_hover;
         t.muted_foreground = f.text2;

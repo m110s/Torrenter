@@ -9,7 +9,7 @@
 
 use crate::fluent::{Fluent, fluent, glyph, icon, s};
 use crate::rpc;
-use crate::settings_ui::{Card, NavItem, Pager, Picture, Section, button, choice, info_bar, pictures, switch};
+use crate::settings_ui::{Card, ItemList, ListChange, NavItem, Pager, Picture, Section, button, choice, info_bar, pictures, switch};
 use crate::widgets::{status_line, text_input};
 use crate::{AppView, icons};
 use gpui_kit::component::{
@@ -27,6 +27,7 @@ use torrenter_core::format_size;
 use torrenter_core::health::Dot;
 use torrenter_core::layout::SidebarLayout;
 use torrenter_core::play;
+use torrenter_core::sites::Site;
 use torrenter_core::speed_limit;
 use torrenter_core::transmission::SessionSettings;
 use torrenter_core::why::SeedGoal;
@@ -128,6 +129,9 @@ pub struct SettingsView {
     pager: Pager,
     cfg: AppConfig,
     inputs: Vec<(Field, Entity<InputState>)>,
+    /// Adresa novog torrent sajta; `true` = nije ispravna
+    site: Entity<InputState>,
+    site_error: bool,
     /// Debounce: izmena koja u polju čeka da se primeni
     generations: HashMap<Field, u64>,
     last_change: u64,
@@ -171,6 +175,15 @@ impl SettingsView {
             }));
             inputs.push((field, input));
         }
+        let site = cx.new(|cx| InputState::new(window, cx).placeholder("example.org"));
+        subscriptions.push(cx.subscribe_in(&site, window, |this, _, e: &InputEvent, window, cx| match e {
+            InputEvent::PressEnter { .. } => this.add_site(window, cx),
+            InputEvent::Change => {
+                this.site_error = false;
+                cx.notify();
+            }
+            _ => {}
+        }));
         let (pager, subscription) = Pager::new(page as usize, window, cx);
         subscriptions.push(subscription);
         let mut this = Self {
@@ -178,6 +191,8 @@ impl SettingsView {
             pager,
             cfg,
             inputs,
+            site,
+            site_error: false,
             generations: HashMap::new(),
             last_change: 0,
             daemon: Daemon::Loading,
@@ -531,7 +546,7 @@ impl Render for SettingsView {
 impl SettingsView {
     fn sections(&mut self, page: Page, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> Vec<Section> {
         match page {
-            Page::General => self.general_page(f, cx),
+            Page::General => self.general_page(f, window, cx),
             Page::Appearance => self.appearance_page(f, cx),
             Page::Downloads => self.downloads_page(f, window, cx),
             Page::Speed => self.speed_page(f, window, cx),
@@ -556,7 +571,57 @@ impl SettingsView {
         })
     }
 
-    fn general_page(&mut self, f: &Fluent, cx: &mut Context<Self>) -> Vec<Section> {
+    fn add_site(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.site.read(cx).value().to_string();
+        let Some(site) = Site::parse(&text) else {
+            self.site_error = !text.trim().is_empty();
+            return cx.notify();
+        };
+        self.save(|c| {
+            if !c.sites.iter().any(|s| s.url == site.url) {
+                c.sites.push(site.clone());
+            }
+        });
+        self.site.update(cx, |input, cx| input.set_value("", window, cx));
+        self.tell_sites(window, cx);
+    }
+
+    fn tell_sites(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.app.update(cx, |app, cx| app.sites_changed(window, cx));
+        cx.notify();
+    }
+
+    /// Linux: Preferences › General › Torrent Sites
+    fn sites_card(&mut self, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> Card {
+        let this = cx.weak_entity();
+        let list = ItemList {
+            id: "sites",
+            rows: self.cfg.sites.iter().map(|site| (site.name().into(), SharedString::default())).collect(),
+            ordered: false,
+            min_len: 0,
+            empty: "No sites yet",
+            reveal: None,
+        };
+        let list = list.render(f, window, cx, move |change, window, cx| {
+            let ListChange::Remove(at) = change else { return };
+            let _ = this.update(cx, |this, cx| {
+                let Some(url) = this.cfg.sites.get(at).map(|site| site.url.clone()) else { return };
+                this.save(|c| c.sites.retain(|site| site.url != url));
+                this.tell_sites(window, cx);
+            });
+        });
+        let field = div().w(s(220.)).child(text_input(&self.site, f, window, cx));
+        let add = button("add-site", "Add").on_click(cx.listener(|this, _, window, cx| this.add_site(window, cx)));
+        Card::new(glyph(icon::GLOBE), "Torrent sites")
+            .about("The globe in the title bar opens them next to the list")
+            .error(self.site_error.then(|| "This is not an address of a site".to_string()))
+            .keywords("search web browser page ads globe")
+            .control(div().flex().items_center().gap(s(8.)).child(field).child(add))
+            .full(list)
+    }
+
+    fn general_page(&mut self, f: &Fluent, window: &mut Window, cx: &mut Context<Self>) -> Vec<Section> {
+        let sites = self.sites_card(f, window, cx);
         let tray = crate::tray::is_available();
         let classic = SidebarLayout::from_config(&self.cfg.sidebar_layout) == SidebarLayout::Classic;
         let hidden = self.cfg.hidden_problems.len();
@@ -600,6 +665,7 @@ impl SettingsView {
                             this.save(|c| c.single_click_open = on);
                             let _ = this.app.update(cx, |app, _| app.single_click_open = on);
                         })),
+                    sites,
                     Card::new(glyph(icon::HIDE), "Hidden problems")
                         .about(if hidden == 0 {
                             "Problems you hide in “What to fix” can be shown again here".to_string()
@@ -1017,6 +1083,7 @@ impl AppView {
             (Some(settings), Some(page)) => settings.clone().update(cx, |s, cx| s.show_page(page, window, cx)),
             (None, page) => {
                 self.close_piece_map(cx);
+                self.show_site_page(false);
                 let app = cx.weak_entity();
                 self.settings = Some(cx.new(|cx| SettingsView::new(app, page.unwrap_or(Page::General), window, cx)));
             }
@@ -1026,6 +1093,7 @@ impl AppView {
 
     pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(settings) = self.settings.take() else { return };
+        self.show_site_page(true);
         // It may change something here too, and this window is being updated now
         window.defer(cx, move |window, cx| settings.update(cx, |s, cx| s.flush(window, cx)));
         self.list_focus.focus(window, cx);

@@ -16,10 +16,10 @@ use std::time::{Duration, Instant};
 /// Opruga iz AdwOverlaySplitView: `adw_spring_params_new (1, 0.5, 500)` — kritično
 /// prigušena, ω = √(500 / 0.5) — i vreme za koje priđe cilju na 0.001 (njen epsilon).
 const SPRING_OMEGA: f32 = 31.622_776;
-const SPRING_DURATION: Duration = Duration::from_millis(292);
+pub const SPRING_DURATION: Duration = Duration::from_millis(292);
 
 /// Pređeni deo puta opruge posle `t` sekundi (0 → 1, bez prebačaja)
-fn spring(t: f32) -> f32 {
+pub fn spring(t: f32) -> f32 {
     1. - (1. + SPRING_OMEGA * t) * (-SPRING_OMEGA * t).exp()
 }
 
@@ -76,7 +76,7 @@ impl SplitView {
 impl AppView {
     /// Uskladi sa širinom prozora (iz render-a) i traži sledeći frame dok animacija traje
     pub fn sync_split_view(&mut self, window: &mut Window) {
-        let width = f32::from(window.viewport_size().width);
+        let width = self.list_area(window);
         match &self.fitting {
             // Prozor se upravo širi: traka ostaje kakva jeste, da se ne bi sklopila pa otvorila
             Some(fitting) if fitting.waits(width) => window.request_animation_frame(),

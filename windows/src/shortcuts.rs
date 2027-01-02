@@ -30,6 +30,16 @@ const SECTIONS: &[KeySection] = &[
         ],
     ),
     (
+        "Torrent Sites",
+        &[
+            ("Open or Close the Site", Keys::Strokes(&["ctrl-b"])),
+            ("New Tab", Keys::Strokes(&["ctrl-t"])),
+            ("Close Tab", Keys::Strokes(&["ctrl-w"])),
+            ("Next Tab", Keys::Strokes(&["ctrl-tab"])),
+            ("Open a Link in a New Tab", Keys::Label("Ctrl + click")),
+        ],
+    ),
+    (
         "Properties",
         &[
             ("Next Tab", Keys::Strokes(&["ctrl-pagedown"])),

@@ -36,7 +36,7 @@ impl AppView {
     /// Classic kao Linux: najmanje 372 px. Tabs: dve kolone u Info tabu.
     pub fn sidebar_width(&self, window: &Window) -> Pixels {
         match self.layout {
-            SidebarLayout::Classic => px((f32::from(window.viewport_size().width) * 0.27).clamp(372., 420.)),
+            SidebarLayout::Classic => px((self.list_area(window) * 0.27).clamp(372., 420.)),
             SidebarLayout::Tabs => px(400.),
         }
     }
@@ -103,9 +103,11 @@ impl AppView {
     fn fit_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let size = window.viewport_size();
         let needed = self.layout.collapse_width() + 1.;
-        let resize = f32::from(size.width) < needed && !window.is_maximized() && !window.is_fullscreen();
+        let missing = needed - self.list_area(window);
+        let resize = missing > 0. && !window.is_maximized() && !window.is_fullscreen();
         if resize {
-            window.resize(gpui_kit::size(px(needed), size.height));
+            window.resize(gpui_kit::size(size.width + px(missing), size.height));
+            self.set_list_width(needed);
             crate::window_state::keep_on_screen(window, cx);
         }
         self.fitting = Some(Fitting { start: Instant::now(), width: if resize { needed } else { 0. } });

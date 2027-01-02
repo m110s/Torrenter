@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use super::page::Page;
 use super::{app_config, cache_dir, data_dir, open_in_browser, save, webkit, MIN_PANEL};
-use torrenter_core::sites::{self, Site, Tab};
+use torrenter_core::sites::{self, Open, Site, Tab};
 
 pub struct Tabs {
     pub session: webkit::Session,
@@ -25,14 +25,6 @@ pub struct Tabs {
     forget: Cell<bool>,
 }
 
-/// An open tab, to open it again
-#[derive(Clone)]
-pub struct Left {
-    pub tab: Tab,
-    pub pin: Option<Tab>,
-    pub shown: bool,
-}
-
 fn icon_button(icon: &str, tip: &str) -> gtk::Button {
     gtk::Button::builder().icon_name(icon).tooltip_text(tip).focus_on_click(false).build()
 }
@@ -43,7 +35,7 @@ fn site(url: &str) -> Option<Site> {
 
 impl Tabs {
     /// The panel with these tabs (at least one)
-    pub fn new(open: Vec<Left>) -> (Rc<Self>, gtk::Widget) {
+    pub fn new(open: Vec<Open>) -> (Rc<Self>, gtk::Widget) {
         let toggle = |icon: &str, class: &str| {
             gtk::ToggleButton::builder().icon_name(icon).focus_on_click(false).css_classes([class]).build()
         };
@@ -448,14 +440,14 @@ impl Tabs {
     }
 
     /// What is open, to open it again with the panel
-    pub fn left(&self) -> Vec<Left> {
+    pub fn left(&self) -> Vec<Open> {
         if self.forget.get() {
             return Vec::new();
         }
         let shown = self.view.selected_page();
         self.in_order()
             .iter()
-            .map(|(tab, page)| Left {
+            .map(|(tab, page)| Open {
                 tab: self.describe(tab, page),
                 pin: page.pin.borrow().clone(),
                 shown: shown.as_ref() == Some(tab),
