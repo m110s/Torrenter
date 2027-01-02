@@ -5,6 +5,7 @@
 //!
 //! What a page may load is decided in `torrenter_core::sites`; the sites are in Preferences.
 
+mod slide;
 mod webkit;
 
 use gtk::prelude::*;
@@ -36,7 +37,7 @@ struct Host {
 
 struct Panel {
     page: Rc<Page>,
-    widget: gtk::Widget,
+    widget: slide::Slide,
     /// How much wider the window became
     grown: i32,
 }
@@ -59,6 +60,8 @@ struct Page {
 thread_local! {
     static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
     static PANEL: RefCell<Option<Panel>> = const { RefCell::new(None) };
+    /// The slide in progress, if any
+    static MOVING: RefCell<Option<libadwaita::SpringAnimation>> = const { RefCell::new(None) };
     static BUTTONS: RefCell<Vec<gtk::ToggleButton>> = const { RefCell::new(Vec::new()) };
     /// Page each site was left on (until Torrenter quits)
     static LEFT_ON: RefCell<std::collections::HashMap<String, String>> = RefCell::default();
@@ -151,7 +154,7 @@ pub fn has_focus() -> bool {
 pub fn added_width() -> i32 {
     PANEL.with(|p| match p.borrow().as_ref() {
         // The user may have resized it in the meantime; the size behind a maximized window did not change
-        Some(panel) if panel.grown > 0 && !with_host(|h| h.window.is_maximized()).unwrap_or(false) => {
+        Some(panel) if panel.grown > 0 && !with_host(|h| has_fixed_size(&h.window)).unwrap_or(false) => {
             let list = with_host(|h| h.list.width()).unwrap_or(0);
             (with_host(|h| h.window.width()).unwrap_or(0) - list).max(0)
         }
@@ -165,7 +168,7 @@ pub fn widen_list(needed: i32) -> bool {
     is_open()
         && with_host(|h| {
             let missing = needed - h.list.width();
-            if missing > 0 && !h.window.is_maximized() && !h.window.is_fullscreen() {
+            if missing > 0 && !has_fixed_size(&h.window) {
                 h.window.set_default_size(h.window.width() + missing, h.window.height());
                 h.paned.set_position(needed);
             }
@@ -177,9 +180,44 @@ fn with_host<T>(run: impl FnOnce(&Host) -> T) -> Option<T> {
     HOST.with(|h| h.borrow().as_ref().map(run))
 }
 
+/// Maximized, or next to another window on half of the screen: the panel shares the room
+fn has_fixed_size(window: &libadwaita::ApplicationWindow) -> bool {
+    let tiled = window
+        .surface()
+        .and_then(|surface| surface.downcast::<gtk::gdk::Toplevel>().ok())
+        .is_some_and(|toplevel| toplevel.state().contains(gtk::gdk::ToplevelState::TILED));
+    tiled || window.is_maximized() || window.is_fullscreen()
+}
+
+/// Call `step` with 0 → 1 in every frame, then `done`. Moves like the sidebar on the left
+/// (the spring of `AdwOverlaySplitView`, about 0.3 s). Without animations in the system (or with
+/// a hidden window) both run at once.
+fn slide(step: impl Fn(f64) + 'static, done: impl FnOnce() + 'static) {
+    let Some(window) = with_host(|h| h.window.clone()) else { return };
+    let target = libadwaita::CallbackAnimationTarget::new(step);
+    let spring = libadwaita::SpringParams::new(1.0, 0.5, 500.0);
+    let animation = libadwaita::SpringAnimation::new(&window, 0.0, 1.0, spring, target);
+    animation.set_clamp(true);
+    let done = Cell::new(Some(done));
+    animation.connect_done(move |_| {
+        MOVING.with(|m| m.borrow_mut().take());
+        if let Some(done) = done.take() {
+            done();
+        }
+    });
+    MOVING.with(|m| *m.borrow_mut() = Some(animation.clone()));
+    animation.play();
+}
+
+fn is_moving() -> bool {
+    MOVING.with(|m| m.borrow().is_some())
+}
+
 pub fn toggle() {
     if is_open() {
         close();
+    } else if is_moving() {
+        // Still closing
     } else if let Some(config) = app_config() {
         let site = {
             let config = config.borrow();
@@ -199,30 +237,44 @@ fn open(site: Site) {
     }
     let Some(config) = app_config() else { return };
     let page = Page::new(site);
-    let widget = page.build();
+    let widget = slide::Slide::new(&page.build());
     let want = config.borrow().site_panel_width.max(MIN_PANEL);
-    let grown = with_host(|h| {
-        let width = h.window.width();
-        let fixed = h.window.is_maximized() || h.window.is_fullscreen();
-        let room = if fixed { 0 } else { screen_width(&h.window) - width };
+    let Some((grown, step)) = with_host(|h| {
+        let (width, height) = (h.window.width(), h.window.height());
+        let room = if has_fixed_size(&h.window) { 0 } else { screen_width(&h.window) - width };
         let grown = if room >= MIN_PANEL { want.min(room) } else { 0 };
-        if grown > 0 {
-            h.window.set_default_size(width + grown, h.window.height());
-            h.paned.set_position(width);
-        } else {
-            h.paned.set_position((width - want).max(MIN_LIST));
-        }
+        let added = if grown > 0 { grown } else { width - (width - want).max(MIN_LIST) };
+        h.paned.set_position(width);
         h.paned.set_end_child(Some(&widget));
+        widget.hold((added - handle_width(&h.paned)).max(MIN_PANEL));
         h.headers.iter().for_each(|header| header.set_show_end_title_buttons(false));
-        grown
-    });
-    PANEL.with(|p| *p.borrow_mut() = Some(Panel { page: page.clone(), widget, grown: grown.unwrap_or(0) }));
+        let (window, paned) = (h.window.downgrade(), h.paned.downgrade());
+        let step = move |part: f64| {
+            let (Some(window), Some(paned)) = (window.upgrade(), paned.upgrade()) else { return };
+            let now = (added as f64 * part).round() as i32;
+            if grown > 0 {
+                window.set_default_size(width + now, height);
+            } else {
+                paned.set_position(width - now);
+            }
+        };
+        (grown, step)
+    }) else {
+        return;
+    };
+    PANEL.with(|p| *p.borrow_mut() = Some(Panel { page: page.clone(), widget: widget.clone(), grown }));
+    slide(step, move || widget.release());
     page.start();
 }
 
 pub fn close() {
     let added = added_width();
     let Some(panel) = PANEL.with(|p| p.borrow_mut().take()) else { return };
+    // Closed while it was still opening: it goes back from where it is
+    let opening = MOVING.with(|m| m.borrow_mut().take());
+    if let Some(opening) = &opening {
+        opening.pause();
+    }
     let site = panel.page.site.borrow().url.clone();
     let left_on = panel.page.view.url();
     if left_on.starts_with("http") {
@@ -231,22 +283,67 @@ pub fn close() {
     if let Some(config) = app_config() {
         // With the handle between them, as `open` counts it
         let width = with_host(|h| h.paned.width() - h.list.width()).unwrap_or(0);
-        if width >= MIN_PANEL {
+        if width >= MIN_PANEL && opening.is_none() {
             config.borrow_mut().site_panel_width = width;
         }
         save(&config);
     }
-    with_host(|h| {
+    let Some(step) = with_host(|h| {
         gtk::prelude::GtkWindowExt::set_focus(&h.window, gtk::Widget::NONE);
-        h.paned.set_end_child(gtk::Widget::NONE);
-        h.headers.iter().for_each(|header| header.set_show_end_title_buttons(true));
-        if added > 0 {
-            let (width, height) = h.window.default_size();
-            h.window.set_default_size((width - added).max(MIN_LIST), height);
+        if opening.is_none() {
+            panel.widget.hold(panel.widget.width());
         }
+        let shrinks = added > 0 && !has_fixed_size(&h.window);
+        let (width, height) = h.window.default_size();
+        let (list, room) = (h.list.width(), h.paned.width());
+        if shrinks {
+            h.paned.set_position(list);
+        }
+        let (window, paned) = (h.window.downgrade(), h.paned.downgrade());
+        move |part: f64| {
+            let (Some(window), Some(paned)) = (window.upgrade(), paned.upgrade()) else { return };
+            if shrinks {
+                window.set_default_size((width - (added as f64 * part).round() as i32).max(MIN_LIST), height);
+            } else {
+                paned.set_position(list + ((room - list) as f64 * part).round() as i32);
+                if part >= 1.0 && added > 0 {
+                    // The size it gets when it is no longer maximized
+                    window.set_default_size((width - added).max(MIN_LIST), height);
+                }
+            }
+        }
+    }) else {
+        return;
+    };
+    slide(step, move || {
+        with_host(|h| {
+            h.paned.set_end_child(gtk::Widget::NONE);
+            h.headers.iter().for_each(|header| header.set_show_end_title_buttons(true));
+        });
+        panel.page.view.end();
     });
-    panel.page.view.end();
     update_buttons();
+}
+
+/// Close without the slide: the window is going away
+pub fn close_now() {
+    close();
+    let moving = MOVING.with(|m| m.borrow().clone());
+    if let Some(moving) = moving {
+        moving.skip();
+    }
+}
+
+/// The line between the list and the panel
+fn handle_width(paned: &gtk::Paned) -> i32 {
+    let mut child = paned.first_child();
+    while let Some(widget) = child {
+        if widget.css_name() == "separator" {
+            return widget.measure(gtk::Orientation::Horizontal, -1).1;
+        }
+        child = widget.next_sibling();
+    }
+    0
 }
 
 fn screen_width(window: &libadwaita::ApplicationWindow) -> i32 {
@@ -350,11 +447,8 @@ impl Page {
             }
         };
 
-        // "Close" on the left: on the right are the buttons of the window
-        let close_button = gtk::Button::with_label("Close");
-        close_button.add_css_class("flat");
-        close_button.add_css_class("close-panel-btn");
-        close_button.set_tooltip_text(Some("Close the site"));
+        // On the left: on the right are the buttons of the window
+        let close_button = icon_button("sidebar-show-right-symbolic", "Close the site");
         close_button.connect_clicked(|_| close());
 
         let back = icon_button("go-previous-symbolic", "Back");
@@ -563,6 +657,7 @@ impl Page {
         self.view.blocker.set(rules.as_deref(), move |result| {
             if let Err(e) = result {
                 eprintln!("❌ The page is not filtered: {}", e);
+                show_app_toast("Ads on this site are not blocked");
             }
             if let Some(page) = page.upgrade() {
                 then(&page);

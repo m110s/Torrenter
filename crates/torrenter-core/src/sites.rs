@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 pub struct Site {
     /// Address of the page that opens first
     pub url: String,
-    /// Load only what comes from the site itself. Ads come from elsewhere; a site that keeps
-    /// its pictures elsewhere needs this off.
+    /// From other sites load only pictures, styles and the like, never their programs and pages:
+    /// those bring the ads. A site that needs them too must have this off.
     #[serde(default = "yes")]
     pub only_own: bool,
 }
@@ -93,7 +93,13 @@ pub fn visit(url: &str, page: Option<&str>, only_own: bool) -> Visit {
 }
 
 fn foreign(url: &str, page: Option<&str>, only_own: bool) -> bool {
-    only_own && page.is_some_and(|page| !same_site(url, page) && !same_site(url, HUMAN_CHECK))
+    only_own && page.is_some_and(|page| !same_site(url, page) && !same_site(url, HUMAN_CHECK)) && !is_trailer(url)
+}
+
+/// A YouTube player inside the page (only the player, not the rest of YouTube)
+fn is_trailer(url: &str) -> bool {
+    let youtube = ["https://youtube.com/", "https://youtube-nocookie.com/"].iter().any(|site| same_site(url, site));
+    youtube && reqwest::Url::parse(url).is_ok_and(|url| url.scheme() == "https" && url.path().starts_with("/embed/"))
 }
 
 /// "Verify you are human", answered by the user: must load, or the site never opens
@@ -140,14 +146,36 @@ pub fn is_torrent_data(data: &[u8]) -> bool {
     data.first() == Some(&b'd') && data.windows(6).any(|part| part == b"4:info")
 }
 
-/// "Load only what comes from the site" in the WebKit content blocker format. Fonts are let
-/// through: without them headings fall back to a font the site was not made for.
+/// The shield in the WebKit content blocker format. From other sites come:
+/// - pictures (posters are often kept elsewhere), but without cookies, so they do not follow the user
+/// - styles and fonts, or the page looks wrong
+/// - well-known libraries, which also load pictures as the page is scrolled
+/// - the YouTube player of trailers
+///
+/// Ads are programs and frames of other sites, and those stay out.
+///
+/// WebKit refuses the whole list when one address uses a pattern it does not know, e.g. `a|b`.
 pub fn block_rules() -> String {
+    let allow = |address: &str| {
+        serde_json::json!({ "trigger": { "url-filter": address }, "action": { "type": "ignore-previous-rules" } })
+    };
     serde_json::json!([
         { "trigger": { "url-filter": "^https?://", "load-type": ["third-party"] }, "action": { "type": "block" } },
-        { "trigger": { "url-filter": "^https?://([^/]+\\.)?cloudflare\\.com/" }, "action": { "type": "ignore-previous-rules" } },
-        { "trigger": { "url-filter": "^https?://", "resource-type": ["font"] }, "action": { "type": "ignore-previous-rules" } },
-        { "trigger": { "url-filter": "^https://fonts\\.googleapis\\.com/" }, "action": { "type": "ignore-previous-rules" } },
+        {
+            "trigger": { "url-filter": "^https?://", "resource-type": ["image", "style-sheet", "font"] },
+            "action": { "type": "ignore-previous-rules" }
+        },
+        {
+            "trigger": { "url-filter": "^https?://", "load-type": ["third-party"], "resource-type": ["image", "style-sheet", "font"] },
+            "action": { "type": "block-cookies" }
+        },
+        allow("^https?://([^/]+\\.)?cloudflare\\.com/"),
+        allow("^https://ajax\\.googleapis\\.com/"),
+        allow("^https://code\\.jquery\\.com/"),
+        allow("^https://cdn\\.jsdelivr\\.net/npm/"),
+        allow("^https://([^/]+\\.)?youtube\\.com/"),
+        allow("^https://([^/]+\\.)?youtube-nocookie\\.com/"),
+        allow("^https://([^/]+\\.)?googlevideo\\.com/"),
     ])
     .to_string()
 }
@@ -155,9 +183,9 @@ pub fn block_rules() -> String {
 /// Tooltip of the shield in the panel
 pub fn shield_tip(only_own: bool) -> &'static str {
     if only_own {
-        "Only this site is loaded, so ads from other sites are blocked.\nClick if the page looks broken"
+        "Ads from other sites are blocked.\nClick if the page looks broken"
     } else {
-        "Everything on the page is loaded, ads too.\nClick to load only this site"
+        "Everything on the page is loaded, ads too.\nClick to block them"
     }
 }
 
@@ -172,6 +200,15 @@ mod tests {
         assert_eq!(Site::parse("http://www.Site.org/search?q=1").unwrap().name(), "site.org");
         for bad in ["", "ubuntu", "ubuntu iso", "ftp://site.org", "javascript:alert(1)", "https://"] {
             assert_eq!(Site::parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn webkit_understands_the_rules() {
+        let rules: serde_json::Value = serde_json::from_str(&block_rules()).unwrap();
+        for rule in rules.as_array().unwrap() {
+            let address = rule["trigger"]["url-filter"].as_str().unwrap();
+            assert!(!address.contains(['|', '{', '$']) && !address.contains("\\d"), "{address}");
         }
     }
 
@@ -194,6 +231,9 @@ mod tests {
         assert_eq!(at("about:blank", page, true), Visit::Open);
         assert_eq!(at("https://ads.example/win", page, true), Visit::Block);
         assert_eq!(at("https://ads.example/win", page, false), Visit::Open);
+        assert_eq!(at("https://www.youtube.com/embed/abc?rel=0", page, true), Visit::Open);
+        assert_eq!(at("https://www.youtube.com/watch?v=abc", page, true), Visit::Block);
+        assert_eq!(at("https://ads.example/embed/abc", page, true), Visit::Block);
         assert_eq!(at("https://ext2.to/", None, true), Visit::Open);
         assert_eq!(at("https://cache.example/A.TORRENT?k=1", page, true), Visit::Open);
         assert_eq!(at("steam://run/1", page, false), Visit::Block);

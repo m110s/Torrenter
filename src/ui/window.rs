@@ -245,7 +245,7 @@ pub fn build_ui(app: &libadwaita::Application) {
             // Save window size on close (bez panela sa sajtom: on je pri startu zatvoren)
             let (width, height) = window.default_size();
             let width = width - super::site_panel::added_width();
-            super::site_panel::close();
+            super::site_panel::close_now();
             {
                 let mut config_mut = config.borrow_mut();
                 config_mut.window_width = width;
@@ -395,7 +395,7 @@ fn setup_actions(window: &libadwaita::ApplicationWindow, config: Rc<RefCell<AppC
             if window.is_visible() {
                 let (width, height) = window.default_size();
                 let width = width - super::site_panel::added_width();
-                super::site_panel::close();
+                super::site_panel::close_now();
                 let mut c = config.borrow_mut();
                 c.window_width = width;
                 c.window_height = height;
