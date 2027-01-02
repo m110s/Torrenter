@@ -630,7 +630,10 @@ pub fn sites_group() -> libadwaita::PreferencesGroup {
             sites_changed();
             fill(&group, entry, &rows);
         }
+        // Emptying the field is not a change to confirm
+        entry.set_show_apply_button(false);
         entry.set_text("");
+        entry.set_show_apply_button(true);
     });
     group
 }
