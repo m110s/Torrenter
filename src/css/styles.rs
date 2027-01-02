@@ -168,11 +168,12 @@ progressbar.osd progress {
 .status-badge.badge-dim { color: alpha(@window_fg_color, 0.65); }
 
 /* Torrent container stilovi */
+/* Margina je na okviru: sivo oko kartice nije deo torrenta (klik, hover, meni) */
+.torrent-frame {
+    margin: 4px 24px 2px 24px;
+}
+
 .torrent-container {
-    margin-left: 24px;
-    margin-right: 24px;
-    margin-top: 4px;
-    margin-bottom: 2px;
     padding: 6px 12px;  /* Smanjeno sa 8px na 6px za kompaktniji izgled */
     border-radius: 12px;
     background-color: @card_bg_color;
@@ -264,16 +265,6 @@ menubutton.header-indicator-active > button {
     font-weight: bold;
 }
 
-/* Piece map panel: "Close" dugme (zatvara samo panel) */
-.close-panel-btn {
-    color: @error_color;
-    font-weight: bold;
-}
-
-.close-panel-btn:hover {
-    background-color: alpha(@error_color, 0.12);
-}
-
 /* Panel sa sajtom: štit je plav dok blokira reklame, čioda dok je tab pinovan */
 .site-shield:checked,
 .site-pin:checked {
@@ -301,8 +292,8 @@ menubutton.header-indicator-active > button {
 /* Action button ikone u accent boju */
 /* Boksić sa dugmadima preko desnog kraja reda, vidi se samo na hover (row.rs) */
 .row-actions {
-    margin-right: 34px;
-    margin-bottom: 14px;  /* na sredini između gornje ivice kartice i trake napretka */
+    margin-right: 10px;
+    margin-bottom: 12px;  /* na sredini između gornje ivice kartice i trake napretka */
     padding: 3px;
     border-radius: 12px;
     background-color: @popover_bg_color;
@@ -563,6 +554,11 @@ listview.torrent-list > row:active,
 listview.torrent-list > row:selected,
 listview.torrent-list > row:selected:hover {
     background: none;
+    padding: 0;
+}
+
+/* Razmak je u redu, ne oko njega: klik na njega hvata red (row.rs) */
+.torrent-row {
     padding: 2px;
 }
 

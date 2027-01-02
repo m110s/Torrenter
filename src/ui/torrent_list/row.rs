@@ -105,6 +105,7 @@ impl TorrentRow {
         header.add_controller(header_click);
 
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root.add_css_class("torrent-row");
         root.append(&header);
 
         let group = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -115,6 +116,19 @@ impl TorrentRow {
         frame.add_css_class("torrent-frame");
         frame.set_child(Some(&group));
         root.append(&frame);
+        // Sivo oko kartice je mrtvo: klik van nje ne bira torrent (bira ga ListView, čim klik
+        // stigne do njega)
+        let outside = gtk::GestureClick::new();
+        outside.set_button(0);
+        let card = frame.downgrade();
+        outside.connect_pressed(move |gesture, _, x, y| {
+            let (Some(root), Some(card)) = (gesture.widget(), card.upgrade()) else { return };
+            let point = gtk::graphene::Point::new(x as f32, y as f32);
+            if !card.compute_bounds(&root).is_some_and(|card| card.contains_point(&point)) {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+            }
+        });
+        root.add_controller(outside);
 
         // Glavni horizontalni red: tekst, ikonica limita
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -474,8 +488,8 @@ impl TorrentRow {
             torrent.status,
             &torrent.name,
             &torrent,
-            130.0,
-            f64::from(self.frame.height()) - 10.0,
+            106.0,
+            f64::from(self.frame.height()) - 8.0,
         );
     }
 }

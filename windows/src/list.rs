@@ -140,8 +140,8 @@ impl AppView {
             .pb(s(24.))
             .flex()
             .flex_col()
+            // Sivo oko kartica je mrtvo: klikovi (i desni) su na samim karticama
             .children(rows)
-            .on_mouse_down(MouseButton::Right, cx.listener(|this, e: &MouseDownEvent, window, cx| this.open_torrent_menu(e.position, false, window, cx)))
             .into_any_element()
     }
 
@@ -243,9 +243,10 @@ impl AppView {
             )
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, _, window, cx| {
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                     this.list_focus.focus(window, cx);
                     this.select(id, cx);
+                    this.open_torrent_menu(e.position, false, window, cx);
                 }),
             )
             .child(
