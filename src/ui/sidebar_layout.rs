@@ -149,7 +149,9 @@ fn fit_window(layout: SidebarLayout) {
         .to_px(layout.collapse_width().into(), Some(&split_view.settings()))
         .floor() as i32
         + 1;
-    if window.width() < needed && !window.is_maximized() && !window.is_fullscreen() {
+    // Uz otvoren sajt (ui/site_panel) širi se samo deo sa listom
+    let with_site = super::site_panel::widen_list(needed);
+    if !with_site && window.width() < needed && !window.is_maximized() && !window.is_fullscreen() {
         window.set_default_size(needed, window.height());
     }
 

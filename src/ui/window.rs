@@ -151,12 +151,16 @@ pub fn build_ui(app: &libadwaita::Application) {
     toast_overlay.set_child(Some(&piece_map_sv));
     TOAST_OVERLAY.with(|t| *t.borrow_mut() = Some(toast_overlay.clone()));
 
-    window.set_content(Some(&toast_overlay));
+    // Torrent sajtovi se otvaraju desno od svega ovoga (ui/site_panel)
+    let (paned, list_bin) =
+        super::site_panel::wrap(&window, &toast_overlay, &[&header_bar_normal, &header_bar_collapsed]);
+    window.set_content(Some(&paned));
 
-    // Uzak prozor sklapa sidebar; širina prozora i širina trake zavise od izgleda
+    // Uzak prozor sklapa sidebar; širina prozora i širina trake zavise od izgleda.
+    // Meri se deo bez panela sa sajtom, ne ceo prozor.
     let breakpoint = libadwaita::Breakpoint::new(sidebar_layout::collapse_condition(sidebar_layout::current()));
     breakpoint.add_setter(&split_view, "collapsed", Some(&true.to_value()));
-    window.add_breakpoint(breakpoint.clone());
+    list_bin.add_breakpoint(breakpoint.clone());
     sidebar_layout::register(&sidebar_stack, &split_view, &breakpoint);
 
     // Listen for collapse state changes and swap header bars (optimizovano - oba header-a već kreirani)
@@ -238,8 +242,10 @@ pub fn build_ui(app: &libadwaita::Application) {
             // Sakrij prozor odmah — korisnik ne vidi gašenje (kao Fragments)
             window.set_visible(false);
 
-            // Save window size on close
+            // Save window size on close (bez panela sa sajtom: on je pri startu zatvoren)
             let (width, height) = window.default_size();
+            let width = width - super::site_panel::added_width();
+            super::site_panel::close();
             {
                 let mut config_mut = config.borrow_mut();
                 config_mut.window_width = width;
@@ -367,6 +373,18 @@ fn setup_actions(window: &libadwaita::ApplicationWindow, config: Rc<RefCell<AppC
     });
     app.add_action(&verify_all_action);
 
+    // Globus u zaglavlju
+    let sites_action = gtk::gio::SimpleAction::new("sites", None);
+    sites_action.connect_activate({
+        let window = window.clone();
+        move |_, _| {
+            if no_dialog(&window) {
+                super::site_panel::toggle()
+            }
+        }
+    });
+    app.add_action(&sites_action);
+
     // Quit (Ctrl+Q, glavni meni, tray) — sa tray opcijom zatvaranje prozora ne gasi aplikaciju
     let quit_action = gtk::gio::SimpleAction::new("quit", None);
     quit_action.connect_activate({
@@ -376,6 +394,8 @@ fn setup_actions(window: &libadwaita::ApplicationWindow, config: Rc<RefCell<AppC
             // Veličina prozora se inače čuva u close_request, koji quit preskače
             if window.is_visible() {
                 let (width, height) = window.default_size();
+                let width = width - super::site_panel::added_width();
+                super::site_panel::close();
                 let mut c = config.borrow_mut();
                 c.window_width = width;
                 c.window_height = height;
@@ -391,6 +411,7 @@ fn setup_actions(window: &libadwaita::ApplicationWindow, config: Rc<RefCell<AppC
     app.set_accels_for_action("app.quit", &["<ctrl>q"]);
     app.set_accels_for_action("app.add-file", &["<ctrl>o"]);
     app.set_accels_for_action("app.add-magnet", &["<ctrl>u"]); // kao Transmission ("Open URL")
+    app.set_accels_for_action("app.sites", &["<ctrl>b"]);
     app.set_accels_for_action("app.settings", &["<ctrl>comma"]);
     app.set_accels_for_action("app.shortcuts", &["<ctrl>question"]);
 }
@@ -564,6 +585,11 @@ fn setup_torrent_list_key_navigation(window: &libadwaita::ApplicationWindow) {
         // Dok je otvoren dijalog (Remove, Properties, Preferences…) tastatura pripada njemu —
         // npr. Enter u Remove dijalogu potvrđuje brisanje, ne otvara Properties
         if window_nav.visible_dialog().is_some() {
+            return gtk::glib::Propagation::Proceed;
+        }
+
+        // Otvoren sajt: dok je fokus u njemu, tasteri su njegovi
+        if super::site_panel::has_focus() {
             return gtk::glib::Propagation::Proceed;
         }
 

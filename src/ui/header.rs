@@ -62,6 +62,7 @@ pub fn create_header_bar(
     let layout_button = crate::ui::sidebar_layout::switch_button();
     layout_button.set_margin_start(12);
     header_bar.pack_start(&layout_button);
+    header_bar.pack_start(&crate::ui::site_panel::globe_button());
 
     // pack_end: Sort najdesnije, pa Filter, pa Search
     header_bar.pack_end(&sort_menu_button(config));
@@ -184,6 +185,7 @@ pub fn create_collapsed_header_bar(
 
     header_bar.pack_start(&piece_map_btn);
     header_bar.pack_start(&crate::ui::sidebar_layout::switch_button());
+    header_bar.pack_start(&crate::ui::site_panel::globe_button());
 
     // Hamburger menu button
     let menu_button = create_main_menu_button();

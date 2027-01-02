@@ -274,6 +274,12 @@ menubutton.header-indicator-active > button {
     background-color: alpha(@error_color, 0.12);
 }
 
+/* Panel sa sajtom: štit je plav dok se učitava samo taj sajt */
+.site-shield:checked {
+    color: @accent_color;
+    background: none;
+}
+
 /* Status ikone u accent boji */
 .status-icon {
     color: @accent_color;

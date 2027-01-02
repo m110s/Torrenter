@@ -24,6 +24,7 @@ pub fn show_shortcuts_window(window: &libadwaita::ApplicationWindow) {
     let general_section = libadwaita::ShortcutsSection::new(Some("General"));
     general_section.add(libadwaita::ShortcutsItem::new("Add Torrent File", "<ctrl>o"));
     general_section.add(libadwaita::ShortcutsItem::new("Add Magnet Link", "<ctrl>u"));
+    general_section.add(libadwaita::ShortcutsItem::new("Open or Close the Torrent Site", "<ctrl>b"));
     general_section.add(libadwaita::ShortcutsItem::new("Preferences", "<ctrl>comma"));
     general_section.add(libadwaita::ShortcutsItem::new("Keyboard Shortcuts", "<ctrl>question"));
     general_section.add(libadwaita::ShortcutsItem::new("Main Menu", "F10"));

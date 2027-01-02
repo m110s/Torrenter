@@ -274,6 +274,7 @@ pub fn show_preferences(window: &libadwaita::ApplicationWindow, config: Rc<RefCe
 
     interaction_group.add(&single_click_row);
     general_page.add(&interaction_group);
+    general_page.add(&crate::ui::site_panel::sites_group());
 
     // Background — zatvaranje prozora: izlaz ili tray ikonica
     let background_group = libadwaita::PreferencesGroup::new();
