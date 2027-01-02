@@ -75,6 +75,16 @@
     <content_attribute id="social-info">mild</content_attribute>
   </content_rating>
   <releases>
+    <release version="1.6.0" date="2027-01-02">
+      <description>
+        <ul>
+          <li>Windows: torrent sites next to the list, the same as on Linux. Add the sites you use in Settings › General; the globe in the title bar (Ctrl+B) opens them on the right side of the window, with tabs and pinned tabs. A click on a magnet link or a torrent file adds the torrent. No site is built in</li>
+          <li>The gray around the cards in the list is no longer a part of a torrent: a click next to a card does not select it or open its menu</li>
+          <li>The piece map closes with the sidebar icon instead of a red "Close"</li>
+          <li>Torrent sites: "Open Link in New Tab" in the menu of a link</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.5.0" date="2027-01-02">
       <description>
         <ul>
