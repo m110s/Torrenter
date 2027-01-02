@@ -75,6 +75,17 @@
     <content_attribute id="social-info">mild</content_attribute>
   </content_rating>
   <releases>
+    <release version="1.5.0" date="2027-01-02">
+      <description>
+        <ul>
+          <li>Linux: torrent sites next to the list. Add the sites you use in Preferences; the globe in the header opens them on the right side of the window, and a click on a magnet link or a torrent file adds the torrent. No site is built in</li>
+          <li>Linux: the sites open in tabs, and a pinned tab is there every time. Closing the panel frees its memory</li>
+          <li>Linux: programs and frames from other addresses are not loaded, so most ads stay out; the shield turns this off for one site</li>
+          <li>Linux: Choose Files has more room in the header and a gap above the list</li>
+          <li>Windows: nothing new in this version</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.4.0" date="2026-12-30">
       <description>
         <ul>
