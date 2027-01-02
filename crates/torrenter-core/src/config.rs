@@ -71,6 +71,8 @@ pub struct AppConfig {
     pub sites: Vec<crate::sites::Site>,
     /// The one that opens first (the last one used)
     pub last_site: String,
+    /// Tabs that open with the panel every time, on the page they were pinned on
+    pub pinned_tabs: Vec<crate::sites::Tab>,
     /// Width of the panel with the site
     pub site_panel_width: i32,
 }
@@ -152,6 +154,7 @@ impl Default for AppConfig {
             choose_files_on_add: true,
             sites: Vec::new(),
             last_site: String::new(),
+            pinned_tabs: Vec::new(),
             site_panel_width: 760,
         }
     }

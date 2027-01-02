@@ -39,6 +39,15 @@ impl Site {
     }
 }
 
+/// A tab of the panel: a pinned one, or one that was open
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tab {
+    /// `Site::url` of the site it belongs to
+    pub site: String,
+    pub url: String,
+    pub title: String,
+}
+
 fn host(url: &str) -> Option<String> {
     reqwest::Url::parse(url).ok()?.host_str().map(str::to_ascii_lowercase)
 }

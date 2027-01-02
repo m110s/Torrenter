@@ -44,6 +44,14 @@ pub fn show_shortcuts_window(window: &libadwaita::ApplicationWindow) {
     list_section.add(libadwaita::ShortcutsItem::new("Remove Torrent and Data", "<shift>Delete"));
     dialog.add(list_section);
 
+    // Panel sa sajtom (ui/site_panel)
+    let site_section = libadwaita::ShortcutsSection::new(Some("Torrent Sites"));
+    site_section.add(libadwaita::ShortcutsItem::new("New Tab", "<ctrl>t"));
+    site_section.add(libadwaita::ShortcutsItem::new("Close Tab", "<ctrl>w"));
+    site_section.add(libadwaita::ShortcutsItem::new("Next Tab", "<ctrl>Tab"));
+    site_section.add(libadwaita::ShortcutsItem::new("Open a Link in a New Tab", "<ctrl>Pointer_Button1"));
+    dialog.add(site_section);
+
     // Properties Dialog sekcija
     let props_section = libadwaita::ShortcutsSection::new(Some("Properties"));
     props_section.add(libadwaita::ShortcutsItem::new("Next Tab", "<ctrl>Page_Down"));

@@ -274,8 +274,9 @@ menubutton.header-indicator-active > button {
     background-color: alpha(@error_color, 0.12);
 }
 
-/* Panel sa sajtom: štit je plav dok se učitava samo taj sajt */
-.site-shield:checked {
+/* Panel sa sajtom: štit je plav dok blokira reklame, čioda dok je tab pinovan */
+.site-shield:checked,
+.site-pin:checked {
     color: @accent_color;
     background: none;
 }

@@ -53,6 +53,11 @@ api! {
     web_view_terminate_web_process: fn(Obj);
     network_session_new: fn(*const c_char, *const c_char) -> Obj;
     network_session_get_cookie_manager: fn(Obj) -> Obj;
+    network_session_get_website_data_manager: fn(Obj) -> Obj;
+    website_data_manager_set_favicons_enabled: fn(Obj, glib::ffi::gboolean);
+    website_data_manager_get_favicon_database: fn(Obj) -> Obj;
+    favicon_database_get_favicon: fn(Obj, *const c_char, *mut c_void, Ready, *mut c_void);
+    favicon_database_get_favicon_finish: fn(Obj, *mut gtk::gio::ffi::GAsyncResult, *mut *mut glib::ffi::GError) -> *mut gtk::gdk::ffi::GdkTexture;
     cookie_manager_set_persistent_storage: fn(Obj, *const c_char, c_int);
     user_content_manager_new: fn() -> Obj;
     user_content_manager_add_filter: fn(Obj, *mut c_void);
@@ -66,6 +71,8 @@ api! {
     policy_decision_download: fn(Obj);
     navigation_policy_decision_get_navigation_action: fn(Obj) -> *mut c_void;
     navigation_action_get_request: fn(*mut c_void) -> Obj;
+    navigation_action_get_mouse_button: fn(*mut c_void) -> u32;
+    navigation_action_get_modifiers: fn(*mut c_void) -> u32;
     response_policy_decision_get_response: fn(Obj) -> Obj;
     uri_request_get_uri: fn(Obj) -> *const c_char;
     uri_response_get_uri: fn(Obj) -> *const c_char;
@@ -73,6 +80,7 @@ api! {
     uri_response_get_suggested_filename: fn(Obj) -> *const c_char;
     download_set_destination: fn(Obj, *const c_char);
     download_cancel: fn(Obj);
+    download_get_web_view: fn(Obj) -> Obj;
     response_policy_decision_is_mime_type_supported: fn(Obj) -> glib::ffi::gboolean;
 }
 
@@ -121,7 +129,36 @@ impl Session {
                 c_path(&data.join("cookies.sqlite")).as_ptr(),
                 COOKIES_SQLITE,
             );
+            // Icons of the tabs
+            let data = (api().network_session_get_website_data_manager)(session.as_ptr());
+            (api().website_data_manager_set_favicons_enabled)(data, glib::ffi::GTRUE);
             Session(session)
+        }
+    }
+
+    /// The icon of a page that was open before, without opening it
+    pub fn icon(&self, url: &str, done: impl FnOnce(gtk::gdk::Texture) + 'static) {
+        type Done = Box<dyn FnOnce(gtk::gdk::Texture)>;
+        unsafe extern "C" fn ready(database: Obj, result: *mut gtk::gio::ffi::GAsyncResult, data: *mut c_void) {
+            let done = Box::from_raw(data.cast::<Done>());
+            let mut error = std::ptr::null_mut();
+            let icon = (api().favicon_database_get_favicon_finish)(database, result, &mut error);
+            if !error.is_null() {
+                glib::ffi::g_error_free(error);
+            }
+            if !icon.is_null() {
+                done(from_glib_full(icon));
+            }
+        }
+        let Ok(url) = CString::new(url) else { return };
+        let done: Box<Done> = Box::new(Box::new(done));
+        unsafe {
+            let data = (api().network_session_get_website_data_manager)(self.0.as_ptr());
+            let database = (api().website_data_manager_get_favicon_database)(data);
+            if !database.is_null() {
+                let done = Box::into_raw(done).cast();
+                (api().favicon_database_get_favicon)(database, url.as_ptr(), std::ptr::null_mut(), ready, done);
+            }
         }
     }
 
@@ -204,10 +241,10 @@ impl Decision {
 
 /// What a page asks for
 pub enum Asked {
-    /// Go to this address
-    Visit(String),
+    /// Go to this address. `aside` = middle click or Ctrl: in another tab, and stay here
+    Visit { url: String, aside: bool },
     /// Open this address in a new window
-    Window(String),
+    Window { url: String, aside: bool },
     /// The server answered
     Answer { url: String, mime: String, file_name: String, can_show: bool },
 }
@@ -215,6 +252,11 @@ pub enum Asked {
 pub struct Download(glib::Object);
 
 impl Download {
+    /// Was it started from this page?
+    pub fn is_from(&self, view: &View) -> bool {
+        unsafe { (api().download_get_web_view)(self.0.as_ptr()) == view.ptr() }
+    }
+
     /// Ask for the destination when the name is known; None = do not download
     pub fn on_name(&self, choose: impl Fn(&str) -> Option<std::path::PathBuf> + 'static) {
         self.0.connect_local("decide-destination", false, move |args| {
@@ -291,6 +333,23 @@ impl View {
         unsafe { (api().web_view_terminate_web_process)(self.ptr()) }
     }
 
+    pub fn title(&self) -> Option<String> {
+        self.widget.property::<Option<String>>("title").filter(|title| !title.trim().is_empty())
+    }
+    pub fn icon(&self) -> Option<gtk::gdk::Texture> {
+        self.widget.property("favicon")
+    }
+    pub fn is_loading(&self) -> bool {
+        self.widget.property("is-loading")
+    }
+    /// The title, the icon or `is-loading` changed
+    pub fn on_looks_change(&self, run: impl Fn() + Clone + 'static) {
+        for property in ["title", "favicon", "is-loading"] {
+            let run = run.clone();
+            self.widget.connect_notify_local(Some(property), move |_, _| run());
+        }
+    }
+
     pub fn on_history_change(&self, run: impl Fn() + 'static) {
         let list: glib::Object = unsafe { from_glib_none((api().web_view_get_back_forward_list)(self.ptr())) };
         list.connect_local("changed", false, move |_| {
@@ -324,12 +383,23 @@ impl View {
                         can_show: from_glib((api().response_policy_decision_is_mime_type_supported)(decision.as_ptr())),
                     }
                 } else {
-                    let url = action_url((api().navigation_policy_decision_get_navigation_action)(decision.as_ptr()));
-                    if kind == POLICY_NEW_WINDOW { Asked::Window(url) } else { Asked::Visit(url) }
+                    let action = (api().navigation_policy_decision_get_navigation_action)(decision.as_ptr());
+                    let (url, aside) = (action_url(action), is_aside(action));
+                    if kind == POLICY_NEW_WINDOW { Asked::Window { url, aside } } else { Asked::Visit { url, aside } }
                 }
             };
             run(asked, Decision(decision));
             Some(true.to_value())
+        });
+    }
+
+    /// "Open Link in New Window" in the menu of the page (links ask with `on_ask`)
+    pub fn on_new_window(&self, run: impl Fn(String) + 'static) {
+        self.widget.connect_local("create", false, move |args| {
+            // The action is a boxed type of WebKit
+            let action = unsafe { glib::gobject_ffi::g_value_get_boxed(args[1].to_glib_none().0) };
+            run(unsafe { action_url(action) });
+            Some(None::<gtk::Widget>.to_value())
         });
     }
 
@@ -346,6 +416,18 @@ impl View {
 
 fn enum_value(value: &glib::Value) -> i32 {
     unsafe { glib::gobject_ffi::g_value_get_enum(value.to_glib_none().0) }
+}
+
+/// Middle click, or Ctrl + click
+unsafe fn is_aside(action: *mut c_void) -> bool {
+    const LEFT: u32 = 1;
+    const MIDDLE: u32 = 2;
+    if action.is_null() {
+        return false;
+    }
+    let button = (api().navigation_action_get_mouse_button)(action);
+    let ctrl = (api().navigation_action_get_modifiers)(action) & gtk::gdk::ModifierType::CONTROL_MASK.bits() != 0;
+    button == MIDDLE || (button == LEFT && ctrl)
 }
 
 unsafe fn action_url(action: *mut c_void) -> String {

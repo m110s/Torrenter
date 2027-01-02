@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- Push pin: head, body, needle -->
+  <path fill="#222222" d="M4.5 1h7v1.5h-1v4.2l2 2.3v1.5h-9V9l2-2.3V2.5h-1z"/>
+  <path fill="#222222" d="M7.25 10h1.5v5h-1.5z"/>
+</svg>
